@@ -234,6 +234,7 @@ class Scan(BaseModel):
         where: Literal["gap", "flag", "both"] = "gap",
         side: Literal["previous", "next"] = "previous",
         seed: int | None = 0,
+        background: NDArray[np.bool_] | None = None,
         workers: int | None = -1,
     ) -> Scan:
         r"""
@@ -267,8 +268,9 @@ class Scan(BaseModel):
         samples, so that the TOD stays continuous at the edges of every hole. The
         spectrum comes from Welch's method on the stretches of known samples only,
         with blocks chosen as in :func:`~tolomeo.mapmaking.estimate_inverse_noise`, so
-        that no fill enters it. Below its resolution the spectrum is taken flat: there
-        the data do not constrain it.
+        that no fill enters it. With ``background`` the stretches stop at its False
+        samples too, so that the source stays out of it as well. Below its resolution
+        the spectrum is taken flat: there the data do not constrain it.
 
         The known samples are all the original ones with ``where="gap"`` (the flagged
         ones too, which are kept as they are), and only the good ones with ``"flag"``
@@ -303,6 +305,15 @@ class Scan(BaseModel):
             Seed of the noise of the fill; every detector gets its own generator
             from it. With the same seed the patch is the same, with any ``workers``.
             Defaults to ``0``; None gives a different noise at every call.
+        background : :class:`~numpy.ndarray` of bool, optional
+            With ``mode="constrained"``, True for the samples that the spectrum of the
+            fill can use: False on the source (a mask of :mod:`~tolomeo.processing`),
+            so that its signal does not enter the noise of the fill. It only narrows
+            the spectrum: the fill stays consistent with all the known samples, the
+            source included. Shape ``(n_samples,)``, the same for every detector, or
+            ``(n_samples, n_det)``, on this scan: build it after the cleaning, which
+            drops the samples with no pointing. Ignored with ``mode="spline"``.
+            Defaults to ``None``: every known sample.
         workers : int or None, optional
             Threads: the detectors are filled in parallel. Negative values count back
             from the number of cores, None is one thread (see
@@ -319,7 +330,8 @@ class Scan(BaseModel):
         Raises
         ------
         ValueError
-            If ``mode``, ``where`` or ``side`` is not one of the accepted values.
+            If ``mode``, ``where`` or ``side`` is not one of the accepted values, or
+            if ``background`` does not have the shape of this scan.
 
         Warns
         -----
@@ -336,11 +348,19 @@ class Scan(BaseModel):
             raise ValueError(f"`where` must be 'gap', 'flag' or 'both', got {where!r}.")
         if side not in ("previous", "next"):
             raise ValueError(f"`side` must be 'previous' or 'next', got {side!r}.")
+        if background is not None:
+            shapes = ((self.tod.n_samples,), (self.tod.n_samples, self.tod.n_det))
+            if background.shape not in shapes:
+                raise ValueError(
+                    f"`background` must have shape {shapes[0]} or {shapes[1]}, the "
+                    f"samples and detectors of this scan, got {background.shape}: "
+                    "build it on the scan to patch, after the cleaning."
+                )
 
         # one generator per detector: a Generator must not be shared between threads
         rngs = np.random.default_rng(seed).spawn(self.tod.n_det)
 
-        return self._patch_tod(mode, where, side, rngs, workers)
+        return self._patch_tod(mode, where, side, rngs, background, workers)
 
     def _patch_tod(
         self,
@@ -348,6 +368,7 @@ class Scan(BaseModel):
         where: str,
         side: str,
         rngs: list[np.random.Generator],
+        background: NDArray[np.bool_] | None,
         workers: int,
     ) -> Scan:
         """Insert the missing samples and fill the holes, as :meth:`patch` does."""
@@ -377,6 +398,13 @@ class Scan(BaseModel):
         # the new samples are flagged, so that the map leaves them out
         original = np.insert(np.ones(tod.n_samples, dtype=bool), insert_index, False)
         flags = np.insert(tod.flags, insert_index, False)
+        # the background on the samples of the new TOD, one column per detector (a 1D
+        # one is repeated, as a read-only view); its value on the inserted samples
+        # does not matter, since they are not known
+        if background is not None:
+            background = background.reshape(tod.n_samples, -1)
+            background = np.insert(background, insert_index, True, axis=0)
+            background = np.broadcast_to(background, (background.shape[0], tod.n_det))
 
         # the samples kept as they are: all the original ones with "gap" (the flagged
         # ones too), only the good ones with "flag" and "both", so that the flagged
@@ -455,30 +483,32 @@ class Scan(BaseModel):
             # the import would be circular
             from ..mapmaking._noise import _FLOOR_FACTOR, _auto_nperseg
 
-            # the spectrum of every chunk with holes, for all the detectors at once
-            # and before the threads: one Welch per stretch of known samples on the
-            # block of all the detectors, instead of one per detector, whose many small
-            # FFTs would only compete for the GIL. Blocks chosen as in
-            # estimate_inverse_noise, with its floor so that every variance is positive
-            spectra = []
-            for a, b in pairwise(chunks):
-                if known[a:b].all() or not known[a:b].any():
-                    continue  # nothing to fill, or nothing to fill it from
-                nperseg = _auto_nperseg(time[a:b], known[a:b], sample_rate)
-                freqs, psd = _welch_on_runs(
-                    signal[a:b], known[a:b], sample_rate, nperseg
-                )
-                psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
-                spectra.append((a, b, freqs, psd))
-
+            # the spectrum of every chunk with holes, in the thread of each detector:
+            # Welch on the stretches of samples that are known and inside `background`
+            # (different for every detector), so that neither the fills nor the source
+            # enter it. Blocks chosen on the known samples as in estimate_inverse_noise,
+            # with its floor so that every variance is positive
             def patch_detector(j: int) -> None:
                 """The constrained realization of detector ``j``, chunk by chunk."""
-                for a, b, freqs, psd in spectra:
-                    signal[a:b, j] = _constrained_fill(
-                        signal[a:b, j],
-                        known[a:b],
+                for a, b in pairwise(chunks):
+                    rows = slice(a, b)
+                    cell = (rows, j)
+                    if known[rows].all() or not known[rows].any():
+                        continue  # nothing to fill, or nothing to fill it from
+                    # not &=: known[rows] is a view, and known must not change
+                    good = known[rows]
+                    if background is not None:
+                        good = good & background[cell]
+                    nperseg = _auto_nperseg(time[rows], known[rows], sample_rate)
+                    freqs, psd = _welch_on_runs(
+                        signal[cell], good, sample_rate, nperseg
+                    )
+                    psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
+                    signal[cell] = _constrained_fill(
+                        signal[cell],
+                        known[rows],
                         freqs,
-                        psd[:, j],
+                        psd,
                         sample_rate,
                         rngs[j],
                     )
