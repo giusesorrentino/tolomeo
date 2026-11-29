@@ -18,13 +18,11 @@ from .._lib.parallel import _resolve_workers
 from .._lib.units import Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from ..coords import Coordinates
-from ._tod import TimeOrderedData
+from ._tod import _JUMP_FACTOR, TimeOrderedData
 
 __all__ = ["Scan", "ScanSpec"]
 
 _RADIAN_TO_ARCMIN = 180 * 60 / np.pi
-# a jump in time longer than this many sampling steps is a gap
-_JUMP_FACTOR = 1.5
 # samples fitted on each side of a gap, in units of the length of the gap
 _GAP_FIT_WINDOW_FACTOR = 2
 # spacing, in seconds, of the interior knots of the spline of patch(mode="spline"): the

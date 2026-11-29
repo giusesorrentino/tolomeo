@@ -9,6 +9,9 @@ from .._lib.units import _conversion_factor
 
 __all__ = ["TimeOrderedData"]
 
+# a jump in time longer than this many sampling steps is a gap
+_JUMP_FACTOR = 1.5
+
 
 class TimeOrderedData(BaseModel):
     """
@@ -117,11 +120,20 @@ class TimeOrderedData(BaseModel):
 
     @property
     def sample_rate(self) -> float:
-        """Sampling frequency in Hz, from the median time step between samples."""
-        dt = np.diff(
-            self.time * 86400, axis=0
-        )  # remember that time is in MJD, so we convert to seconds
-        return 1 / np.median(dt)
+        """
+        Sampling frequency in Hz: the number of regular time steps over the time they
+        span.
+
+        A regular step is positive and shorter than ``_JUMP_FACTOR`` times the median
+        one: the gaps between subscans, the samples missing inside a subscan and the
+        boundaries of the chunks are left out. Unlike the median, this mean is not
+        limited by the resolution of ``time`` (a MJD in float64 resolves about 0.6
+        microseconds), because the steps of a stretch add up to its last time minus its
+        first.
+        """
+        dt = np.diff(self.time * 86400, axis=0)  # time is a MJD, in days
+        regular = (dt > 0) & (dt < _JUMP_FACTOR * np.median(dt))
+        return regular.sum() / dt[regular].sum()
 
     @property
     def spectrum_flags(self) -> NDArray[np.bool_]:

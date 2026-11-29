@@ -17,7 +17,7 @@ from .._lib.messages import _warn
 from .._lib.spectral import _prepare_for_spectrum
 from ..mapmaking._noise import _auto_nperseg
 from ..tod import Scan, TimeOrderedData
-from ..tod._scan import _JUMP_FACTOR
+from ..tod._tod import _JUMP_FACTOR
 
 __all__ = ["plot_psd"]
 
