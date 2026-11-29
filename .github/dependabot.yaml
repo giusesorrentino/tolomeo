@@ -23,6 +23,13 @@ updates:
       prefix: "chore"
     labels:
       - "maintenance"
+    groups:
+      uv:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
