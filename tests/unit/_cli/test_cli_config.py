@@ -83,6 +83,7 @@ def test_patch_config_defaults():
     assert config.where == "gap"
     assert config.side == "previous"
     assert config.seed == 0
+    assert config.mask is None
 
 
 @pytest.mark.parametrize(
@@ -91,8 +92,12 @@ def test_patch_config_defaults():
         (RUN_YAML, None),
         (RUN_YAML + "patch:\n", PatchConfig()),
         (RUN_YAML + "patch:\n  where: both\n", PatchConfig(where="both")),
+        (
+            RUN_YAML + "patch:\n  mask:\n    type: radius\n    radius: 3.5\n",
+            PatchConfig(mask=RadiusMask(radius=3.5)),
+        ),
     ],
-    ids=["absent", "empty", "where"],
+    ids=["absent", "empty", "where", "mask"],
 )
 def test_from_yaml_patch_section(tmp_path, text, expected):
     # Check that without the section there is no patch, and that `patch:` alone

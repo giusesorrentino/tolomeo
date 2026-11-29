@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -182,8 +184,77 @@ def test_patch_passes_where(tmp_path, monkeypatch):
         "where": "both",
         "side": "previous",
         "seed": 3,
+        "background": None,  # no mask in patch nor in filtering
         "workers": 1,
     }
+
+
+def _received_by_patch(config, monkeypatch):
+    """The keyword arguments that RunMapmaker._patch passes to Scan.patch."""
+    received = {}
+
+    def fake_patch(self, **kwargs):
+        received.update(kwargs)
+        return self
+
+    monkeypatch.setattr("tolomeo.tod.Scan.patch", fake_patch)
+    RunMapmaker(config)._patch(config.scan)
+    return received
+
+
+@pytest.mark.parametrize(
+    "patch_mask, filtering_mask, used",
+    [
+        (RadiusMask(radius=0.5), None, RadiusMask(radius=0.5)),
+        (None, RadiusMask(radius=0.7), RadiusMask(radius=0.7)),
+        (RadiusMask(radius=0.5), RadiusMask(radius=0.7), RadiusMask(radius=0.5)),
+    ],
+    ids=["patch", "filtering", "patch-wins"],
+)
+def test_patch_builds_the_mask(tmp_path, monkeypatch, patch_mask, filtering_mask, used):
+    # Check that the background of Scan.patch is patch.mask, or without it the mask
+    # of the filtering, built on the scan that _patch receives.
+    config = _config(
+        tmp_path,
+        patch=PatchConfig(mask=patch_mask),
+        filtering=FilteringConfig(mask=filtering_mask),
+    )
+
+    received = _received_by_patch(config, monkeypatch)
+
+    expected = used.build(config.scan, GEOMETRY)
+    np.testing.assert_array_equal(received["background"], expected)
+
+
+def test_patch_spline_does_not_build_the_mask(tmp_path, monkeypatch):
+    # Check that with mode spline patch.mask is not built, with a warning.
+    config = _config(
+        tmp_path, patch=PatchConfig(mode="spline", mask=RadiusMask(radius=0.5))
+    )
+    monkeypatch.setattr(
+        RadiusMask, "build", lambda *args: pytest.fail("the mask was built")
+    )
+
+    with pytest.warns(UserWarning, match="ignored with `mode: spline`"):
+        received = _received_by_patch(config, monkeypatch)
+
+    assert received["background"] is None
+
+
+def test_patch_spline_with_the_mask_of_filtering_does_not_warn(tmp_path, monkeypatch):
+    # Check that the mask of the filtering, not asked for the patch, is skipped
+    # silently with mode spline.
+    config = _config(
+        tmp_path,
+        patch=PatchConfig(mode="spline"),
+        filtering=FilteringConfig(mask=RadiusMask(radius=0.5)),
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        received = _received_by_patch(config, monkeypatch)
+
+    assert received["background"] is None
 
 
 def test_calibrate_without_calibration_returns_the_scan(tmp_path):

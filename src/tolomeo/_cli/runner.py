@@ -15,6 +15,7 @@ from ..mapmaking import InverseNoise, estimate_inverse_noise, gls_map
 from ..mapmaking._noise import LeaveOneOutError
 from ..plotting import plot_map
 from ..processing import process_tod
+from ..processing._masks import RadiusMask
 from ..tod import Scan
 from .config import RunConfig
 
@@ -56,8 +57,6 @@ class RunMapmaker:
 
         scan = self._clean(self.config.scan, self.config.geometry)
         scan = self._calibrate(scan)
-        # scan = self._calibrate(self.config.scan)
-        # scan = self._clean(scan, self.config.geometry)
         scan = self._patch(scan)
         inv_noise = self._estimate_noise(scan)
         # after the noise estimate: NPERSEG is the value used, also when it is automatic
@@ -182,8 +181,13 @@ class RunMapmaker:
         ``scan.patch(...)`` with the fields of ``config.patch``.
 
         ``mode``, ``where``, ``side`` and ``seed`` map one to one onto its arguments
-        (same names); the threads are ``config.mapmaking.workers``. Without a
-        ``patch`` section it returns ``scan`` itself.
+        (same names); the threads are ``config.mapmaking.workers``. ``background`` is
+        ``patch.mask``, or without it the mask of ``config.filtering``, built on
+        ``scan``: the cleaned scan, whose samples are the ones that the patch sees (the
+        cleaning drops those with no pointing). With no mask there is no background.
+        With ``mode: spline`` the mask would be ignored, so it is not built, to save
+        memory: a warning says so when ``patch.mask`` is given. Without a ``patch``
+        section it returns ``scan`` itself.
         """
         patch = self.config.patch
         if patch is None:
@@ -195,7 +199,26 @@ class RunMapmaker:
             f"where {patch.where})"
         )
 
-        scan = scan.patch(**patch.model_dump(), workers=self.config.mapmaking.workers)
+        mask = patch.mask if patch.mask is not None else self.config.filtering.mask
+        background = None
+        if patch.mode == "spline":
+            # the spline does not estimate a spectrum: building the mask, an array as
+            # large as the TOD, would only take memory
+            if patch.mask is not None:
+                _warn(
+                    "`patch.mask` is ignored with `mode: spline`, which estimates no "
+                    "spectrum: the mask is not built, to save memory."
+                )
+        elif mask is not None:
+            geometry = self.config.geometry
+            args = (scan, geometry) if isinstance(mask, RadiusMask) else (scan,)
+            background = mask.build(*args)
+
+        scan = scan.patch(
+            **patch.model_dump(exclude={"mask"}),
+            background=background,
+            workers=self.config.mapmaking.workers,
+        )
 
         logger.info(f"[PROCESSING] TOD patched in {time.perf_counter() - t0:.2f}s")
         return scan

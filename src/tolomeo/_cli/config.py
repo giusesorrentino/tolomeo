@@ -44,6 +44,10 @@ Example::
       where: both                    # gap | flag | both; default gap
       side: previous                 # previous | next: the subscan the new samples join
       seed: 0                        # seed of the noise of the fill
+      mask:                          # optional, out of the spectrum of the fill (not
+                                     #   used by spline); default: the mask of filtering
+        type: radius
+        radius: 3.5                  # arcmin
 
     noise:                           # arguments of estimate_inverse_noise
       nperseg: 8192                  # samples per block (even); optional, default: auto
@@ -263,9 +267,14 @@ class PatchConfig(BaseModel):
     is filled: the time gaps between subscans (``gap``), the flagged samples
     (``flag``), or both. ``side`` is the subscan that the samples inserted in a gap
     join, the one before it or the one after it, and ``seed`` the seed of the noise of
-    the fill. The threads are ``mapmaking.workers``. Without the section the scan is
+    the fill. ``mask``, with the same keys as ``filtering.mask``, keeps the source out
+    of the spectrum of the constrained realization (``background`` of
+    ``Scan.patch``); without it the mask of ``filtering`` is used. The fill is still
+    consistent with all the known samples, the source included. With ``spline`` no
+    spectrum is estimated, so the mask is not built, and ``patch.mask`` gives a
+    warning. The threads are ``mapmaking.workers``. Without the section the scan is
     not patched; ``patch:`` alone uses the defaults: ``constrained``, ``gap``,
-    ``previous`` and ``0``.
+    ``previous``, ``0`` and no mask of its own.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -274,6 +283,7 @@ class PatchConfig(BaseModel):
     where: Literal["gap", "flag", "both"] = "gap"
     side: Literal["previous", "next"] = "previous"
     seed: int | None = 0
+    mask: Mask | None = None
 
 
 class OutputConfig(BaseModel):
