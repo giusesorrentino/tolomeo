@@ -5,7 +5,7 @@ import numpy as np
 from astropy.wcs import WCS
 from pydantic import BaseModel, ConfigDict, Field
 
-from .._lib.units import Arcsec, Radians, _to_unit
+from .._lib.units import _ARCSEC_PER_DEG, _ARCSEC_PER_RAD, Arcsec, Radians, _to_unit
 from .._typing import Frame, Projection
 from ..coords._transforms import radec2xy, rot
 from ..tod import Scan
@@ -76,7 +76,7 @@ class MapGeometry(BaseModel):
             orientation of the map on the sky changes along the scan, so this WCS
             cannot give RA and Dec.
         """
-        step = self.pixel_size / 3600.0  # deg
+        step = self.pixel_size / _ARCSEC_PER_DEG  # deg
         ra0, dec0 = np.rad2deg(self.center)
         proj = self.projection.upper()
 
@@ -214,7 +214,7 @@ class MapGeometry(BaseModel):
         if not 0 <= margin <= 1:
             raise ValueError(f"`margin` must be between 0 and 1, got {margin}.")
 
-        pix = np.deg2rad(_to_unit(pixel_size, u.arcsec) / 3600)
+        pix = _to_unit(pixel_size, u.arcsec) / _ARCSEC_PER_RAD
         coords = scan.coordinates
 
         # the boresight is always projected around the center in RA/Dec; in azel it is

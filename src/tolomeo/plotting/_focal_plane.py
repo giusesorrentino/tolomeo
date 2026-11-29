@@ -7,14 +7,12 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.typing import LegendLocType
 
-from .._lib.units import _to_unit
+from .._lib.units import _ARCMIN_PER_RAD, _to_unit
 from ..beammap import BeamMap, ChannelFlag
 
 __all__ = ["plot_focal_plane"]
 
 STYLE_FILE = Path(__file__).resolve().parent / "resources" / "default.mplstyle"
-
-_RAD2ARCMIN = 60 * 180 / np.pi
 
 # good channels in blue, flagged ones in red, a pair that stays distinct for the
 # colour-blind; the reason of a flag is in the shape of its marker
@@ -74,8 +72,8 @@ def plot_focal_plane(
         ``"azel"`` frame.
     """
     fov = _to_unit(fov, u.arcmin)
-    lon = beammap.lon * _RAD2ARCMIN
-    lat = beammap.lat * _RAD2ARCMIN
+    lon = beammap.lon * _ARCMIN_PER_RAD
+    lat = beammap.lat * _ARCMIN_PER_RAD
     flags = beammap.flags
     good = flags == 0
 

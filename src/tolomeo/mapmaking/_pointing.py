@@ -5,6 +5,7 @@ from math import ceil
 import numpy as np
 from numpy.typing import NDArray
 
+from .._lib.units import _ARCSEC_PER_RAD
 from ..coords import Coordinates
 from ..coords._transforms import radec2xy, rot
 from ..map import MapGeometry
@@ -46,7 +47,7 @@ def _pointing_matrix(
     ra0, dec0 = geometry.center
     ra, dec = coords.ra, coords.dec
 
-    pixel_size = np.deg2rad(geometry.pixel_size / 3600.0)  # arcsec -> radians
+    pixel_size = geometry.pixel_size / _ARCSEC_PER_RAD  # arcsec -> radians
     nx, ny = geometry.nx, geometry.ny
     # position of the lower-left corner of the map on the tangent plane: the map is
     # centred on the tangent point

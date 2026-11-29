@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
+from .._lib.units import _ARCSEC_PER_DEG
 from ..map import MapGeometry, MapResult
 
 __all__ = ["check_fits_suffix", "read_map", "write_map"]
@@ -178,7 +179,7 @@ def read_map(path: str | Path) -> MapResult:
             geometry = MapGeometry(
                 nx=nx,
                 ny=ny,
-                pixel_size=abs(header["CDELT2"]) * 3600,
+                pixel_size=abs(header["CDELT2"]) * _ARCSEC_PER_DEG,
                 center=center,
                 projection=projection,
                 frame=frame,

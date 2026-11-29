@@ -9,14 +9,13 @@ from astropy.stats import sigma_clip
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
-from .._lib.units import Arcmin, Degrees
+from .._lib.units import _ARCMIN_PER_RAD, Arcmin, Degrees
 from ..coords._transforms import radec2latlon
 from ..map import MapGeometry
 from ..tod import Scan
 
 __all__ = ["EdgeMask", "Mask", "RadiusMask", "SigmaClipMask"]
 
-_ARCMIN2RAD = np.pi / (180 * 60)
 _BLOCK = 16384
 
 
@@ -82,7 +81,7 @@ class RadiusMask(BaseModel):
         else:
             ra0, dec0 = np.deg2rad(self.center)
 
-        radius = self.radius * _ARCMIN2RAD
+        radius = self.radius / _ARCMIN_PER_RAD
         coords, offsets = scan.coordinates, scan.offsets
         n_samples, n_det = coords.ra.size, offsets["lon"].size
         background = np.zeros((n_samples, n_det), dtype=bool)

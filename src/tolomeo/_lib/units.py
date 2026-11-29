@@ -21,6 +21,14 @@ from typing import Annotated, Any
 import astropy.units as u
 from pydantic import BeforeValidator
 
+# conversion factors between the units used across the package, defined only here.
+# Multiply by one to go to the unit on its left, divide to come back: the time of a
+# TOD is a MJD, in days, so seconds = days * _SECONDS_PER_DAY
+_SECONDS_PER_DAY = 86400.0
+_ARCSEC_PER_DEG = 3600.0
+_ARCMIN_PER_RAD = 180 * 60 / math.pi
+_ARCSEC_PER_RAD = 180 * 3600 / math.pi
+
 
 def _to_unit(value: Any, unit: u.UnitBase) -> float:
     """

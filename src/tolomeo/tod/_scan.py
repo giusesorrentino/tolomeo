@@ -15,14 +15,13 @@ from scipy.signal import welch
 from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
-from .._lib.units import Arcsec
+from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from ..coords import Coordinates
 from ._tod import _JUMP_FACTOR, TimeOrderedData
 
 __all__ = ["Scan", "ScanSpec"]
 
-_RADIAN_TO_ARCMIN = 180 * 60 / np.pi
 # samples fitted on each side of a gap, in units of the length of the gap
 _GAP_FIT_WINDOW_FACTOR = 2
 # spacing, in seconds, of the interior knots of the spline of patch(mode="spline"): the
@@ -155,7 +154,7 @@ class Scan(BaseModel):
 
             ra = self.coordinates.ra[start:stop]
             dec = self.coordinates.dec[start:stop]
-            t = self.tod.time[start:stop] * 86400
+            t = self.tod.time[start:stop] * _SECONDS_PER_DAY
 
             ok = self.tod.flags[start:stop] & np.isfinite(ra) & np.isfinite(dec)
             ra = np.unwrap(ra[ok])
@@ -172,7 +171,7 @@ class Scan(BaseModel):
             raise ValueError("No valid subscan.")
 
         speed = np.concatenate(speed)
-        return np.median(speed) * _RADIAN_TO_ARCMIN
+        return np.median(speed) * _ARCMIN_PER_RAD
 
     def to(
         self,
@@ -378,7 +377,7 @@ class Scan(BaseModel):
         # sample after it. Only the jumps inside a chunk are filled: two chunks are
         # independent, and the time between them (minutes to days) is not a gap of the
         # TOD. With "flag" no sample is inserted
-        seconds = (tod.time - tod.time[0]) * 86400
+        seconds = (tod.time - tod.time[0]) * _SECONDS_PER_DAY
         steps = np.diff(seconds)
         jump_end = np.flatnonzero(steps > _JUMP_FACTOR / sample_rate) + 1
         jump_end = jump_end[~np.isin(jump_end, tod.chunks)]
@@ -417,9 +416,10 @@ class Scan(BaseModel):
             seconds[start] + np.arange(1, length + 1) / sample_rate
             for start, length in zip(jump_start, gap_len, strict=True)
         ]
-        new_times = tod.time[0] + np.concatenate([np.empty(0), *new_seconds]) / 86400
+        inserted_seconds = np.concatenate([np.empty(0), *new_seconds])
+        new_times = tod.time[0] + inserted_seconds / _SECONDS_PER_DAY
         time = np.insert(tod.time, insert_index, new_times)
-        seconds = (time - time[0]) * 86400
+        seconds = (time - time[0]) * _SECONDS_PER_DAY
 
         # every filled sample is patched, so that the spectra use it
         patched = (

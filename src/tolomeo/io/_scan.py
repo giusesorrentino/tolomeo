@@ -9,6 +9,7 @@ import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
+from .._lib.units import _ARCSEC_PER_RAD
 from ..beammap._beammap import BeamMap
 from ..coords import Coordinates
 from ..coords._transforms import shift_boresight
@@ -19,7 +20,6 @@ __all__ = ["read_scan"]
 
 # unit strings accepted for the angular columns of the DATA TABLE
 _RADIAN_UNITS = {"rad", "radian", "radians"}
-_ARCSEC_TO_RAD = np.pi / (180 * 3600)
 
 # name of a detector column of the PH TABLE: chp_ and the id of the detector
 _CHANNEL_COLUMN = re.compile(r"chp_\d+")
@@ -342,7 +342,7 @@ def _read_subscan(file: Path, spec: ScanSpec, columns: list[str]) -> SubScan:
         d = _read_angle(data_hdu, "decj2000")
 
         ra, dec = shift_boresight(
-            r, d, spec.ra_offset * _ARCSEC_TO_RAD, spec.dec_offset * _ARCSEC_TO_RAD
+            r, d, spec.ra_offset / _ARCSEC_PER_RAD, spec.dec_offset / _ARCSEC_PER_RAD
         )
 
         n_samples = len(dt)

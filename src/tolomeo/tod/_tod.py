@@ -5,7 +5,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from .._lib.units import _conversion_factor
+from .._lib.units import _SECONDS_PER_DAY, _conversion_factor
 
 __all__ = ["TimeOrderedData"]
 
@@ -131,7 +131,7 @@ class TimeOrderedData(BaseModel):
         microseconds), because the steps of a stretch add up to its last time minus its
         first.
         """
-        dt = np.diff(self.time * 86400, axis=0)  # time is a MJD, in days
+        dt = np.diff(self.time * _SECONDS_PER_DAY, axis=0)  # time is a MJD, in days
         regular = (dt > 0) & (dt < _JUMP_FACTOR * np.median(dt))
         return regular.sum() / dt[regular].sum()
 

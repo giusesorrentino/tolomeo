@@ -42,7 +42,7 @@ from scipy.signal import welch
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
-from .._lib.units import _is_temperature
+from .._lib.units import _SECONDS_PER_DAY, _is_temperature
 from .._signal.filters import gain
 from ..map import MapGeometry
 from ..processing._config import Bandpass, FrequencyFilter, Highpass, Lowpass
@@ -454,7 +454,7 @@ def _auto_nperseg(
 
     # time between consecutive good samples, in seconds (time is in MJD, i.e. days):
     # dt[p] is the distance between the good samples p and p + 1
-    dt = np.diff(time[ok]) * 86400
+    dt = np.diff(time[ok]) * _SECONDS_PER_DAY
 
     # positions in time[ok] of the first good sample after every discontinuity:
     # where dt is longer than one sample, the good sample p + 1 starts a new segment

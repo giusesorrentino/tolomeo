@@ -15,6 +15,7 @@ from scipy.signal import periodogram, welch
 
 from .._lib.messages import _warn
 from .._lib.spectral import _prepare_for_spectrum
+from .._lib.units import _SECONDS_PER_DAY
 from ..mapmaking._noise import _auto_nperseg
 from ..tod import Scan, TimeOrderedData
 from ..tod._tod import _JUMP_FACTOR
@@ -35,7 +36,7 @@ def _stretches(tod: TimeOrderedData) -> list[tuple[int, int]]:
     A jump is a time step longer than ``_JUMP_FACTOR`` sampling steps, as between two
     subscans of a TOD that is not patched. Every chunk boundary ends a stretch too.
     """
-    seconds = (tod.time - tod.time[0]) * 86400
+    seconds = (tod.time - tod.time[0]) * _SECONDS_PER_DAY
     jumps = np.flatnonzero(np.diff(seconds) > _JUMP_FACTOR / tod.sample_rate) + 1
     edges = np.union1d(jumps, tod.chunks)
     return [(int(a), int(b)) for a, b in pairwise(edges) if b > a]

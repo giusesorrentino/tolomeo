@@ -11,7 +11,7 @@ from scipy.optimize import OptimizeWarning, curve_fit
 from scipy.spatial.distance import pdist, squareform
 
 from .._lib.parallel import _resolve_workers
-from .._lib.units import _to_unit
+from .._lib.units import _ARCSEC_PER_RAD, _to_unit
 from ..coords._transforms import radec2xy, rot
 from ..io._beammap import write_beammap
 from ..tod import Scan
@@ -21,8 +21,7 @@ __all__ = ["reconstruct_focal_plane"]
 
 logger = logging.getLogger(__name__)
 
-# one radian in arcsec, and the sigma of a Gaussian in units of its FWHM
-_RAD2ARCSEC = 180 / np.pi * 3600
+# the sigma of a Gaussian in units of its FWHM
 _FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
 
 
@@ -121,7 +120,7 @@ def reconstruct_focal_plane(
         coords.ra, coords.dec, coords.source_ra, coords.source_dec, projection="sin"
     )
     u_bs, v_bs = rot(-x, y, -coords.par_angle)
-    u_bs, v_bs = u_bs * _RAD2ARCSEC, v_bs * _RAD2ARCSEC
+    u_bs, v_bs = u_bs * _ARCSEC_PER_RAD, v_bs * _ARCSEC_PER_RAD
 
     # the maps cover the whole scan (Notes, point 8): an nx x ny grid centred on the
     # source, whose half sides are the largest distances of the valid samples of the
@@ -243,8 +242,8 @@ def reconstruct_focal_plane(
     reasons[snr < min_snr] |= ChannelFlag.LOW_SNR
 
     # offsets: minus the position of the source, in radians, relative to ref_channel
-    lon = np.deg2rad(-x0 / 3600)
-    lat = np.deg2rad(-y0 / 3600)
+    lon = -x0 / _ARCSEC_PER_RAD
+    lat = -y0 / _ARCSEC_PER_RAD
     k = scan.channel_ids.index(ref_channel)
     if not np.isfinite(lon[k]):
         raise ValueError(f"The reference channel {ref_channel} has no fit.")
@@ -255,7 +254,7 @@ def reconstruct_focal_plane(
 
     offsets = np.column_stack((lon, lat))
     pair_distances = pdist(offsets, metric="euclidean")
-    duplicate = squareform(pair_distances * _RAD2ARCSEC < 1).any(axis=0)
+    duplicate = squareform(pair_distances * _ARCSEC_PER_RAD < 1).any(axis=0)
     reasons[duplicate] |= ChannelFlag.DUPLICATE
 
     beammap = BeamMap(
@@ -263,8 +262,8 @@ def reconstruct_focal_plane(
         flags=reasons,
         lat=lat,
         lon=lon,
-        lat_error=np.deg2rad(y0_err / 3600),
-        lon_error=np.deg2rad(x0_err / 3600),
+        lat_error=y0_err / _ARCSEC_PER_RAD,
+        lon_error=x0_err / _ARCSEC_PER_RAD,
         ref_channel=ref_channel,
         ref_lat=float(ref_lat),
         ref_lon=float(ref_lon),
