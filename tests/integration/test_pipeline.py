@@ -25,11 +25,11 @@ from tolomeo.calibration import calibrate, skydip_responsivity
 from tolomeo.io import read_map, read_scan, read_skydip, write_map
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
+from tolomeo.masks import RadiusMask
 from tolomeo.processing import (
     Baseline,
     CommonMode,
     FilteringConfig,
-    RadiusMask,
     process_tod,
 )
 

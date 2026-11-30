@@ -13,9 +13,9 @@ from ..io import read_skydip, write_map
 from ..map import MapGeometry, MapResult
 from ..mapmaking import InverseNoise, estimate_inverse_noise, gls_map
 from ..mapmaking._noise import LeaveOneOutError
+from ..masks._masks import RadiusMask
 from ..plotting import plot_map
 from ..processing import process_tod
-from ..processing._masks import RadiusMask
 from ..tod import Scan
 from .config import RunConfig
 

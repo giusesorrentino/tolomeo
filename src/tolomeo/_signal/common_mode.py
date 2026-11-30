@@ -38,7 +38,7 @@ def remove_common_mode(
         True for the samples far from the source, which can be used.
         Shape ``(n_samples,)``, the same mask for every detector, or
         ``(n_samples, n_det)``, one mask per detector (for example the one built
-        from :class:`~tolomeo.processing.RadiusMask`).
+        from :class:`~tolomeo.masks.RadiusMask`).
     method : :class:`~tolomeo._typing.CommonModeMethod`
         How the common mode is estimated. The median is not moved by a noisy
         detector or by one that sees the source; the mean is. ``"corr"`` follows

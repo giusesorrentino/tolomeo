@@ -34,6 +34,7 @@ from .._signal.detrend import remove_baseline, remove_spline
 from .._signal.filters import bandpass, highpass, lowpass
 from .._signal.splines import bspline_knots
 from ..map import MapGeometry
+from ..masks._masks import RadiusMask
 from ..tod import Scan
 from ._config import (
     Bandpass,
@@ -46,7 +47,6 @@ from ._config import (
     RemoveSpline,
     Window,
 )
-from ._masks import RadiusMask
 
 logger = logging.getLogger(__name__)
 
@@ -360,7 +360,7 @@ def process_tod(
         Defaults to ``False``.
     geometry : :class:`~tolomeo.map.MapGeometry`, optional
         Grid of the map that will be made from the cleaned scan. It is needed only
-        with a :class:`~tolomeo.processing.RadiusMask`: the distance from the source
+        with a :class:`~tolomeo.masks.RadiusMask`: the distance from the source
         is measured on the plane of the projection of the map, so that the mask is
         where the source is in the map. Build it before cleaning; it only needs
         ``scan.source``. The other masks do not use it.

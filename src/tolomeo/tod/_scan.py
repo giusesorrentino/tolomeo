@@ -304,7 +304,7 @@ class Scan(BaseModel):
             Defaults to ``0``; None gives a different noise at every call.
         background : :class:`~numpy.ndarray` of bool, optional
             With ``mode="constrained"``, True for the samples that the spectrum of the
-            fill can use: False on the source (a mask of :mod:`~tolomeo.processing`),
+            fill can use: False on the source (a mask of :mod:`~tolomeo.masks`),
             so that its signal does not enter the noise of the fill. It only narrows
             the spectrum: the fill stays consistent with all the known samples, the
             source included. Shape ``(n_samples,)``, the same for every detector, or

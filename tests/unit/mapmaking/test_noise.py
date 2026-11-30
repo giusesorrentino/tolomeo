@@ -23,7 +23,8 @@ from tolomeo.mapmaking._noise import (
     _inverse_spectra,
     _shape_inverse,
 )
-from tolomeo.processing import Bandpass, EdgeMask, Highpass, Lowpass
+from tolomeo.masks import EdgeMask
+from tolomeo.processing import Bandpass, Highpass, Lowpass
 
 rng = np.random.default_rng(23)
 

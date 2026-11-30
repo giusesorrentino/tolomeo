@@ -108,8 +108,8 @@ from .._typing import ResidualNorm, Solver
 from ..io import read_scan
 from ..io._map import check_fits_suffix
 from ..map import MapGeometry
+from ..masks._masks import Mask
 from ..processing import FilteringConfig, FrequencyFilter
-from ..processing._masks import Mask
 from ..tod import Scan, ScanSpec
 
 

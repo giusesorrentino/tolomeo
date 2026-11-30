@@ -5,18 +5,16 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from tolomeo.masks import EdgeMask, RadiusMask, SigmaClipMask
 from tolomeo.processing import (
     Bandpass,
     Baseline,
     CommonMode,
-    EdgeMask,
     FilteringConfig,
     Highpass,
     Lowpass,
-    RadiusMask,
     RemoveModes,
     RemoveSpline,
-    SigmaClipMask,
     Window,
 )
 
