@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter
 from scipy.optimize import OptimizeWarning, curve_fit
 from scipy.spatial.distance import pdist, squareform
+from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD, _to_unit
@@ -167,38 +168,38 @@ def reconstruct_focal_plane(
     n_det = scan.tod.n_det
     smooth_sigma = fwhm * _FWHM2SIGMA / pix  # in pixels
 
-    # map of every detector, mean of its samples in every pixel, and its noise,
-    # robust to the few samples on the source (MAD)
-    maps = np.zeros((n_det, ny, nx))
-    noise = np.empty(n_det)
-    for j in range(n_det):
-        d = scan.tod.signal[good, j]
+    def fit_channel(channel_signal: NDArray[np.float64]) -> tuple[float, ...]:
+        """
+        Map, sign and Gaussian fit of one detector, from its column of the TOD.
+
+        Returns ``(x0, y0, x0_err, y0_err, snr, sign)``: the centre of the fit and
+        its errors in arcsec, the signal-to-noise ratio of the amplitude, and the
+        sign of the source, 0 if the map is not finite. A failed fit gives NaN for
+        all but the sign.
+        """
+        channel_map = np.zeros((ny, nx))
+        d = channel_signal[good]
         level = to_map(d)[seen] / hits[seen]
         # the median of the map is removed: the pixels with no hit stay at zero,
         # and must not stand out of the rest of the smoothed map
-        maps[j][seen] = level - np.median(level)
-        noise[j] = 1.4826 * np.median(np.abs(d - np.median(d)))
+        channel_map[seen] = level - np.median(level)
+        noise = median_abs_deviation(d, scale="normal")
 
-    # sign of the source in every detector (Notes, point 7): +1 if the largest
-    # excursion of its smoothed map is up, -1 if down, 0 if the map is not finite
-    signs = np.zeros(n_det)
-    for j in range(n_det):
-        s = gaussian_filter(maps[j], smooth_sigma)[seen]
+        # sign of the source in the detector (Notes, point 7): +1 if the largest
+        # excursion of its smoothed map is up, -1 if down. A map that is not finite
+        # keeps 0 and is not flipped: its fit fails
+        smooth = gaussian_filter(channel_map, smooth_sigma)
+        s = smooth[seen]
         med = np.median(s)
+        sign = 0
         if np.isfinite(med):
-            signs[j] = 1 if s.max() - med >= med - s.min() else -1
-    majority = 1 if signs.sum() >= 0 else -1
-    logger.info(
-        f"Sign of the source: {majority:+d} in {np.sum(signs == majority):.0f} "
-        f"detectors, {-majority:+d} in {np.sum(signs == -majority):.0f}."
-    )
-    maps *= signs[:, None, None]
+            sign = 1 if s.max() - med >= med - s.min() else -1
+            channel_map *= sign
+            smooth *= sign
 
-    def fit_channel(channel_map, noise):
         err = noise / np.sqrt(np.maximum(hits, 1))  # error of every pixel
 
         # starting point: brightest pixel of the map smoothed over one beam
-        smooth = gaussian_filter(channel_map, smooth_sigma)
         k_y, k_x = np.unravel_index(np.argmax(smooth), smooth.shape)
         x_start, y_start = x_centre[k_y, k_x], y_centre[k_y, k_x]
 
@@ -215,14 +216,14 @@ def reconstruct_focal_plane(
                 absolute_sigma=True,
             )
         except (RuntimeError, ValueError, OptimizeWarning):
-            return np.nan, np.nan, np.nan, np.nan, np.nan
+            return np.nan, np.nan, np.nan, np.nan, np.nan, sign
 
         errors = np.sqrt(np.diag(cov))
         x0, y0 = p[1], p[2]
         x0_err, y0_err = errors[1], errors[2]
         snr = p[0] / errors[0]
 
-        return x0, y0, x0_err, y0_err, snr
+        return x0, y0, x0_err, y0_err, snr, sign
 
     workers = _resolve_workers(workers)
     with warnings.catch_warnings():
@@ -230,11 +231,19 @@ def reconstruct_focal_plane(
         warnings.simplefilter("error", OptimizeWarning)
         with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = [
-                executor.submit(fit_channel, maps[j], noise[j]) for j in range(n_det)
+                executor.submit(fit_channel, scan.tod.signal[:, j])
+                for j in range(n_det)
             ]
             results = [future.result() for future in futures]
 
-    x0, y0, x0_err, y0_err, snr = np.array(results).T
+    x0, y0, x0_err, y0_err, snr, signs = np.array(results).T
+
+    # a detector against the majority is worth a look: a wrong sign, or no source
+    majority = 1 if signs.sum() >= 0 else -1
+    logger.info(
+        f"Sign of the source: {majority:+d} in {np.sum(signs == majority):.0f} "
+        f"detectors, {-majority:+d} in {np.sum(signs == -majority):.0f}."
+    )
 
     reasons = np.zeros(n_det, dtype=np.int64)
     reasons[~np.isfinite(x0)] |= ChannelFlag.FIT_FAILED
