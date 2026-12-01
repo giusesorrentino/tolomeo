@@ -72,7 +72,8 @@ def reconstruct_focal_plane(
         :func:`~tolomeo.io.read_scan` from the FITS headers). Its ``offsets`` are
         ignored: the maps use the boresight only.
     ref_channel : int or None
-        Channel whose offset is set to zero: the offsets are relative to it. None:
+        Channel whose offset is set to zero: the offsets are relative to it, so it
+        must have a good fit (see Raises). None:
         the offsets are from the boresight, as fitted, and the beammap has no
         reference channel.
     pixel_size : float or str, optional
@@ -110,7 +111,9 @@ def reconstruct_focal_plane(
     ------
     ValueError
         If the scan has no position of the source, if it has no valid sample, or if
-        the fit of ``ref_channel`` fails.
+        ``ref_channel`` is not good: its fit failed, its signal-to-noise ratio is
+        below ``min_snr`` or it is at the edge of the maps. Its position would then
+        be wrong, and so would all the offsets relative to it.
     """
     # everything in arcsec from here on
     pix = _to_unit(pixel_size, u.arcsec)
@@ -261,9 +264,19 @@ def reconstruct_focal_plane(
     lat = -y0 / _ARCSEC_PER_RAD
     ref_lon = ref_lat = None
     if ref_channel is not None:
+        # a finite position is not enough: a fit on noise, or at the edge, would
+        # shift all the offsets by its error. DUPLICATE does not count: a copy has
+        # the right position
         k = scan.channel_ids.index(ref_channel)
-        if not np.isfinite(lon[k]):
-            raise ValueError(f"The reference channel {ref_channel} has no fit.")
+        bad = reasons[k] & (
+            ChannelFlag.FIT_FAILED | ChannelFlag.LOW_SNR | ChannelFlag.AT_EDGE
+        )
+        if bad:
+            raise ValueError(
+                f"The reference channel {ref_channel} is not good "
+                f"({ChannelFlag(int(bad)).name}): choose another channel, or None "
+                "for the offsets from the boresight."
+            )
 
         ref_lon, ref_lat = float(lon[k]), float(lat[k])
         lon -= ref_lon

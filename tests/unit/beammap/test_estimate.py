@@ -129,8 +129,26 @@ def test_reconstruct_focal_plane_reference_without_fit_raises():
     signal = scan.tod.signal.copy()
     signal[:, 2] = np.nan
 
-    with pytest.raises(ValueError, match=r"reference channel 12 has no fit"):
+    with pytest.raises(ValueError, match=r"reference channel 12 is not good"):
         reconstruct_focal_plane(with_signal(scan, signal), REF, **OPTIONS)
+
+
+def test_reconstruct_focal_plane_reference_with_low_snr_raises():
+    # Check that a reference with a finite but unreliable fit is refused: here every
+    # channel is below the threshold.
+    with pytest.raises(ValueError, match=r"not good \(LOW_SNR\)"):
+        reconstruct_focal_plane(_beammap_scan(), REF, **{**OPTIONS, "min_snr": 1e9})
+
+
+def test_reconstruct_focal_plane_reference_at_edge_raises():
+    # The fourth detector sees the source near the edge of the scan: it cannot be
+    # the reference.
+    lon = OFFSETS_LON.copy()
+    lon[3] = 110 * ARCSEC
+    scan = _beammap_scan(lon=lon)
+
+    with pytest.raises(ValueError, match=r"AT_EDGE"):
+        reconstruct_focal_plane(scan, scan.channel_ids[3], **OPTIONS)
 
 
 def test_reconstruct_focal_plane_same_result_with_threads():
