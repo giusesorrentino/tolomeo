@@ -176,6 +176,16 @@ def reconstruct_focal_plane(
     n_det = scan.tod.n_det
     smooth_sigma = fwhm * _FWHM2SIGMA / pix  # in pixels
 
+    # noise of the smoothed maps, up to the noise of one sample, the same for all
+    # the detectors. A pixel has variance 1 / hits; smoothing with the weights w
+    # gives sum(w^2 / hits), and the square of a Gaussian kernel is a Gaussian
+    # narrower by sqrt(2). The constant factors do not matter: it only ranks the
+    # pixels by signal-to-noise ratio, so that the few samples at the edges of the
+    # scan, the noisiest pixels, do not decide the sign and the start of the fit
+    inv_hits = np.where(seen, 1 / np.maximum(hits, 1), 0.0)
+    smooth_noise = np.sqrt(gaussian_filter(inv_hits, smooth_sigma / np.sqrt(2)))
+    covered = seen & (smooth_noise > 0)
+
     def fit_channel(channel_signal: NDArray[np.float64]) -> tuple[float, ...]:
         """
         Map, sign and Gaussian fit of one detector, from its column of the TOD.
@@ -193,22 +203,28 @@ def reconstruct_focal_plane(
         channel_map[seen] = level - np.median(level)
         noise = median_abs_deviation(d, scale="normal")
 
-        # sign of the source in the detector (Notes, point 7): +1 if the largest
-        # excursion of its smoothed map is up, -1 if down. A map that is not finite
-        # keeps 0 and is not flipped: its fit fails
+        # smoothed map, and the same in units of its noise on the observed pixels
         smooth = gaussian_filter(channel_map, smooth_sigma)
-        s = smooth[seen]
+        significance = np.full((ny, nx), -np.inf)
+        significance[covered] = smooth[covered] / smooth_noise[covered]
+
+        # sign of the source in the detector (Notes, point 7): +1 if the largest
+        # excursion of its smoothed map, in units of its noise, is up, -1 if down.
+        # A map that is not finite keeps 0 and is not flipped: its fit fails
+        s = significance[covered]
         med = np.median(s)
         sign = 0
         if np.isfinite(med):
             sign = 1 if s.max() - med >= med - s.min() else -1
             channel_map *= sign
             smooth *= sign
+            significance[covered] *= sign
 
         err = noise / np.sqrt(np.maximum(hits, 1))  # error of every pixel
 
-        # starting point: brightest pixel of the map smoothed over one beam
-        k_y, k_x = np.unravel_index(np.argmax(smooth), smooth.shape)
+        # starting point: the most significant pixel of the map smoothed over one
+        # beam, not the brightest, which on a faint source is at the edges
+        k_y, k_x = np.unravel_index(np.argmax(significance), significance.shape)
         x_start, y_start = x_centre[k_y, k_x], y_centre[k_y, k_x]
 
         # fit on the observed pixels within fit_radius of the starting point
