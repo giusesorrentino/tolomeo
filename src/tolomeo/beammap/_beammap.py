@@ -138,7 +138,9 @@ class BeamMap(BaseModel):
         channels and of the good ones; for every reason of :class:`ChannelFlag` that
         some channel has, the number of channels flagged for it; the median error of
         the offsets of the good channels, in arcsec, when the errors are known; the
-        reference channel, when it is known. A channel can have more than one reason,
+        reference channel, or that there is none or it is not known (the offsets are
+        then from the boresight, or from an unknown channel of an old file). A
+        channel can have more than one reason,
         so the counts of the reasons can add up to more than the flagged channels.
         """
         lines = []
@@ -180,6 +182,8 @@ class BeamMap(BaseModel):
             )
         if self.ref_channel is not None:
             lines.append(f"Reference channel: {self.ref_channel}")
+        else:
+            lines.append("Reference channel: none, or not known")
 
         return "\n".join(lines)
 

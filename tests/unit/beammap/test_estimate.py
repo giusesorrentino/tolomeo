@@ -62,6 +62,24 @@ def test_reconstruct_focal_plane_recovers_the_offsets():
     assert beammap.time_range == (scan.tod.time.min(), scan.tod.time.max())
 
 
+def test_reconstruct_focal_plane_without_reference():
+    # Check that without a reference the offsets are from the boresight: the true
+    # ones, and those relative to a channel off the boresight plus its offsets.
+    scan = _beammap_scan()
+    other = scan.channel_ids[0]  # not at the boresight
+
+    absolute = reconstruct_focal_plane(scan, None, **OPTIONS)
+    relative = reconstruct_focal_plane(scan, other, **OPTIONS)
+
+    np.testing.assert_allclose(absolute.lon, OFFSETS_LON, atol=0.5 * ARCSEC)
+    np.testing.assert_allclose(absolute.lat, OFFSETS_LAT, atol=0.5 * ARCSEC)
+    np.testing.assert_allclose(absolute.lon, relative.lon + relative.ref_lon)
+    np.testing.assert_allclose(absolute.lat, relative.lat + relative.ref_lat)
+    assert absolute.ref_channel is None
+    assert absolute.ref_lon is None
+    assert absolute.ref_lat is None
+
+
 def test_reconstruct_focal_plane_sign_of_every_channel():
     # Check that a channel that sees the source with the opposite sign is found.
     scan = _beammap_scan(gains=(-1.0, -1.0, -1.0, 1.0))

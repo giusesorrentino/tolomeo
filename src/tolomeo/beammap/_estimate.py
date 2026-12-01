@@ -40,9 +40,11 @@ def _gaussian_2d(
     return amplitude * np.exp(-0.5 * r2 / sigma**2) + offset
 
 
+# TODO: check whether the maps of the duplicates have two peaks (a search in 2-D:
+# scipy.signal.find_peaks is 1-D)
 def reconstruct_focal_plane(
     scan: Scan,
-    ref_channel: int,
+    ref_channel: int | None,
     *,
     pixel_size: float | str = 4.0,
     fit_radius: float | str = 30.0,
@@ -69,8 +71,10 @@ def reconstruct_focal_plane(
         the position of the source of every sample (read by
         :func:`~tolomeo.io.read_scan` from the FITS headers). Its ``offsets`` are
         ignored: the maps use the boresight only.
-    ref_channel : int
-        Channel whose offset is set to zero: the offsets are relative to it.
+    ref_channel : int or None
+        Channel whose offset is set to zero: the offsets are relative to it. None:
+        the offsets are from the boresight, as fitted, and the beammap has no
+        reference channel.
     pixel_size : float or str, optional
         Side of the pixels of the maps. A number is in arcsec. About FWHM / 3 or
         smaller. Defaults to ``4``.
@@ -95,10 +99,11 @@ def reconstruct_focal_plane(
     -------
     BeamMap
         For every channel of ``scan``: ``lon`` and ``lat``, the offsets in radians
-        relative to ``ref_channel``, and their errors from the fit; ``flags``, 0
+        relative to ``ref_channel`` (from the boresight if None), and their errors
+        from the fit; ``flags``, 0
         for a good channel, otherwise the sum of its
         :class:`~tolomeo.beammap.ChannelFlag`. Also ``ref_channel`` with its
-        offsets from the boresight, ``min_snr`` as ``snr_threshold``, the name of the
+        offsets from the boresight (all None without a reference channel), ``min_snr`` as ``snr_threshold``, the name of the
         source and the time range of the scan.
 
     Raises
@@ -251,15 +256,18 @@ def reconstruct_focal_plane(
     reasons[snr < min_snr] |= ChannelFlag.LOW_SNR
 
     # offsets: minus the position of the source, in radians, relative to ref_channel
+    # if there is one, otherwise from the boresight
     lon = -x0 / _ARCSEC_PER_RAD
     lat = -y0 / _ARCSEC_PER_RAD
-    k = scan.channel_ids.index(ref_channel)
-    if not np.isfinite(lon[k]):
-        raise ValueError(f"The reference channel {ref_channel} has no fit.")
+    ref_lon = ref_lat = None
+    if ref_channel is not None:
+        k = scan.channel_ids.index(ref_channel)
+        if not np.isfinite(lon[k]):
+            raise ValueError(f"The reference channel {ref_channel} has no fit.")
 
-    ref_lon, ref_lat = lon[k], lat[k]
-    lon -= ref_lon
-    lat -= ref_lat
+        ref_lon, ref_lat = float(lon[k]), float(lat[k])
+        lon -= ref_lon
+        lat -= ref_lat
 
     offsets = np.column_stack((lon, lat))
     pair_distances = pdist(offsets, metric="euclidean")
@@ -274,8 +282,8 @@ def reconstruct_focal_plane(
         lat_error=y0_err / _ARCSEC_PER_RAD,
         lon_error=x0_err / _ARCSEC_PER_RAD,
         ref_channel=ref_channel,
-        ref_lat=float(ref_lat),
-        ref_lon=float(ref_lon),
+        ref_lat=ref_lat,
+        ref_lon=ref_lon,
         snr_threshold=min_snr,
         source_name=scan.coordinates.source_name,
         time_range=(float(np.nanmin(scan.tod.time)), float(np.nanmax(scan.tod.time))),

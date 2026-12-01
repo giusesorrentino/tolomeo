@@ -100,8 +100,9 @@ def test_beammap_summary_of_an_old_file():
 
     assert text.splitlines()[0] == "Channels: 3, of which 2 good"
     assert _reasons(text) == {"UNKNOWN": 1}
-    for absent in ["Source", "Observed", "SNR <", "Median error", "Reference"]:
+    for absent in ["Source", "Observed", "SNR <", "Median error"]:
         assert absent not in text
+    assert text.splitlines()[-1] == "Reference channel: none, or not known"
 
 
 def test_beammap_summary_with_every_channel_good():
