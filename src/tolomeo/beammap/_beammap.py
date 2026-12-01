@@ -2,8 +2,11 @@ from enum import IntFlag
 from typing import Self
 
 import numpy as np
+from astropy.time import Time
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
+
+from .._lib.units import _ARCSEC_PER_RAD
 
 __all__ = ["BeamMap", "ChannelFlag"]
 
@@ -126,3 +129,60 @@ class BeamMap(BaseModel):
             raise ValueError("duplicate detector ids in the beammap.")
 
         return self
+
+    def __str__(self) -> str:
+        """
+        Summary of the beammap, one line per fact.
+
+        The source and the time of the scan, when they are known; the number of
+        channels and of the good ones; for every reason of :class:`ChannelFlag` that
+        some channel has, the number of channels flagged for it; the median error of
+        the offsets of the good channels, in arcsec, when the errors are known; the
+        reference channel, when it is known. A channel can have more than one reason,
+        so the counts of the reasons can add up to more than the flagged channels.
+        """
+        lines = []
+        if self.source_name is not None:
+            lines.append(f"Source: {self.source_name}")
+        if self.time_range is not None:
+            times = Time(self.time_range, format="mjd", scale="utc", precision=0)
+            lines.append(f"Observed (UTC): {times[0].isot} - {times[1].isot}")
+
+        good = self.flags == 0
+        n_good = int(np.count_nonzero(good))
+        lines.append(f"Channels: {good.size}, of which {n_good} good")
+
+        # one line per reason that some channel has, in the order of ChannelFlag, with
+        # the names and the counts in columns
+        if n_good < good.size:
+            lines.append(
+                f"Flagged: {good.size - n_good} (a channel can have more than one "
+                "reason)"
+            )
+            name_width = max(len(reason.name) for reason in ChannelFlag)
+            count_width = len(str(good.size))
+            for reason in ChannelFlag:
+                count = int(np.count_nonzero(self.flags & reason))
+                if count == 0:
+                    continue
+                line = f"  {reason.name:<{name_width}}  {count:>{count_width}}"
+                if reason is ChannelFlag.LOW_SNR and self.snr_threshold is not None:
+                    line += f" (SNR < {self.snr_threshold:g})"
+                lines.append(line)
+
+        # the old files have no errors, and with no good channel there is no median
+        if self.lon_error is not None and self.lat_error is not None and n_good:
+            lon = np.median(self.lon_error[good]) * _ARCSEC_PER_RAD
+            lat = np.median(self.lat_error[good]) * _ARCSEC_PER_RAD
+            lines.append(
+                f'Median error of the offsets (good channels): lon {lon:.2f}", '
+                f'lat {lat:.2f}"'
+            )
+        if self.ref_channel is not None:
+            lines.append(f"Reference channel: {self.ref_channel}")
+
+        return "\n".join(lines)
+
+    def info(self) -> None:
+        """Print the summary of the beammap, the same text as ``str(beammap)``."""
+        print(self)
