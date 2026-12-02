@@ -14,6 +14,7 @@ from scipy.interpolate import make_lsq_spline
 from scipy.signal import welch
 from scipy.stats import median_abs_deviation
 
+from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
@@ -232,6 +233,7 @@ class Scan(BaseModel):
         side: Literal["previous", "next"] = "previous",
         seed: int | None = 0,
         background: NDArray[np.bool_] | None = None,
+        empty_spectrum: Literal["raise", "warn"] = "raise",
         workers: int | None = -1,
     ) -> Scan:
         r"""
@@ -311,6 +313,14 @@ class Scan(BaseModel):
             ``(n_samples, n_det)``, on this scan: build it after the cleaning, which
             drops the samples with no pointing. Ignored with ``mode="spline"``.
             Defaults to ``None``: every known sample.
+        empty_spectrum : {"raise", "warn"}, optional
+            With ``mode="constrained"``, what to do with a detector that has no Welch
+            block in a chunk, so no spectrum for its fill: every stretch of known
+            samples inside ``background`` is shorter than the block, as when the mask
+            covers most of the chunk. ``"raise"``: a ``ValueError`` that names the
+            detector and the chunk. ``"warn"``: its holes in that chunk are filled as
+            with ``mode="spline"``, which needs no spectrum, and one
+            ``RuntimeWarning`` at the end lists them. Defaults to ``"raise"``.
         workers : int or None, optional
             Threads: the detectors are filled in parallel. Negative values count back
             from the number of cores, None is one thread (see
@@ -327,14 +337,17 @@ class Scan(BaseModel):
         Raises
         ------
         ValueError
-            If ``mode``, ``where`` or ``side`` is not one of the accepted values, or
-            if ``background`` does not have the shape of this scan.
+            If ``mode``, ``where``, ``side`` or ``empty_spectrum`` is not one of the
+            accepted values, if ``background`` does not have the shape of this scan,
+            or, with ``empty_spectrum="raise"``, if a detector has no spectrum in a
+            chunk with holes.
 
         Warns
         -----
         RuntimeWarning
             With ``mode="constrained"``, if the conjugate gradient of the constrained
-            realization of a detector does not converge.
+            realization of a detector does not converge, and with
+            ``empty_spectrum="warn"`` if some holes were filled with the spline.
         """
         workers = _resolve_workers(workers)
 
@@ -345,6 +358,10 @@ class Scan(BaseModel):
             raise ValueError(f"`where` must be 'gap', 'flag' or 'both', got {where!r}.")
         if side not in ("previous", "next"):
             raise ValueError(f"`side` must be 'previous' or 'next', got {side!r}.")
+        if empty_spectrum not in ("raise", "warn"):
+            raise ValueError(
+                f"`empty_spectrum` must be 'raise' or 'warn', got {empty_spectrum!r}."
+            )
         if background is not None:
             shapes = ((self.tod.n_samples,), (self.tod.n_samples, self.tod.n_det))
             if background.shape not in shapes:
@@ -357,7 +374,9 @@ class Scan(BaseModel):
         # one generator per detector: a Generator must not be shared between threads
         rngs = np.random.default_rng(seed).spawn(self.tod.n_det)
 
-        return self._patch_tod(mode, where, side, rngs, background, workers)
+        return self._patch_tod(
+            mode, where, side, rngs, background, empty_spectrum, workers
+        )
 
     def _patch_tod(
         self,
@@ -366,6 +385,7 @@ class Scan(BaseModel):
         side: str,
         rngs: list[np.random.Generator],
         background: NDArray[np.bool_] | None,
+        empty_spectrum: str,
         workers: int,
     ) -> Scan:
         """Insert the missing samples and fill the holes, as :meth:`patch` does."""
@@ -450,24 +470,26 @@ class Scan(BaseModel):
         lengths = stops - starts
         is_hole = ~known[starts]
 
+        # the windows of the spline, for mode="spline" and for the holes of
+        # mode="constrained" with no spectrum. Samples fitted on each side of every
+        # hole: at least _GAP_FIT_WINDOW_FACTOR times the hole and a quarter of the
+        # shortest known stretch, but at most the known stretch next to it, in the
+        # same chunk; none on a side where the hole touches the boundary of the chunk
+        chunk_of = np.searchsorted(chunks, starts, side="right") - 1
+        # (no known stretch at all: nothing to fit, and _spline_fill gives zeros)
+        min_window = lengths[~is_hole].min() // 4 if (~is_hole).any() else 0
+        holes = []
+        for i in np.flatnonzero(is_hole):
+            want = max(min_window, _GAP_FIT_WINDOW_FACTOR * lengths[i])
+            left = right = 0
+            if i > 0 and chunk_of[i - 1] == chunk_of[i]:
+                left = min(want, lengths[i - 1])
+            if i + 1 < starts.size and chunk_of[i + 1] == chunk_of[i]:
+                right = min(want, lengths[i + 1])
+            fit = np.r_[starts[i] - left : starts[i], stops[i] : stops[i] + right]
+            holes.append((slice(starts[i], stops[i]), fit))
+
         if mode == "spline":
-            # samples fitted on each side of every hole: at least _GAP_FIT_WINDOW_FACTOR
-            # times the hole and a quarter of the shortest known stretch, but at most
-            # the known stretch next to it, in the same chunk; none on a side where
-            # the hole touches the boundary of the chunk
-            chunk_of = np.searchsorted(chunks, starts, side="right") - 1
-            # (no known stretch at all: nothing to fit, and _spline_fill gives zeros)
-            min_window = lengths[~is_hole].min() // 4 if (~is_hole).any() else 0
-            holes = []
-            for i in np.flatnonzero(is_hole):
-                want = max(min_window, _GAP_FIT_WINDOW_FACTOR * lengths[i])
-                left = right = 0
-                if i > 0 and chunk_of[i - 1] == chunk_of[i]:
-                    left = min(want, lengths[i - 1])
-                if i + 1 < starts.size and chunk_of[i + 1] == chunk_of[i]:
-                    right = min(want, lengths[i + 1])
-                fit = np.r_[starts[i] - left : starts[i], stops[i] : stops[i] + right]
-                holes.append((slice(starts[i], stops[i]), fit))
 
             def patch_detector(j: int) -> None:
                 """The fill of every hole of detector ``j``, from its window."""
@@ -481,14 +503,19 @@ class Scan(BaseModel):
             # the import would be circular
             from ..mapmaking._noise import _FLOOR_FACTOR, _auto_nperseg
 
+            # (detector, chunk) with no spectrum, filled with the spline; appended from
+            # the threads, read after them
+            no_spectrum = []
+
             # the spectrum of every chunk with holes, in the thread of each detector:
             # Welch on the stretches of samples that are known and inside `background`
             # (different for every detector), so that neither the fills nor the source
-            # enter it. Blocks chosen on the known samples as in estimate_inverse_noise,
+            # enter it. Blocks chosen on those same stretches, as estimate_inverse_noise
+            # does on its own, so that a mask that cuts them still leaves whole blocks;
             # with its floor so that every variance is positive
             def patch_detector(j: int) -> None:
                 """The constrained realization of detector ``j``, chunk by chunk."""
-                for a, b in pairwise(chunks):
+                for c, (a, b) in enumerate(pairwise(chunks)):
                     rows = slice(a, b)
                     cell = (rows, j)
                     if known[rows].all() or not known[rows].any():
@@ -497,10 +524,28 @@ class Scan(BaseModel):
                     good = known[rows]
                     if background is not None:
                         good = good & background[cell]
-                    nperseg = _auto_nperseg(time[rows], known[rows], sample_rate)
-                    freqs, psd = _welch_on_runs(
-                        signal[cell], good, sample_rate, nperseg
-                    )
+                    psd = None
+                    if good.any():
+                        nperseg = _auto_nperseg(time[rows], good, sample_rate)
+                        freqs, psd = _welch_on_runs(
+                            signal[cell], good, sample_rate, nperseg
+                        )
+                    if psd is None or not np.isfinite(psd).all():
+                        if empty_spectrum == "raise":
+                            raise ValueError(
+                                f"Detector {self.channel_ids[j]} has no Welch block "
+                                f"in chunk {c}: its known samples inside `background` "
+                                "make no stretch as long as a block. Use a background "
+                                "that masks less, or empty_spectrum='warn' to fill "
+                                "these holes with the spline."
+                            )
+                        no_spectrum.append((j, c))
+                        for hole, fit in holes:
+                            if a <= hole.start < b:
+                                signal[hole, j] = _spline_fill(
+                                    seconds[fit], signal[fit, j], seconds[hole], rngs[j]
+                                )
+                        continue
                     psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
                     signal[cell] = _constrained_fill(
                         signal[cell],
@@ -515,6 +560,13 @@ class Scan(BaseModel):
         # exception of a thread, if any
         with ThreadPoolExecutor(max_workers=workers) as executor:
             list(executor.map(patch_detector, range(tod.n_det)))
+        if mode != "spline" and no_spectrum:
+            channels = sorted({self.channel_ids[j] for j, _ in no_spectrum})
+            _warn(
+                f"{len(no_spectrum)} chunks of detectors had no Welch block, and their "
+                f"holes were filled with the spline (channels {channels}).",
+                RuntimeWarning,
+            )
 
         # no pointing for the new samples (NaN: they fall outside every map); the
         # position of the source, when there is one, is copied from the sample before
@@ -648,7 +700,7 @@ def _welch_on_runs(
     freqs, psd : :class:`~numpy.ndarray` of float64
         Frequencies, in Hz, and one-sided PSD of every column. Shape
         ``(nperseg // 2 + 1,)`` and ``(nperseg // 2 + 1,)`` or
-        ``(nperseg // 2 + 1, n_det)``.
+        ``(nperseg // 2 + 1, n_det)``. The PSD is NaN if no run holds a block.
     """
     # first and one-past-last sample of every run of good samples
     edges = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
@@ -665,4 +717,6 @@ def _welch_on_runs(
         )
         total += n * psd
         n_blocks += n
+    if n_blocks == 0:  # no run as long as a block: no spectrum
+        return freqs, np.full_like(total, np.nan)
     return freqs, total / n_blocks
