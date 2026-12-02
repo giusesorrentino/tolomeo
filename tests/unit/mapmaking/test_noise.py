@@ -371,6 +371,15 @@ def test_auto_nperseg_flags_and_gaps_end_the_segments():
     assert _auto_nperseg(time, np.ones(100, dtype=bool), SAMPLE_RATE) == 32
 
 
+def test_auto_nperseg_is_at_least_two():
+    # Isolated good samples are segments of one sample: still a block of 2, as the
+    # Notes promise, not 1 (half of it would be a division by zero in Welch).
+    ok = np.zeros(100, dtype=bool)
+    ok[::2] = True
+
+    assert _auto_nperseg(_times(100), ok, SAMPLE_RATE) == 2
+
+
 @pytest.mark.parametrize(
     "n_samples, expected",
     [

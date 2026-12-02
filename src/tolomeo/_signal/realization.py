@@ -198,7 +198,9 @@ def _conjugate_gradient(
     with the threads of the callers (:meth:`~tolomeo.tod.Scan.patch` fills the
     detectors in parallel); the sums of numpy here stay on the calling thread. With
     ``maxiter`` None, ten times the size of ``b``, as SciPy. A ``RuntimeWarning`` if
-    ``tol`` is not reached: then ``y`` is the last iterate.
+    ``tol`` is not reached: then ``y`` is the last iterate. A ``ValueError`` as soon
+    as the residual is not finite (NaN or inf in ``b`` or in the operator, as a
+    spectrum with no Welch block): the iterations could never stop on it.
     """
     maxiter = 10 * b.size if maxiter is None else maxiter
     stop = tol**2 * (b * b).sum()
@@ -208,6 +210,11 @@ def _conjugate_gradient(
     p = r.copy()  # the search direction
     rr = (r * r).sum()
     for _ in range(maxiter):
+        if not np.isfinite(rr):
+            raise ValueError(
+                "The conjugate gradient of the gap filling has a residual that is not "
+                "finite: the TOD or the spectrum of the fill has NaN or inf."
+            )
         if rr <= stop:
             break
         ap = matvec(p)

@@ -477,7 +477,8 @@ def _auto_nperseg(
     # and not longer than the longest power of two that still gives _MIN_BLOCKS Welch
     # blocks on the whole TOD (see the Notes); at least 2, also for a tiny TOD
     max_nperseg = max(int(2 * time.size / (_MIN_BLOCKS + 1)), 2)
-    nperseg = min(nperseg, 1 << (max_nperseg.bit_length() - 1))
+    # (and at least 2 when every segment is a single sample)
+    nperseg = max(min(nperseg, 1 << (max_nperseg.bit_length() - 1)), 2)
 
     # halve the block until the segments shorter than it hold at most a fraction
     # _MAX_DISCARDED of the good samples. The smallest block has 2 samples, the

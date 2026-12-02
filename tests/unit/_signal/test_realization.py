@@ -4,6 +4,7 @@ from scipy.signal import welch
 
 from tolomeo._signal.realization import (
     _apply_precision,
+    _conjugate_gradient,
     draw_noise,
     fill_gaps,
     rfft_variances,
@@ -162,3 +163,12 @@ def test_fill_gaps_not_converged_warns():
 
     with pytest.warns(RuntimeWarning, match="did not reach"):
         fill_gaps(tod, good, variances, np.random.default_rng(9), maxiter=1)
+
+
+def test_conjugate_gradient_stops_on_a_residual_not_finite():
+    # A NaN must stop it at once, not after maxiter iterations.
+    b = np.ones(16)
+    b[3] = np.nan
+
+    with pytest.raises(ValueError, match="not finite"):
+        _conjugate_gradient(lambda v: v, b, tol=1e-8, maxiter=None)
