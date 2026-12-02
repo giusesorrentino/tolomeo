@@ -137,7 +137,7 @@ def test_gls_map_with_white_weights_is_the_binned_map(solver):
     np.testing.assert_allclose(
         result.image[observed], binned.image[observed], atol=1e-10
     )
-    np.testing.assert_array_equal(result.image[~observed], 0.0)
+    assert np.isnan(result.image[~observed]).all()
 
 
 def test_gls_map_starts_from_the_binned_map():
@@ -176,8 +176,12 @@ def test_gls_map_cg_and_minres_give_the_same_map(residual_norm):
     cg, minres = maps["cg"], maps["minres"]
     assert cg.converged and minres.converged
     assert cg.residual <= 1e-8 and minres.residual <= 1e-8
+    observed = cg.hits > 0
     np.testing.assert_allclose(
-        minres.image, cg.image, rtol=0, atol=1e-6 * np.abs(cg.image).max()
+        minres.image[observed],
+        cg.image[observed],
+        rtol=0,
+        atol=1e-6 * np.abs(cg.image[observed]).max(),
     )
 
 
@@ -223,7 +227,7 @@ def test_gls_map_flagged_samples_do_not_touch_the_map():
     scan.tod.signal[100:200] = 1e6
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan), tol=1e-12)
 
-    np.testing.assert_allclose(result.image, reference.image, atol=1e-8)
+    np.testing.assert_allclose(result.image, reference.image, atol=1e-8, equal_nan=True)
     np.testing.assert_array_equal(result.hits, reference.hits)
 
 
@@ -258,7 +262,7 @@ def test_gls_map_min_hits_frac():
     keep = all_hits >= 0.5 * all_hits.max()
     np.testing.assert_array_equal(result.hits[keep], all_hits[keep])
     np.testing.assert_array_equal(result.hits[~keep], 0)
-    np.testing.assert_array_equal(result.image[~keep], 0.0)
+    assert np.isnan(result.image[~keep]).all()
 
 
 def test_gls_map_does_not_depend_on_workers():
@@ -269,7 +273,7 @@ def test_gls_map_does_not_depend_on_workers():
     many = gls_map(scan, GEOMETRY, inv_noise, workers=3)
 
     assert one.n_iter == many.n_iter
-    np.testing.assert_allclose(one.image, many.image, atol=1e-10)
+    np.testing.assert_allclose(one.image, many.image, atol=1e-10, equal_nan=True)
 
 
 @pytest.mark.parametrize(

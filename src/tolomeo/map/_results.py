@@ -20,8 +20,8 @@ class MapResult(BaseModel):
     ----------
     image : :class:`~numpy.ndarray` of float64
         The map, in the units of the TOD. Pixel ``(iy, ix)`` is the element
-        ``image[iy, ix]``; the flat kernel pixel is ``iy * nx + ix``.
-        Shape ``(ny, nx)``.
+        ``image[iy, ix]``; the flat kernel pixel is ``iy * nx + ix``. Pixels with
+        ``hits == 0`` are NaN. Shape ``(ny, nx)``.
     hits : :class:`~numpy.ndarray` of int64
         Number of valid samples that fell in every pixel. Shape ``(ny, nx)``.
     n_iter : int

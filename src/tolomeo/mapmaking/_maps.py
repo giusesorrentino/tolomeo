@@ -143,8 +143,9 @@ def gls_map(
     -------
     :class:`~tolomeo.map.MapResult`
         ``image``, ``hits`` and ``weights`` with shape ``(ny, nx)``, the solver, its
-        number of iterations, the final relative residual and whether it converged. A
-        ``RuntimeWarning`` is issued if it did not.
+        number of iterations, the final relative residual and whether it converged.
+        ``image`` is NaN where ``hits == 0``. A ``RuntimeWarning`` is issued if the
+        solver did not converge.
 
     Raises
     ------
@@ -307,9 +308,12 @@ def gls_map(
 
     # the flat maps go back to 2-D, (ny, nx); the virtual pixel is dropped
     shape = (geometry.ny, geometry.nx)
+    hits = hits.reshape(shape)
+    image = np.where(hits > 0, x[:n_pixels].reshape(shape), np.nan)
+
     return MapResult(
-        image=x[:n_pixels].reshape(shape),
-        hits=hits.reshape(shape),
+        image=image,
+        hits=hits,
         n_iter=n_iter,
         residual=residual,
         geometry=geometry,
