@@ -5,6 +5,7 @@ import pytest
 
 from tests.common import DEC0, PIXEL_SIZE, RA0, make_scan, with_signal
 from tolomeo.map import MapGeometry
+from tolomeo.masks import RadiusMask
 from tolomeo.processing import (
     Bandpass,
     Baseline,
@@ -12,7 +13,6 @@ from tolomeo.processing import (
     FilteringConfig,
     Highpass,
     Lowpass,
-    RadiusMask,
     RemoveModes,
     Window,
     clean_subscans,
