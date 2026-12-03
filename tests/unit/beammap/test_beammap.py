@@ -156,7 +156,7 @@ def test_channel_flag_values():
     # Check that every reason is its own bit, so that their sum keeps all of them.
     values = [int(flag) for flag in ChannelFlag]
 
-    assert values == [1, 2, 4, 8, 16]
+    assert values == [1, 2, 4, 8, 16, 32]
 
 
 def test_channel_flag_reasons_of_a_channel():

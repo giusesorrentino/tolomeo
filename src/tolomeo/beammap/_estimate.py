@@ -6,8 +6,9 @@ from pathlib import Path
 import astropy.units as u
 import numpy as np
 from numpy.typing import NDArray
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, label
 from scipy.optimize import OptimizeWarning, curve_fit
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import median_abs_deviation
 
@@ -16,7 +17,7 @@ from .._lib.units import _ARCSEC_PER_RAD, _to_unit
 from ..coords._transforms import radec2xy, rot
 from ..io._beammap import write_beammap
 from ..tod import Scan
-from ._beammap import BeamMap, ChannelFlag
+from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
 
 __all__ = ["reconstruct_focal_plane"]
 
@@ -40,8 +41,20 @@ def _gaussian_2d(
     return amplitude * np.exp(-0.5 * r2 / sigma**2) + offset
 
 
-# TODO: check whether the maps of the duplicates have two peaks (a search in 2-D:
-# scipy.signal.find_peaks is 1-D)
+def _count_peaks(snr_map: NDArray[np.float64], min_snr: float) -> int:
+    """
+    Number of peaks in a map of the signal-to-noise ratio.
+
+    The peaks are the connected islands above ``min_snr`` and above half the
+    maximum (``scipy.signal.find_peaks`` is 1-D): cutting at half-maximum, the FWHM
+    contour, avoids counting the optical sidelobes of bright calibrators like Mars
+    or 3C84.
+    """
+    threshold = max(min_snr, 0.5 * snr_map.max())
+    _, n_peaks = label(snr_map > threshold)
+    return n_peaks
+
+
 def reconstruct_focal_plane(
     scan: Scan,
     ref_channel: int | None,
@@ -101,19 +114,21 @@ def reconstruct_focal_plane(
     BeamMap
         For every channel of ``scan``: ``lon`` and ``lat``, the offsets in radians
         relative to ``ref_channel`` (from the boresight if None), and their errors
-        from the fit; ``flags``, 0
-        for a good channel, otherwise the sum of its
-        :class:`~tolomeo.beammap.ChannelFlag`. Also ``ref_channel`` with its
-        offsets from the boresight (all None without a reference channel), ``min_snr`` as ``snr_threshold``, the name of the
-        source and the time range of the scan.
+        from the fit; ``flags``, 0 for a good channel, otherwise the sum of its
+        :class:`~tolomeo.beammap.ChannelFlag` (of the channels fitted less than 1
+        arcsec apart, at most one is good). Also ``ref_channel`` with its
+        offsets from the boresight (all None without a reference channel), ``min_snr``
+        as ``snr_threshold``, the name of the source and the time range of the scan.
 
     Raises
     ------
     ValueError
         If the scan has no position of the source, if it has no valid sample, or if
         ``ref_channel`` is not good: its fit failed, its signal-to-noise ratio is
-        below ``min_snr`` or it is at the edge of the maps. Its position would then
-        be wrong, and so would all the offsets relative to it.
+        below ``min_snr``, it is at the edge of the maps, or its map has the peaks
+        of more resonances (:attr:`~tolomeo.beammap.ChannelFlag.FREQ_COLLISION`).
+        Its position would then be wrong, and so would all the offsets relative to
+        it.
     """
     # everything in arcsec from here on
     pix = _to_unit(pixel_size, u.arcsec)
@@ -274,18 +289,85 @@ def reconstruct_focal_plane(
     reasons[(np.abs(x0) > edge_x) | (np.abs(y0) > edge_y)] |= ChannelFlag.AT_EDGE
     reasons[snr < min_snr] |= ChannelFlag.LOW_SNR
 
-    # offsets: minus the position of the source, in radians, relative to ref_channel
-    # if there is one, otherwise from the boresight
+    # offsets from the boresight, in radians: minus the position of the source
     lon = -x0 / _ARCSEC_PER_RAD
     lat = -y0 / _ARCSEC_PER_RAD
+    k_ref = None if ref_channel is None else scan.channel_ids.index(ref_channel)
+
+    # detectors fitted within 1 arcsec of each other are two tones on the same
+    # resonance (copies) or on resonances close in frequency (a collision). the
+    # distances do not depend on the reference, so the groups are found before it
+    # is checked: a reference in a collision is not good. pairwise closeness is not
+    # transitive, so the groups are the connected components of the adjacency graph
+    offsets = np.column_stack((lon, lat))
+    pair_distances = pdist(offsets, metric="euclidean")
+    adjacency = squareform(pair_distances * _ARCSEC_PER_RAD < _DUPLICATE_RADIUS)
+
+    _, group_id = connected_components(adjacency, directed=False)
+    # the SNR is that of the smoothed map, defined wherever the smoothing reaches an
+    # observed pixel: on the observed pixels only, an island would break along the
+    # empty rows between the scan lines and count as more peaks
+    smoothed = smooth_noise > 0
+    # TODO: reuse the maps of fit_channel instead of rebuilding them
+    for g in np.flatnonzero(np.bincount(group_id) > 1):
+        members = np.flatnonzero(group_id == g)
+        snr_maps = {}  # member -> its map of the SNR; none if it cannot be made
+
+        for m in members:
+            d = scan.tod.signal[good, m]
+            noise = median_abs_deviation(d, scale="normal")
+            if signs[m] == 0 or not np.isfinite(noise) or noise <= 0:
+                continue
+
+            # rebuild the smoothed map as in fit_channel, flipped to positive
+            ch_map = np.zeros((ny, nx))
+            level = to_map(d)[seen] / hits[seen]
+            ch_map[seen] = (level - np.median(level)) * signs[m]
+            smooth = gaussian_filter(ch_map, smooth_sigma)
+
+            # smooth_noise above dropped constant factors because it only ranked
+            # pixels; here we need the actual SNR per pixel. squaring a normalised
+            # 2-D Gaussian of width sigma leaves a prefactor 1 / (4 * pi * sigma^2)
+            # in front of the narrower kernel of width sigma / sqrt(2)
+            snr_maps[m] = np.zeros((ny, nx))
+            snr_maps[m][smoothed] = (
+                smooth[smoothed]
+                / smooth_noise[smoothed]
+                * (np.sqrt(4 * np.pi) * smooth_sigma / noise)
+            )
+
+        # a peak of another resonance must exceed the threshold in EVERY channel of
+        # the group at the same position, filtering out single-channel noise
+        # spikes: then every tone reads more than one resonator, and the whole
+        # group is discarded. a member with no map cannot be checked, and is left out
+        group_snr = np.min(list(snr_maps.values()), axis=0) if snr_maps else None
+        if group_snr is not None and _count_peaks(group_snr, min_snr) > 1:
+            reasons[members] |= ChannelFlag.FREQ_COLLISION
+            continue
+
+        # a single peak: copies of the same resonance, and one of them is kept. the
+        # reference, whose position is that of the others; otherwise the highest SNR
+        # among the channels whose own map has a single peak, since a second peak in
+        # some of them only does not survive the minimum above
+        if k_ref is not None and k_ref in members:
+            best = k_ref
+        else:
+            single = [m for m, s in snr_maps.items() if _count_peaks(s, min_snr) == 1]
+            candidates = np.array(single) if single else members
+            best = candidates[np.argmax(snr[candidates])]
+        reasons[members[members != best]] |= ChannelFlag.DUPLICATE
+
+    # offsets relative to ref_channel, if there is one
     ref_lon = ref_lat = None
-    if ref_channel is not None:
-        # a finite position is not enough: a fit on noise, or at the edge, would
-        # shift all the offsets by its error. DUPLICATE does not count: a copy has
-        # the right position
-        k = scan.channel_ids.index(ref_channel)
-        bad = reasons[k] & (
-            ChannelFlag.FIT_FAILED | ChannelFlag.LOW_SNR | ChannelFlag.AT_EDGE
+    if k_ref is not None:
+        # a finite position is not enough: a fit on noise, at the edge, or on the
+        # peaks of more resonances would shift all the offsets by its error.
+        # DUPLICATE does not count: a copy has the right position
+        bad = reasons[k_ref] & (
+            ChannelFlag.FIT_FAILED
+            | ChannelFlag.LOW_SNR
+            | ChannelFlag.AT_EDGE
+            | ChannelFlag.FREQ_COLLISION
         )
         if bad:
             raise ValueError(
@@ -294,14 +376,9 @@ def reconstruct_focal_plane(
                 "for the offsets from the boresight."
             )
 
-        ref_lon, ref_lat = float(lon[k]), float(lat[k])
+        ref_lon, ref_lat = float(lon[k_ref]), float(lat[k_ref])
         lon -= ref_lon
         lat -= ref_lat
-
-    offsets = np.column_stack((lon, lat))
-    pair_distances = pdist(offsets, metric="euclidean")
-    duplicate = squareform(pair_distances * _ARCSEC_PER_RAD < 1).any(axis=0)
-    reasons[duplicate] |= ChannelFlag.DUPLICATE
 
     beammap = BeamMap(
         channel_ids=np.array(scan.channel_ids),

@@ -10,6 +10,10 @@ from .._lib.units import _ARCSEC_PER_RAD
 
 __all__ = ["BeamMap", "ChannelFlag"]
 
+# arcsec: channels fitted closer than this form a group, see ChannelFlag.DUPLICATE
+# and ChannelFlag.FREQ_COLLISION
+_DUPLICATE_RADIUS = 1.0
+
 
 class ChannelFlag(IntFlag):
     """
@@ -30,14 +34,22 @@ class ChannelFlag(IntFlag):
         2: the fitted amplitude over its error is below the threshold, the
         ``snr_threshold`` of the :class:`BeamMap`.
     DUPLICATE : int
-        4: another channel is less than 1 arcsec away, usually because the same
-        tone is written in two channels (identical data).
+        4: another channel is less than 1 arcsec away, and their maps share a
+        single peak: two tones on the same resonance. One channel of such a group
+        is kept, the reference channel if it is in the group, otherwise the one
+        with the highest signal-to-noise ratio among those whose own map has a
+        single peak; the others have this flag. Their position is right.
     AT_EDGE : int
         8: the centre of the fit is closer than ``fit_radius`` to the edge of the
         maps, where its cutout is cut.
     UNKNOWN : int
         16: flagged in a file that does not say why: in the older MISTRAL files the
         flag is only 0 or 1.
+    FREQ_COLLISION : int
+        32: another channel is less than 1 arcsec away, and their maps share more
+        than one peak: resonances close in frequency, so that every tone reads more
+        than one resonator. The fit follows the brightest peak, not necessarily the
+        detector, and every channel of the group has this flag.
     """
 
     FIT_FAILED = 1
@@ -45,6 +57,7 @@ class ChannelFlag(IntFlag):
     DUPLICATE = 4
     AT_EDGE = 8
     UNKNOWN = 16
+    FREQ_COLLISION = 32
 
 
 class BeamMap(BaseModel):

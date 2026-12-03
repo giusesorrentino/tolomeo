@@ -33,8 +33,31 @@ def test_plot_focal_plane_counts_every_reason():
     assert "fit failed: 1 (no position)" in texts
     assert "low S/N: 1 (1 outside)" in texts
     assert "at the edge: 1 (1 outside)" in texts
-    assert "duplicate: 1" in texts
+    assert "duplicate: 1 (copies, not shown)" in texts
     assert not any(text.startswith("reason unknown") for text in texts)
+
+    plt.close(fig)
+
+
+def test_plot_focal_plane_good_channel_with_a_copy():
+    # Check that the copy is not drawn and that the good channel it copies has its own
+    # legend entry: channel 1 is 0.01 arcsec from channel 0, channel 2 is alone.
+    beammap = BeamMap(
+        channel_ids=np.arange(3),
+        flags=np.array([0, ChannelFlag.DUPLICATE, 0]),
+        lat=np.array([0.0, 0.0, 0.5]) * ARCMIN,
+        lon=np.array([0.0, 0.01 / 60, -0.5]) * ARCMIN,
+    )
+
+    fig = plot_focal_plane(beammap)
+
+    ax = fig.axes[0]
+    texts = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert "good: 1" in texts
+    assert "good, with a copy: 1" in texts
+    assert "duplicate: 1 (copies, not shown)" in texts
+    drawn = sum(len(c.get_offsets()) for c in ax.collections)
+    assert drawn == 2
 
     plt.close(fig)
 
@@ -73,8 +96,9 @@ def test_plot_focal_plane_new_file_lists_every_reason():
         "good: 1",
         "fit failed: 0 (no position)",
         "low S/N: 1",
-        "duplicate: 0",
+        "duplicate: 0 (copies, not shown)",
         "at the edge: 0",
+        "frequency collision: 0",
     ]
 
     plt.close(fig)

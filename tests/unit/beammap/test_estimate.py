@@ -111,17 +111,55 @@ def test_reconstruct_focal_plane_at_edge():
     np.testing.assert_array_equal(beammap.flags[:3], 0)
 
 
-def test_reconstruct_focal_plane_duplicates():
-    # Check that two channels with the same data are both flagged.
+@pytest.mark.parametrize(
+    ("source", "copy", "flagged"),
+    [(0, 3, 3), (2, 1, 1)],  # the second: a copy of the reference, which is kept
+)
+def test_reconstruct_focal_plane_duplicates(source, copy, flagged):
+    # Check that of two channels with the same data one is kept: the first one, or
+    # the reference channel.
     scan = _beammap_scan()
     signal = scan.tod.signal.copy()
-    signal[:, 3] = signal[:, 0]
+    signal[:, copy] = signal[:, source]
 
     beammap = reconstruct_focal_plane(with_signal(scan, signal), REF, **OPTIONS)
 
-    np.testing.assert_array_equal(
-        beammap.flags, [ChannelFlag.DUPLICATE, 0, 0, ChannelFlag.DUPLICATE]
-    )
+    expected = np.zeros(4, dtype=int)
+    expected[flagged] = ChannelFlag.DUPLICATE
+    np.testing.assert_array_equal(beammap.flags, expected)
+
+
+def _collision(channels, second_lon):
+    """
+    Scan in which ``channels`` all have the data of the first one, which sees the
+    source twice: also from ``second_lon``, as a tone that reads two resonators.
+    """
+    first = channels[0]
+    lon = OFFSETS_LON.copy()
+    lon[first] = second_lon
+    scan = _beammap_scan()
+    signal = scan.tod.signal.copy()
+    signal[:, first] += _beammap_scan(lon=lon).tod.signal[:, first] - 5.0
+    signal[:, channels] = signal[:, [first]]
+    return with_signal(scan, signal)
+
+
+def test_reconstruct_focal_plane_frequency_collision():
+    # Check that the channels of a group whose maps share two peaks, 70 arcsec
+    # apart, are all flagged, and the others are not.
+    scan = _collision([0, 3], 50 * ARCSEC)
+
+    beammap = reconstruct_focal_plane(scan, REF, **OPTIONS)
+
+    collision = ChannelFlag.FREQ_COLLISION
+    np.testing.assert_array_equal(beammap.flags, [collision, 0, 0, collision])
+
+
+def test_reconstruct_focal_plane_reference_in_a_collision_raises():
+    scan = _collision([2, 1], 70 * ARCSEC)
+
+    with pytest.raises(ValueError, match=r"FREQ_COLLISION"):
+        reconstruct_focal_plane(scan, REF, **OPTIONS)
 
 
 def test_reconstruct_focal_plane_reference_without_fit_raises():
