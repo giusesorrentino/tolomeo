@@ -114,10 +114,10 @@ def test_tod_to_mk():
 
 
 def test_tod_to_jy_per_beam():
-    # 1 K is 0.954 Jy/beam at 90 GHz with a FWHM of 12 arcsec, as the docstring says.
-    converted = _tod_in("K").to("Jy/beam")
+    # S = T_A / G: with a gain of 0.5 K/Jy, 1 K is 2 Jy/beam.
+    converted = _tod_in("K").to("Jy/beam", gain=0.5)
 
-    np.testing.assert_allclose(converted.signal, 0.954 * _tod().signal, rtol=1e-3)
+    np.testing.assert_allclose(converted.signal, 2 * _tod().signal, rtol=1e-12)
     assert converted.unit == "Jy beam-1"
 
 
@@ -140,7 +140,7 @@ def test_tod_to_mrad():
     np.testing.assert_allclose(_tod().to("mrad").signal, 1000 * _tod().signal)
 
 
-@pytest.mark.parametrize("kwargs", [{"frequency": 0.0}, {"beam_fwhm": "-12 arcsec"}])
-def test_tod_to_non_positive_beam_raises(kwargs):
+@pytest.mark.parametrize("gain", [0.0, "-0.5 K/Jy"])
+def test_tod_to_non_positive_gain_raises(gain):
     with pytest.raises(ValueError, match="must be positive"):
-        _tod_in("K").to("mJy/beam", **kwargs)
+        _tod_in("K").to("mJy/beam", gain=gain)

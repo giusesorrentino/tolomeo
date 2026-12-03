@@ -162,52 +162,41 @@ class TimeOrderedData(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        frequency: float | str | u.Quantity = 90.0,
-        beam_fwhm: float | str | u.Quantity = 12.0,
+        gain: float | str | u.Quantity | None = None,
     ) -> TimeOrderedData:
-        """
+        r"""
         The same TOD in another unit.
 
         ``signal`` is multiplied by the conversion factor; the other fields do not
-        change. Between a temperature and a flux density per beam (``"Jy/beam"``) the
-        conversion is the Rayleigh-Jeans one, at ``frequency`` and for a Gaussian beam
-        of FWHM ``beam_fwhm`` (see Notes); they are not used for the other units. A
+        change. Between an antenna temperature and a flux density per beam
+        (``"Jy/beam"``) the conversion uses the antenna ``gain``
+        (:math:`G = T_A / S`, in ``K/Jy``); it is not used for the other units. A
         TOD in ``rad``, the phase of the KIDs, becomes a temperature with
         :func:`~tolomeo.calibration.calibrate`, not with this method.
 
         Parameters
         ----------
         unit : str or :class:`~astropy.units.UnitBase`
-            The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string is
-            read as a FITS unit string.
-        frequency : float, str or :class:`~astropy.units.Quantity`, optional
-            Frequency of the conversion to or from ``Jy/beam``. A number is in GHz.
-            Defaults to ``90``.
-        beam_fwhm : float, str or :class:`~astropy.units.Quantity`, optional
-            FWHM of the beam of the instrument, for the conversion to or from
-            ``Jy/beam``. A number is in arcsec. Defaults to ``12``.
+            The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string
+            is read as a FITS unit string.
+        gain : float, str or :class:`~astropy.units.Quantity`, optional
+            Antenna gain, :math:`T_A / S`, required when converting between a
+            temperature and a flux density per beam. A number is in ``K/Jy``.
+            Defaults to ``None``.
 
         Returns
         -------
         :class:`~tolomeo.tod.TimeOrderedData`
             A copy with the new ``signal`` and ``unit``, the last one in the FITS
-            syntax (``"Jy beam-1"`` for ``"Jy/beam"``). The other arrays are shared
-            with this TOD, not copied.
+            syntax (``"Jy beam-1"`` for ``"Jy/beam"``).
 
         Raises
         ------
         ValueError
             If the unit of this TOD is not known (None), if ``unit`` is not a FITS
             unit, if the two units cannot be converted into each other (as ``rad``
-            and ``K``), or if ``frequency`` or ``beam_fwhm`` is not positive.
-
-        Notes
-        -----
-        The conversion to and from ``Jy/beam`` is the one of
-        :meth:`MapResult.to <tolomeo.map.MapResult.to>`: see its Notes for the formula
-        and for a TOD in :math:`T_A^*`.
+            and ``K``), or if converting between a temperature and ``Jy/beam``
+            without a positive ``gain``.
         """
-        factor, unit = _conversion_factor(
-            self.unit, unit, frequency=frequency, beam_fwhm=beam_fwhm
-        )
+        factor, unit = _conversion_factor(self.unit, unit, gain=gain)
         return self.model_copy(update={"signal": factor * self.signal, "unit": unit})

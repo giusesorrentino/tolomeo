@@ -118,7 +118,7 @@ def test_map_round_trip_without_weights_and_unit(tmp_path):
 
 def test_map_round_trip_converted_unit(tmp_path):
     # Check that the unit given by MapResult.to is written as BUNIT and read back.
-    result = _map_result().to("mJy/beam")
+    result = _map_result().to("mJy/beam", gain=0.5)
     path = tmp_path / "map.fits"
 
     write_map(result, path)

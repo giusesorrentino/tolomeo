@@ -193,10 +193,9 @@ class Scan(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        frequency: float | str | u.Quantity = 90.0,
-        beam_fwhm: float | str | u.Quantity = 12.0,
+        gain: float | str | u.Quantity | None = None,
     ) -> Scan:
-        """
+        r"""
         The same scan with its TOD in another unit.
 
         :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>` on ``tod``, with
@@ -212,12 +211,10 @@ class Scan(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"`` or ``"mJy/beam"``. A string is read as a
             FITS unit string.
-        frequency : float, str or :class:`~astropy.units.Quantity`, optional
-            Frequency of the conversion to or from ``Jy/beam``. A number is in GHz.
-            Defaults to ``90``.
-        beam_fwhm : float, str or :class:`~astropy.units.Quantity`, optional
-            FWHM of the beam of the instrument, for the conversion to or from
-            ``Jy/beam``. A number is in arcsec. Defaults to ``12``.
+        gain : float, str or :class:`~astropy.units.Quantity`, optional
+            Antenna gain, :math:`T_A / S`, required when converting between a
+            temperature and a flux density per beam. A number is in ``K/Jy``.
+            Defaults to ``None``.
 
         Returns
         -------
@@ -229,7 +226,7 @@ class Scan(BaseModel):
         ValueError
             As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
         """
-        tod = self.tod.to(unit, frequency=frequency, beam_fwhm=beam_fwhm)
+        tod = self.tod.to(unit, gain=gain)
         return self.model_copy(update={"tod": tod})
 
     # TODO(patch):

@@ -108,18 +108,16 @@ def _conversion_factor(
     unit: str | None,
     target: str | u.UnitBase,
     *,
-    frequency: Any,
-    beam_fwhm: Any,
+    gain: Any = None,
 ) -> tuple[float, str]:
     r"""
     Factor from ``unit`` to ``target``, and ``target`` as a FITS unit string.
 
     The common part of the ``to`` methods (:meth:`tolomeo.map.MapResult.to`,
     :meth:`tolomeo.tod.TimeOrderedData.to`), which multiply their data by the factor.
-    Between a temperature and a flux density per beam (``"Jy/beam"``) the conversion
-    is the Rayleigh-Jeans one, at ``frequency`` and for a Gaussian beam of FWHM
-    :math:`\theta`, of solid angle :math:`\pi \theta^2 / (4 \ln 2)`; for the other
-    units ``frequency`` and ``beam_fwhm`` are not used.
+    Between an antenna temperature and a flux density per beam (``"Jy/beam"``) the
+    conversion uses the antenna gain :math:`G = T_A / S`, in ``K/Jy``; for the other
+    units ``gain`` is not used.
 
     Parameters
     ----------
@@ -127,11 +125,10 @@ def _conversion_factor(
         Unit of the data, a FITS unit string; None if it is not known.
     target : str or :class:`~astropy.units.UnitBase`
         The new unit. A string is read as a FITS unit string.
-    frequency : float, str or :class:`~astropy.units.Quantity`
-        Frequency of the conversion to or from ``Jy/beam``. A number is in GHz.
-    beam_fwhm : float, str or :class:`~astropy.units.Quantity`
-        FWHM of the beam, for the conversion to or from ``Jy/beam``. A number is in
-        arcsec.
+    gain : float, str or :class:`~astropy.units.Quantity`, optional
+        Antenna gain, :math:`T_A / S`, required when converting between a
+        temperature and a flux density per beam. A number is in ``K/Jy``.
+        Defaults to ``None``.
 
     Returns
     -------
@@ -143,23 +140,15 @@ def _conversion_factor(
     Raises
     ------
     ValueError
-        If ``unit`` is None, if a unit is not a FITS unit, if ``frequency`` or
-        ``beam_fwhm`` is not positive, if ``unit`` is an angle (the phase of the KIDs)
-        and ``target`` is not, or if the two units cannot be converted into each
-        other.
+        If ``unit`` is None, if a unit is not a FITS unit, if ``unit`` is an angle
+        (the phase of the KIDs) and ``target`` is not, if converting between a
+        temperature and ``Jy/beam`` without a positive ``gain``, or if the two units
+        cannot be converted into each other.
     """
     if unit is None:
         raise ValueError("The unit is not known (None): it cannot be converted.")
     source = u.Unit(unit, format="fits")
     new = u.Unit(target, format="fits")
-
-    frequency = _to_unit(frequency, u.GHz)
-    beam_fwhm = _to_unit(beam_fwhm, u.arcsec)
-    if frequency <= 0 or beam_fwhm <= 0:
-        raise ValueError(
-            "`frequency` and `beam_fwhm` must be positive, got "
-            f"{frequency} GHz and {beam_fwhm} arcsec."
-        )
 
     # a phase is not a temperature: the responsivity of each detector converts it
     if source.is_equivalent(u.rad) and not new.is_equivalent(u.rad):
@@ -168,15 +157,30 @@ def _conversion_factor(
             "tolomeo.calibration.calibrate converts a TOD to a temperature."
         )
 
-    # the beam enters only between a temperature and a flux density per beam:
-    # without it, "K" to "Jy" is refused instead of giving Jy per beam
+    # the antenna gain enters only when crossing between temperature and flux
+    # density per beam: "K" to "Jy" (without /beam) is still refused, while
+    # "Jy/beam" to "mJy/beam" does not need a gain
     equivalencies = []
     per_beam = u.Jy / u.beam
-    if source.is_equivalent(per_beam) or new.is_equivalent(per_beam):
-        omega = math.pi * (beam_fwhm * u.arcsec) ** 2 / (4 * math.log(2))
-        equivalencies = u.brightness_temperature(
-            frequency * u.GHz, beam_area=omega.to(u.sr)
-        )
+    if (source.is_equivalent(u.K) and new.is_equivalent(per_beam)) or (
+        source.is_equivalent(per_beam) and new.is_equivalent(u.K)
+    ):
+        if gain is None:
+            raise ValueError(
+                "Converting between antenna temperature and flux density per beam "
+                "requires the antenna `gain` (in K/Jy)."
+            )
+        gain_k_per_jy = _to_unit(gain, u.K / u.Jy)
+        if gain_k_per_jy <= 0:
+            raise ValueError(f"`gain` must be positive, got {gain_k_per_jy} K/Jy.")
+        equivalencies = [
+            (
+                per_beam,
+                u.K,
+                lambda x: x * gain_k_per_jy,  # Jy/beam -> K: T_A = G * S
+                lambda x: x / gain_k_per_jy,  # K -> Jy/beam: S = T_A / G
+            )
+        ]
 
     factor = source.to(new, equivalencies=equivalencies)
     return float(factor), new.to_string("fits")

@@ -149,12 +149,13 @@ def test_is_temperature(unit, expected):
         ("K", "mK", 1000.0, "mK"),
         ("mK", u.K, 1e-3, "K"),
         ("rad", "mrad", 1000.0, "mrad"),  # a phase can change its angular unit
-        ("K", "Jy/beam", 0.954, "Jy beam-1"),  # 90 GHz and a FWHM of 12 arcsec
-        ("Jy/beam", "K", 1 / 0.954, "K"),
+        ("K", "Jy/beam", 2.0, "Jy beam-1"),  # S = T_A / G, with G = 0.5 K/Jy
+        ("Jy/beam", "K", 0.5, "K"),
+        ("Jy/beam", "mJy/beam", 1000.0, "mJy beam-1"),
     ],
 )
 def test_conversion_factor(unit, target, factor, fits):
-    result = _conversion_factor(unit, target, frequency=90.0, beam_fwhm=12.0)
+    result = _conversion_factor(unit, target, gain=0.5)
 
     assert result[0] == pytest.approx(factor, rel=1e-3)
     assert result[1] == fits
@@ -168,11 +169,12 @@ def test_conversion_factor(unit, target, factor, fits):
         ("K", "s", {}, "not convertible"),
         ("K", "Jy", {}, "not convertible"),  # a flux density is per beam
         ("rad", "K", {}, "calibrate"),
-        ("K", "Jy/beam", {"frequency": 0.0}, "must be positive"),
-        ("K", "Jy/beam", {"beam_fwhm": "-12 arcsec"}, "must be positive"),
+        ("K", "Jy/beam", {"gain": None}, "requires the antenna `gain`"),
+        ("K", "Jy/beam", {"gain": 0.0}, "must be positive"),
+        ("K", "Jy/beam", {"gain": "-0.5 K/Jy"}, "must be positive"),
     ],
 )
 def test_conversion_factor_invalid_raises(unit, target, kwargs, match):
-    arguments = {"frequency": 90.0, "beam_fwhm": 12.0} | kwargs
+    arguments = {"gain": 0.5} | kwargs
     with pytest.raises(ValueError, match=match):
         _conversion_factor(unit, target, **arguments)

@@ -145,9 +145,9 @@ def test_scan_to_converts_the_tod():
     scan = make_scan()
     scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": "K"})})
 
-    converted = scan.to("mJy/beam", frequency=150.0, beam_fwhm="18 arcsec")
+    converted = scan.to("mJy/beam", gain="0.5 K/Jy")
 
-    expected = scan.tod.to("mJy/beam", frequency=150.0, beam_fwhm="18 arcsec")
+    expected = scan.tod.to("mJy/beam", gain="0.5 K/Jy")
     np.testing.assert_array_equal(converted.tod.signal, expected.signal)
     assert converted.tod.unit == expected.unit == "mJy beam-1"
     assert converted.coordinates is scan.coordinates

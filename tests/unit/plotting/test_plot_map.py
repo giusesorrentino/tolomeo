@@ -67,8 +67,8 @@ def test_plot_map_binned_result():
     ("unit", "label"),
     [
         (None, "Signal [arbitrary units]"),
-        ("K", r"Temperature [$\mathrm{K}_\mathrm{RJ}$]"),
-        ("uK", r"Temperature [$\mathrm{\mu K}_\mathrm{RJ}$]"),
+        ("K", r"Antenna Temperature [$\mathrm{K}_\mathrm{RJ}$]"),
+        ("uK", r"Antenna Temperature [$\mathrm{\mu K}_\mathrm{RJ}$]"),
         ("mJy beam-1", r"Surface brightness [$\mathrm{mJy\,beam^{-1}}$]"),
         ("rad", r"Phase [$\mathrm{rad}$]"),
         ("Hz", r"Signal [$\mathrm{Hz}$]"),

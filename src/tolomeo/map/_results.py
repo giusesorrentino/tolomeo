@@ -87,30 +87,27 @@ class MapResult(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        frequency: float | str | u.Quantity = 90.0,
-        beam_fwhm: float | str | u.Quantity = 12.0,
+        gain: float | str | u.Quantity | None = None,
     ) -> Self:
         r"""
         The same map in another unit.
 
         ``image`` is multiplied by the conversion factor :math:`c` and ``weights``,
         an inverse variance, is divided by :math:`c^2`; the other fields do not
-        change. Between a temperature and a flux density per beam (``"Jy/beam"``) the
-        conversion is the Rayleigh-Jeans one, at ``frequency`` and for a Gaussian beam
-        of FWHM ``beam_fwhm`` (see Notes): they are not used for the other units.
+        change. Between an antenna temperature and a flux density per beam
+        (``"Jy/beam"``) the conversion uses the antenna ``gain``
+        (:math:`G = T_A / S`, in ``K/Jy``; see Notes): it is not used for the other
+        units.
 
         Parameters
         ----------
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string is
             read as a FITS unit string.
-        frequency : float, str or :class:`~astropy.units.Quantity`, optional
-            Frequency of the conversion to or from ``Jy/beam``. A number is in GHz.
-            Defaults to ``90``.
-        beam_fwhm : float, str or :class:`~astropy.units.Quantity`, optional
-            FWHM of the beam of the map, for the conversion to or from ``Jy/beam``. A
-            number is in arcsec. For a smoothed map it is the FWHM of the beam
-            convolved with the smoothing kernel. Defaults to ``12``.
+        gain : float, str or :class:`~astropy.units.Quantity`, optional
+            Antenna gain, :math:`T_A / S`, required when converting between a
+            temperature and a flux density per beam. A number is in ``K/Jy``.
+            Defaults to ``None``.
 
         Returns
         -------
@@ -124,28 +121,28 @@ class MapResult(BaseModel):
         ValueError
             If the unit of this map is not known (None), if ``unit`` is not a FITS
             unit, if the two units cannot be converted into each other, or if
-            ``frequency`` or ``beam_fwhm`` is not positive.
+            converting between a temperature and ``Jy/beam`` without a positive
+            ``gain``.
 
         Notes
         -----
-        In the Rayleigh-Jeans limit a brightness temperature :math:`T` gives the flux
-        density per beam
+        A map calibrated on the atmosphere (skydips) is in antenna temperature
+        :math:`T_A` (or :math:`T_A^*`). The flux density per beam is
 
         .. math::
 
-            S_\nu = \frac{2 k_B \nu^2}{c^2}\, T\, \Omega_b, \qquad
-            \Omega_b = \frac{\pi\, \theta_\mathrm{FWHM}^2}{4 \ln 2},
+            S_\nu = \frac{T_A}{G},
 
-        with :math:`\Omega_b` the solid angle of a Gaussian beam: 1 K is 0.954 Jy/beam
-        at 90 GHz with a FWHM of 12 arcsec. :math:`T` is the main-beam brightness
-        temperature. A map calibrated on the atmosphere (skydips) may be in
-        :math:`T_A^*` instead, which for a compact source is
-        :math:`\eta_\mathrm{mb}\, T`: its flux densities would come out lower by the
-        main-beam efficiency :math:`\eta_\mathrm{mb}`.
+        where :math:`G` is the antenna gain in ``K/Jy``, measured on a flux
+        calibrator of known flux density (for example a planet or a quasar).
+        Equivalently, :math:`G = \eta_A A_\mathrm{geom} / (2 k_B)`, with
+        :math:`\eta_A` the aperture efficiency and :math:`A_\mathrm{geom}` the
+        geometric area of the dish; it already accounts for the beam size and
+        the efficiencies of the telescope, so neither frequency nor beam FWHM
+        is needed. For a smoothed map, ``gain`` is the effective gain at the
+        smoothed resolution.
         """
-        factor, unit = _conversion_factor(
-            self.unit, unit, frequency=frequency, beam_fwhm=beam_fwhm
-        )
+        factor, unit = _conversion_factor(self.unit, unit, gain=gain)
 
         # new arrays: the copy shares with this map the fields that are not updated
         weights = None if self.weights is None else self.weights / factor**2

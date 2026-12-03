@@ -55,10 +55,10 @@ def _colorbar_label(unit: str | None) -> str:
     Returns
     -------
     str
-        "Temperature" for a temperature (Rayleigh-Jeans, as in
+        "Antenna Temperature" for a temperature (as in
         :meth:`~tolomeo.map.MapResult.to`), "Surface brightness" for a flux density per
         beam and "Signal" for any other unit, followed by the unit in LaTeX, for
-        example ``"Temperature [$\mathrm{mK}_\mathrm{RJ}$]"``. Without a unit it is
+        example ``"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"``. Without a unit it is
         ``"Signal [arbitrary units]"``; a unit that astropy cannot read is shown as it
         is.
     """
@@ -73,7 +73,7 @@ def _colorbar_label(unit: str | None) -> str:
     # astropy writes the unit in math mode, for example "$\mathrm{mJy\,beam^{-1}}$"
     symbol = parsed.to_string("latex_inline").strip("$")
     if parsed.physical_type == "temperature":
-        return rf"Temperature [${symbol}_\mathrm{{RJ}}$]"
+        return rf"Antenna Temperature [${symbol}_\mathrm{{RJ}}$]"
     if parsed.physical_type == "angle":
         return rf"Phase [${symbol}$]"
     if parsed.is_equivalent(u.Jy / u.beam):
