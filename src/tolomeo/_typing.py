@@ -6,3 +6,16 @@ PlotCoords = Literal["offset", "world", "pixel"]
 CommonModeMethod = Literal["median", "mean", "corr"]
 ResidualNorm = Literal["plain", "preconditioned", "m_inverse"]
 Solver = Literal["cg", "minres"]
+SolarSystemBody = Literal[
+    "sun",
+    "mercury",
+    "venus",
+    "moon",
+    "mars",
+    "jupiter",
+    "saturn",
+    "uranus",
+    "neptune",
+    "pluto",
+]
+EphemeridesType = Literal["builtin", "jpl", "de430", "de432s", "de440", "de440s"]

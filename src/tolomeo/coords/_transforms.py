@@ -1,9 +1,3 @@
-"""
-Small coordinate transforms: rotations, boresight shifts and map projections.
-
-All the angles are in radians.
-"""
-
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
@@ -60,8 +54,8 @@ def shift_boresight(
 def radec2xy(
     ra: NDArray[np.float64],
     dec: NDArray[np.float64],
-    ra0: float,
-    dec0: float,
+    ra0: ArrayLike,
+    dec0: ArrayLike,
     *,
     projection: Projection,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -76,7 +70,7 @@ def radec2xy(
     ra, dec : :class:`~numpy.ndarray` of float64
         Coordinates to project, in radians (any broadcastable shapes work).
         Shape ``(n,)``.
-    ra0, dec0 : float
+    ra0, dec0 : array-like
         Projection center, in radians.
     projection : :class:`~tolomeo._typing.Projection`
         * sin: orthographic (slant) projection; only the hemisphere facing the
@@ -93,6 +87,8 @@ def radec2xy(
         (increasing RA) and y toward the north. NaN where the projection is not
         defined. Shape ``(n,)``.
     """
+    ra0 = np.asarray(ra0)
+    dec0 = np.asarray(dec0)
 
     dra = np.asarray(ra) - ra0
     dec = np.asarray(dec)
@@ -148,6 +144,84 @@ def radec2xy(
         y = np.where(invalid, np.nan, y)
 
     return x, y
+
+
+def xy2radec(
+    x: NDArray[np.float64],
+    y: NDArray[np.float64],
+    ra0: float,
+    dec0: float,
+    *,
+    projection: Projection,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """
+    Deproject tangent-plane coordinates back to celestial coordinates.
+
+    All angles and planar coordinates are in radians.
+
+    Parameters
+    ----------
+    x, y : :class:`~numpy.ndarray` of float64
+        Coordinates on the plane, in radians, with x growing toward the east
+        and y toward the north (any broadcastable shapes work).
+    ra0, dec0 : float
+        Projection center, in radians.
+    projection : :class:`~tolomeo._typing.Projection`
+        - sin: orthographic (slant) projection; defined for x^2 + y^2 <= 1.
+        - tan: also known as gnomonic; defined for all finite (x, y).
+        - zea: also known as Lambert azimuthal equal-area; defined for x^2 + y^2 <= 4.
+
+    Returns
+    -------
+    ra, dec : :class:`~numpy.ndarray` of float64
+        Celestial coordinates in radians, with ``ra`` wrapped in ``[0, 2*pi)``.
+        NaN where the inverse projection is not defined.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+
+    rho = np.hypot(x, y)
+    projection = projection.lower()
+
+    if projection not in ["sin", "tan", "zea"]:
+        raise ValueError(f"Unknown projection '{projection}'. ")
+
+    if projection == "sin":
+        invalid = rho > 1.0
+        rho_safe = np.where(invalid, np.nan, rho)
+        sin_c = rho_safe
+        cos_c = np.sqrt(np.maximum(0.0, 1.0 - rho_safe**2))
+
+    elif projection == "tan":
+        invalid = ~np.isfinite(rho)
+        c = np.arctan(rho)
+        sin_c = np.sin(c)
+        cos_c = np.cos(c)
+
+    elif projection == "zea":
+        invalid = rho > 2.0
+        rho_safe = np.where(invalid, np.nan, rho)
+        c = 2.0 * np.arcsin(np.clip(rho_safe / 2.0, 0.0, 1.0))
+        sin_c = np.sin(c)
+        cos_c = np.cos(c)
+
+    sin_dec0 = np.sin(dec0)
+    cos_dec0 = np.cos(dec0)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(rho == 0.0, 0.0, sin_c / rho)
+
+    sin_dec = cos_c * sin_dec0 + y * ratio * cos_dec0
+    dec = np.arcsin(np.clip(sin_dec, -1.0, 1.0))
+
+    num = x * sin_c
+    den = rho * cos_dec0 * cos_c - y * sin_dec0 * sin_c
+    ra = (ra0 + np.arctan2(num, den)) % (2.0 * np.pi)
+
+    ra = np.where(invalid, np.nan, ra)
+    dec = np.where(invalid, np.nan, dec)
+
+    return ra, dec
 
 
 def xy2latlon(

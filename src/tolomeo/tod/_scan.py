@@ -7,6 +7,8 @@ from typing import Literal
 
 import astropy.units as u
 import numpy as np
+from astropy.coordinates import FK5, EarthLocation, get_body, solar_system_ephemeris
+from astropy.time import Time
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, field_validator
 from scipy.fft import next_fast_len
@@ -18,17 +20,30 @@ from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
+from .._typing import EphemeridesType, SolarSystemBody
 from ..coords import Coordinates
+from ..coords._transforms import radec2xy, xy2radec
 from ._tod import _JUMP_FACTOR, TimeOrderedData
 
 __all__ = ["Scan", "ScanSpec"]
 
 # samples fitted on each side of a gap, in units of the length of the gap
 _GAP_FIT_WINDOW_FACTOR = 2
+
 # spacing, in seconds, of the interior knots of the spline of patch(mode="spline"): the
 # spline follows the variations slower than about twice the spacing, and the faster ones
 # are left to the white noise. A choice, not a standard value
 _SPLINE_KNOT_SPACING = 0.5
+
+# Sardinia Radio Telescope, WGS84 (SRT documentation, "Antenna"), written out so that
+# no registry of the sites is downloaded from astropy
+_SRT_LOCATION = EarthLocation.from_geodetic(
+    lon=9.2451601 * u.deg, lat=39.4930382 * u.deg, height=650 * u.m
+)
+
+# seconds between the positions of a body computed by make_comoving, interpolated
+# linearly in between: on the Moon over an hour the error is below 0.01 arcsec
+_EPHEMERIS_STEP = 10.0
 
 
 class ScanSpec(BaseModel):
@@ -377,6 +392,127 @@ class Scan(BaseModel):
         return self._patch_tod(
             mode, where, side, rngs, background, empty_spectrum, workers
         )
+
+    def make_comoving(
+        self,
+        body: SolarSystemBody,
+        location: EarthLocation | None = None,
+        ephemeris: EphemeridesType = "builtin",
+    ) -> Scan:
+        """
+        Transform the scan into a reference frame comoving with a Solar System body.
+
+        The position of ``body`` seen from ``location`` is computed with the selected
+        Solar System ephemeris every 10 s, and interpolated to every sample. It is in
+        FK5 (J2000) without aberration, as the coordinates of the scan. The boresight
+        pointing is then expressed relative to the moving body, so that the body
+        appears stationary at its position at the middle of the scan in time.
+
+        The transformation is performed in two steps:
+
+        1. Project the boresight coordinates onto the SIN tangent plane centered
+        on the instantaneous position of the body.
+        2. Reproject those offsets onto a fixed tangent plane centered on the
+        position of the body at the middle of the scan.
+
+        The resulting scan has a stationary source position, while the telescope
+        pointing describes the motion of the boresight relative to the source.
+
+        Parameters
+        ----------
+        body : :class:`~tolomeo._typing.SolarSystemBody`
+            Solar System body to track, e.g. ``"jupiter"``, ``"mars"`` or
+            ``"moon"``.
+        location : :class:`~astropy.coordinates.EarthLocation`, optional
+            Location of the observer, for the parallax of the body (about 57 arcmin
+            for the Moon). Defaults to the Sardinia Radio Telescope (SRT).
+        ephemeris : :class:`~tolomeo._typing.EphemeridesType`, optional
+            Solar System ephemeris used to calculate the body's position.
+            ``"builtin"`` needs no download; the JPL ones (``"jpl"``, ``"de430"``,
+            ``"de432s"``, ``"de440"``, ``"de440s"``) need ``jplephem`` and download
+            their kernel. ``"pluto"`` is only in the JPL ones. Defaults to
+            ``"builtin"``.
+
+        Returns
+        -------
+        :class:`~tolomeo.tod.Scan`
+            A new scan with the boresight coordinates expressed in the
+            body-comoving reference frame. The original scan is not modified;
+            its TOD, detector offsets and channel IDs are shared.
+
+        Raises
+        ------
+        ValueError
+            If the scan contains no samples.
+        """
+        if self.tod.n_samples == 0:
+            raise ValueError("Cannot make an empty scan comoving.")
+
+        if location is None:
+            location = _SRT_LOCATION
+
+        # the ephemeris on a grid of _EPHEMERIS_STEP seconds over the scan: get_body
+        # on every sample takes tens of seconds, and the motion is smooth
+        start, stop = np.nanmin(self.tod.time), np.nanmax(self.tod.time)
+        n_grid = int(np.ceil((stop - start) * _SECONDS_PER_DAY / _EPHEMERIS_STEP)) + 1
+        grid = np.linspace(start, stop, max(n_grid, 2))
+        with solar_system_ephemeris.set(ephemeris):
+            body_coords = get_body(
+                body, Time(grid, format="mjd", scale="utc"), location=location
+            )
+
+        # get_body gives the apparent position seen from location, in GCRS. Only the
+        # direction goes to FK5: with the distance, astropy would move the origin to
+        # the barycentre of the Solar System (some 20 degrees for the Moon). Without
+        # it the observer stays, and the aberration (about 20 arcsec) is removed, as
+        # in the RA and Dec J2000 of the scan
+        direction = body_coords.frame.realize_frame(
+            body_coords.represent_as("unitspherical")
+        )
+        xyz = direction.transform_to(FK5()).cartesian.xyz.value  # (3, n_grid)
+
+        def position(mjd: NDArray[np.float64] | float) -> tuple:
+            """RA and Dec of the body at ``mjd``, interpolated on unit vectors."""
+            v = np.array([np.interp(mjd, grid, component) for component in xyz])
+            v /= np.linalg.norm(v, axis=0)
+            return np.arctan2(v[1], v[0]) % (2 * np.pi), np.arcsin(np.clip(v[2], -1, 1))
+
+        ra_body, dec_body = position(self.tod.time)
+        # reference: the body at the middle of the scan in time
+        ra_ref, dec_ref = position(0.5 * (start + stop))
+
+        # boresight position relative to the instantaneous body position.
+        x, y = radec2xy(
+            self.coordinates.ra,
+            self.coordinates.dec,
+            ra_body,
+            dec_body,
+            projection="sin",
+        )
+
+        # reproject the relative offsets onto a fixed tangent plane.
+        ra_comoving, dec_comoving = xy2radec(
+            x,
+            y,
+            ra_ref,
+            dec_ref,
+            projection="sin",
+        )
+
+        # keep the source position stationary in the new reference frame.
+        source_ra = np.full(self.tod.n_samples, ra_ref)
+        source_dec = np.full(self.tod.n_samples, dec_ref)
+
+        new_coordinates = self.coordinates.model_copy(
+            update={
+                "ra": ra_comoving,
+                "dec": dec_comoving,
+                "source_ra": source_ra,
+                "source_dec": source_dec,
+            }
+        )
+
+        return self.model_copy(update={"coordinates": new_coordinates})
 
     def _patch_tod(
         self,

@@ -3,6 +3,8 @@ from pathlib import Path
 import astropy.units as u
 import numpy as np
 import pytest
+from astropy.coordinates import FK5, get_body
+from astropy.time import Time
 from pydantic import ValidationError
 
 from tests.common import (
@@ -14,7 +16,10 @@ from tests.common import (
     SUBSCAN_LEN,
     make_scan,
 )
+from tolomeo._lib.units import _ARCSEC_PER_RAD
+from tolomeo.coords._transforms import radec2xy, xy2radec
 from tolomeo.tod import ScanSpec
+from tolomeo.tod._scan import _SRT_LOCATION
 
 # -----------------------------------------------------------------------------
 # ScanSpec
@@ -148,3 +153,36 @@ def test_scan_to_converts_the_tod():
     assert converted.coordinates is scan.coordinates
     assert converted.channel_ids == scan.channel_ids
     assert scan.tod.unit == "K"
+
+
+def test_scan_make_comoving_follows_the_moon():
+    # Check that a raster that follows the Moon for an hour becomes a raster around a
+    # fixed position: the offsets from the Moon, computed here at every sample, are
+    # kept to better than 0.05 arcsec.
+    scan = make_scan()
+    n = scan.tod.n_samples
+    tod = scan.tod.model_copy(update={"time": 60600.9 + np.linspace(0, 1, n) / 24})
+    coords = scan.coordinates
+    x = (coords.ra - coords.ra.mean()) * np.cos(coords.dec.mean())
+    y = coords.dec - coords.dec.mean()
+
+    moon = get_body("moon", Time(tod.time, format="mjd"), location=_SRT_LOCATION)
+    moon = moon.frame.realize_frame(moon.represent_as("unitspherical"))
+    moon = moon.transform_to(FK5())
+    ra, dec = xy2radec(x, y, moon.ra.rad, moon.dec.rad, projection="sin")
+    coords = coords.model_copy(update={"ra": ra, "dec": dec})
+    scan = scan.model_copy(update={"tod": tod, "coordinates": coords})
+
+    comoving = scan.make_comoving("moon").coordinates
+
+    assert np.ptp(comoving.source_ra) == 0
+    assert np.ptp(comoving.source_dec) == 0
+    x_new, y_new = radec2xy(
+        comoving.ra,
+        comoving.dec,
+        comoving.source_ra,
+        comoving.source_dec,
+        projection="sin",
+    )
+    np.testing.assert_allclose(x_new, x, atol=0.05 / _ARCSEC_PER_RAD)
+    np.testing.assert_allclose(y_new, y, atol=0.05 / _ARCSEC_PER_RAD)
