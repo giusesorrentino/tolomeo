@@ -1,10 +1,14 @@
+from typing import get_args
+
 import astropy.units as u
 import numpy as np
 import pytest
 from astropy.coordinates import FK5, SkyCoord, get_body, get_body_barycentric
 from astropy.time import Time
 
-from tolomeo.coords._ephemeris import _SRT_LOCATION, body_ephemeris
+from tolomeo._lib.units import _ARCSEC_PER_RAD
+from tolomeo._typing import SolarSystemBody
+from tolomeo.coords._ephemeris import _RADII_KM, _SRT_LOCATION, body_ephemeris
 
 MJD = 60600.9 + np.linspace(0, 1, 400) / 24  # an hour
 
@@ -39,3 +43,19 @@ def test_body_ephemeris_of_a_single_time():
 def test_body_ephemeris_without_finite_time_raises():
     with pytest.raises(ValueError, match="No finite time"):
         body_ephemeris("mars", [np.nan, np.nan])
+
+
+def test_every_body_has_its_radii():
+    assert set(_RADII_KM) == set(get_args(SolarSystemBody))
+
+
+@pytest.mark.parametrize(
+    ("body", "smallest", "largest"),
+    [("mars", 3.5, 25.1), ("jupiter", 29.8, 50.1), ("uranus", 3.3, 4.1)],
+)
+def test_body_ephemeris_diameter_within_its_known_range(body, smallest, largest):
+    # Check the apparent diameter, in arcsec, against the range between conjunction
+    # and opposition.
+    diameter = body_ephemeris(body, MJD[0]).diameter * _ARCSEC_PER_RAD
+
+    assert smallest < diameter < largest

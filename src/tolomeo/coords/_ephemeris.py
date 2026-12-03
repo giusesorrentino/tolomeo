@@ -25,6 +25,23 @@ _SRT_LOCATION = EarthLocation.from_geodetic(
 # linearly in between: on the Moon over an hour the error is below 0.01 arcsec
 _EPHEMERIS_STEP = 10.0
 
+# equatorial and polar radius of every body, in km: IAU WGCCRE 2015 (Archinal et al.
+# 2018, Celest. Mech. Dyn. Astr. 130, 22), where the Sun, Venus, the Moon and Pluto are
+# spheres
+_RADII_KM = {
+    "sun": (695700.0, 695700.0),
+    "mercury": (2440.53, 2438.26),
+    "venus": (6051.8, 6051.8),
+    "moon": (1737.4, 1737.4),
+    "mars": (3396.19, 3376.20),
+    "jupiter": (71492.0, 66854.0),
+    "saturn": (60268.0, 54364.0),
+    "uranus": (25559.0, 24973.0),
+    "neptune": (24764.0, 24341.0),
+    "pluto": (1188.3, 1188.3),
+}
+_KM_PER_AU = u.au.to(u.km)
+
 
 class BodyEphemeris(NamedTuple):
     """
@@ -41,12 +58,21 @@ class BodyEphemeris(NamedTuple):
         Distance of the body from the site (topocentric), in au.
     sun_distance : :class:`~numpy.ndarray` of float
         Distance of the body from the Sun (heliocentric), in au.
+    diameter : :class:`~numpy.ndarray` of float
+        Angular diameter of the body seen from the site, in radians:
+        :math:`2\\arcsin(R/\\Delta)`, with :math:`\\Delta` the ``distance`` and
+        :math:`R = \\sqrt{R_\\mathrm{eq} R_\\mathrm{pol}}`, the radius of the disc
+        with the area of the body when its pole is in the plane of the sky. The
+        orientation of the pole is not known here: when it points to the observer the
+        area is larger, by at most the flattening (0.6% for Mars, 2.3% for Uranus,
+        6.5% for Jupiter, 9.8% for Saturn, whose rings are not included).
     """
 
     ra: NDArray[np.float64]
     dec: NDArray[np.float64]
     distance: NDArray[np.float64]
     sun_distance: NDArray[np.float64]
+    diameter: NDArray[np.float64]
 
 
 def body_ephemeris(
@@ -81,8 +107,8 @@ def body_ephemeris(
     Returns
     -------
     BodyEphemeris
-        ``ra`` and ``dec`` in radians, ``distance`` and ``sun_distance`` in au, with
-        the shape of ``mjd``.
+        ``ra``, ``dec`` and ``diameter`` in radians, ``distance`` and
+        ``sun_distance`` in au, with the shape of ``mjd``.
 
     Raises
     ------
@@ -123,4 +149,7 @@ def body_ephemeris(
 
     distance = np.interp(mjd, grid, apparent.distance.to_value(u.au))
     sun_distance = np.interp(mjd, grid, from_sun.norm().to_value(u.au))
-    return BodyEphemeris(ra, dec, distance, sun_distance)
+
+    radius = np.sqrt(np.prod(_RADII_KM[body.lower()]))  # km
+    diameter = 2 * np.arcsin(radius / (distance * _KM_PER_AU))
+    return BodyEphemeris(ra, dec, distance, sun_distance, diameter)
