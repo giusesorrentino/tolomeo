@@ -17,9 +17,9 @@ from tests.common import (
     make_scan,
 )
 from tolomeo._lib.units import _ARCSEC_PER_RAD
+from tolomeo.coords._ephemeris import _SRT_LOCATION
 from tolomeo.coords._transforms import radec2xy, xy2radec
 from tolomeo.tod import ScanSpec
-from tolomeo.tod._scan import _SRT_LOCATION
 
 # -----------------------------------------------------------------------------
 # ScanSpec

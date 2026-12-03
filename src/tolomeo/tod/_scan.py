@@ -7,8 +7,7 @@ from typing import Literal
 
 import astropy.units as u
 import numpy as np
-from astropy.coordinates import FK5, EarthLocation, get_body, solar_system_ephemeris
-from astropy.time import Time
+from astropy.coordinates import EarthLocation
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, field_validator
 from scipy.fft import next_fast_len
@@ -22,6 +21,7 @@ from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coords import Coordinates
+from ..coords._ephemeris import body_ephemeris
 from ..coords._transforms import radec2xy, xy2radec
 from ._tod import _JUMP_FACTOR, TimeOrderedData
 
@@ -34,16 +34,6 @@ _GAP_FIT_WINDOW_FACTOR = 2
 # spline follows the variations slower than about twice the spacing, and the faster ones
 # are left to the white noise. A choice, not a standard value
 _SPLINE_KNOT_SPACING = 0.5
-
-# Sardinia Radio Telescope, WGS84 (SRT documentation, "Antenna"), written out so that
-# no registry of the sites is downloaded from astropy
-_SRT_LOCATION = EarthLocation.from_geodetic(
-    lon=9.2451601 * u.deg, lat=39.4930382 * u.deg, height=650 * u.m
-)
-
-# seconds between the positions of a body computed by make_comoving, interpolated
-# linearly in between: on the Moon over an hour the error is below 0.01 arcsec
-_EPHEMERIS_STEP = 10.0
 
 
 class ScanSpec(BaseModel):
@@ -445,38 +435,17 @@ class Scan(BaseModel):
         if self.tod.n_samples == 0:
             raise ValueError("Cannot make an empty scan comoving.")
 
-        if location is None:
-            location = _SRT_LOCATION
-
-        # the ephemeris on a grid of _EPHEMERIS_STEP seconds over the scan: get_body
-        # on every sample takes tens of seconds, and the motion is smooth
+        # the body at every sample and, appended, at the middle of the scan in time:
+        # the reference, with one call of the ephemeris
         start, stop = np.nanmin(self.tod.time), np.nanmax(self.tod.time)
-        n_grid = int(np.ceil((stop - start) * _SECONDS_PER_DAY / _EPHEMERIS_STEP)) + 1
-        grid = np.linspace(start, stop, max(n_grid, 2))
-        with solar_system_ephemeris.set(ephemeris):
-            body_coords = get_body(
-                body, Time(grid, format="mjd", scale="utc"), location=location
-            )
-
-        # get_body gives the apparent position seen from location, in GCRS. Only the
-        # direction goes to FK5: with the distance, astropy would move the origin to
-        # the barycentre of the Solar System (some 20 degrees for the Moon). Without
-        # it the observer stays, and the aberration (about 20 arcsec) is removed, as
-        # in the RA and Dec J2000 of the scan
-        direction = body_coords.frame.realize_frame(
-            body_coords.represent_as("unitspherical")
+        track = body_ephemeris(
+            body,
+            np.append(self.tod.time, 0.5 * (start + stop)),
+            location=location,
+            ephemeris=ephemeris,
         )
-        xyz = direction.transform_to(FK5()).cartesian.xyz.value  # (3, n_grid)
-
-        def position(mjd: NDArray[np.float64] | float) -> tuple:
-            """RA and Dec of the body at ``mjd``, interpolated on unit vectors."""
-            v = np.array([np.interp(mjd, grid, component) for component in xyz])
-            v /= np.linalg.norm(v, axis=0)
-            return np.arctan2(v[1], v[0]) % (2 * np.pi), np.arcsin(np.clip(v[2], -1, 1))
-
-        ra_body, dec_body = position(self.tod.time)
-        # reference: the body at the middle of the scan in time
-        ra_ref, dec_ref = position(0.5 * (start + stop))
+        ra_body, dec_body = track.ra[:-1], track.dec[:-1]
+        ra_ref, dec_ref = track.ra[-1], track.dec[-1]
 
         # boresight position relative to the instantaneous body position.
         x, y = radec2xy(
