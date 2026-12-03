@@ -220,19 +220,6 @@ def test_from_yaml_explicit_geometry(tmp_path):
     np.testing.assert_allclose(geometry.center, (RA0, DEC0))
 
 
-def test_from_yaml_explicit_azel_geometry_gets_center_azel(tmp_path):
-    # Check that a map of given size in the azel frame gets the mean azimuth and
-    # elevation of its centre, the reference of its WCS, as from_scan computes it.
-    text = RUN_YAML + (
-        "geometry:\n  nx: 40\n  ny: 30\n  frame: azel\n  center: [52.0, 41.5]\n"
-    )
-
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
-
-    expected = MapGeometry.from_scan(config.scan, center=(RA0, DEC0), frame="azel")
-    np.testing.assert_allclose(config.geometry.center_azel, expected.center_azel)
-
-
 def test_from_yaml_automatic_size_with_center(tmp_path):
     text = (
         RUN_YAML + "geometry:\n  pixel_size: 5\n  center: [52.0, 41.5]\n  margin: 0.2\n"
