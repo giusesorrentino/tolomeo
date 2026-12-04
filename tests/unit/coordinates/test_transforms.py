@@ -159,7 +159,7 @@ Y_OFF = np.array([0.0, 7.0]) * ARCSEC
 @pytest.mark.parametrize("frame", ["radec", "azel"])
 def test_xy2latlon_zero_offsets_is_the_boresight(frame):
     # Check that a detector on the boresight is at the boresight, with no rotation.
-    lat, lon = xy2latlon(X, Y, np.zeros(3), np.zeros(1), np.zeros(1), RA0, DEC0, frame)
+    lat, lon = xy2latlon(X, Y, np.zeros(3), np.zeros(1), np.zeros(1), frame)
 
     assert lat.shape == (1, 3)
     np.testing.assert_allclose(lat[0], Y)
@@ -170,7 +170,7 @@ def test_xy2latlon_radec_rotates_the_offsets():
     # Check that in "radec" the offsets turn with the parallactic angle.
     par = np.full(3, 0.4)
 
-    lat, lon = xy2latlon(X, Y, par, X_OFF, Y_OFF, RA0, DEC0, "radec")
+    lat, lon = xy2latlon(X, Y, par, X_OFF, Y_OFF, "radec")
 
     x_rot, y_rot = rot(X_OFF[:, None], Y_OFF[:, None], par[None, :])
     np.testing.assert_allclose(lat, Y[None, :] + y_rot)
@@ -181,7 +181,7 @@ def test_xy2latlon_azel_rotates_the_boresight():
     # Check that in "azel" the boresight turns and the offsets are added as they are.
     par = np.full(3, 0.4)
 
-    lat, lon = xy2latlon(X, Y, par, X_OFF, Y_OFF, RA0, DEC0, "azel")
+    lat, lon = xy2latlon(X, Y, par, X_OFF, Y_OFF, "azel")
 
     x_rot, y_rot = rot(X, Y, par)
     np.testing.assert_allclose(lat, y_rot[None, :] + Y_OFF[:, None])
@@ -190,7 +190,7 @@ def test_xy2latlon_azel_rotates_the_boresight():
 
 def test_xy2latlon_unknown_frame_raises():
     with pytest.raises(NotImplementedError, match=r"not available"):
-        xy2latlon(X, Y, np.zeros(3), X_OFF, Y_OFF, RA0, DEC0, "galactic")
+        xy2latlon(X, Y, np.zeros(3), X_OFF, Y_OFF, "galactic")
 
 
 # -----------------------------------------------------------------------------
@@ -205,6 +205,20 @@ def test_radec2latlon_is_radec2xy_then_xy2latlon(frame):
     lat, lon = radec2latlon(RA, DEC, RA0, DEC0, "sin", par, X_OFF, Y_OFF, frame)
 
     x, y = radec2xy(RA, DEC, RA0, DEC0, projection="sin")
-    lat_ref, lon_ref = xy2latlon(x, y, par, X_OFF, Y_OFF, RA0, DEC0, frame)
+    lat_ref, lon_ref = xy2latlon(x, y, par, X_OFF, Y_OFF, frame)
     np.testing.assert_allclose(lat, lat_ref)
     np.testing.assert_allclose(lon, lon_ref)
+
+
+# -----------------------------------------------------------------------------
+# public API
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["radec2latlon", "radec2xy", "xy2latlon", "xy2radec"])
+def test_transforms_are_public_in_coordinates(name):
+    import tolomeo.coordinates
+    from tolomeo.coordinates import _transforms
+
+    assert getattr(tolomeo.coordinates, name) is getattr(_transforms, name)
+    assert name in tolomeo.coordinates.__all__
