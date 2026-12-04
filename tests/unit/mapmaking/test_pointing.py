@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from tests.common import ARCSEC, DEC0, OFFSETS_LAT, OFFSETS_LON, RA0, make_scan
-from tolomeo.coords import Coordinates
+from tolomeo.coordinates import Pointing
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
@@ -24,9 +24,9 @@ def _geometry(frame="radec", projection="sin"):
     )
 
 
-def _coordinates(ra, dec, par_angle=0.0):
+def _pointing(ra, dec, par_angle=0.0):
     n = np.size(ra)
-    return Coordinates(
+    return Pointing(
         ra=np.asarray(ra, dtype=float),
         dec=np.asarray(dec, dtype=float),
         par_angle=np.full(n, par_angle),
@@ -35,11 +35,11 @@ def _coordinates(ra, dec, par_angle=0.0):
     )
 
 
-def _random_coordinates(n=2000, half_size=180 * ARCSEC):
+def _random_pointing(n=2000, half_size=180 * ARCSEC):
     """Boresight positions spread over a square of side ``2 * half_size``."""
     ra = RA0 + rng.uniform(-half_size, half_size, n) / np.cos(DEC0)
     dec = DEC0 + rng.uniform(-half_size, half_size, n)
-    return _coordinates(ra, dec)
+    return _pointing(ra, dec)
 
 
 # -----------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def test_pointing_matrix_matches_the_wcs(projection):
     # contains it: astropy gives 0-based pixel coordinates, with the centre of a pixel
     # at an integer, so the pixel is the rounded coordinate.
     geometry = _geometry(projection=projection)
-    coords = _random_coordinates()
+    coords = _random_pointing()
 
     pixels, valid = _pointing_matrix(coords, NO_OFFSETS, geometry)
 
@@ -70,7 +70,7 @@ def test_pointing_matrix_matches_the_wcs(projection):
 
 
 def test_pointing_matrix_outside_is_invalid_with_pixel_zero():
-    coords = _coordinates([RA0 + 0.01], [DEC0])
+    coords = _pointing([RA0 + 0.01], [DEC0])
 
     pixels, valid = _pointing_matrix(coords, NO_OFFSETS, _geometry())
 
@@ -79,7 +79,7 @@ def test_pointing_matrix_outside_is_invalid_with_pixel_zero():
 
 
 def test_pointing_matrix_nan_is_invalid():
-    coords = _coordinates([RA0, np.nan, RA0], [DEC0, DEC0, np.nan])
+    coords = _pointing([RA0, np.nan, RA0], [DEC0, DEC0, np.nan])
 
     pixels, valid = _pointing_matrix(coords, NO_OFFSETS, _geometry())
 
@@ -92,7 +92,7 @@ def test_pointing_matrix_center_pixel():
     # that a point just up and to the east of it is in the pixel up and to the left
     # (east is on the left of the image).
     eps = 0.1 * ARCSEC
-    coords = _coordinates([RA0 + eps / np.cos(DEC0)], [DEC0 + eps])
+    coords = _pointing([RA0 + eps / np.cos(DEC0)], [DEC0 + eps])
 
     pixels, _ = _pointing_matrix(coords, NO_OFFSETS, _geometry())
 
@@ -103,8 +103,8 @@ def test_pointing_matrix_azel_equals_radec_without_rotation():
     # With par_angle = 0 the two frames place every detector at the same pixel.
     scan = make_scan()
 
-    radec = _pointing_matrix(scan.coordinates, scan.offsets, _geometry("radec"))
-    azel = _pointing_matrix(scan.coordinates, scan.offsets, _geometry("azel"))
+    radec = _pointing_matrix(scan.pointing, scan.offsets, _geometry("radec"))
+    azel = _pointing_matrix(scan.pointing, scan.offsets, _geometry("azel"))
 
     np.testing.assert_array_equal(radec[0], azel[0])
     np.testing.assert_array_equal(radec[1], azel[1])
@@ -116,7 +116,7 @@ def test_pointing_matrix_parallactic_angle(par_angle):
     # offset rotated by par_angle in radec (x growing toward the west), and at the
     # offset as it is in azel.
     offsets = {"lon": OFFSETS_LON.copy(), "lat": OFFSETS_LAT.copy()}
-    coords = _coordinates([RA0], [DEC0], par_angle)
+    coords = _pointing([RA0], [DEC0], par_angle)
     pixel_size = PIXEL_SIZE * ARCSEC
 
     def expected_pixels(x, y):
@@ -140,8 +140,8 @@ def test_pointing_matrix_does_not_depend_on_workers(frame):
     scan = make_scan(par_angle=0.7)
     geometry = _geometry(frame)
 
-    one = _pointing_matrix(scan.coordinates, scan.offsets, geometry, workers=1)
-    many = _pointing_matrix(scan.coordinates, scan.offsets, geometry, workers=3)
+    one = _pointing_matrix(scan.pointing, scan.offsets, geometry, workers=1)
+    many = _pointing_matrix(scan.pointing, scan.offsets, geometry, workers=3)
 
     np.testing.assert_array_equal(one[0], many[0])
     np.testing.assert_array_equal(one[1], many[1])

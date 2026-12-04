@@ -17,8 +17,8 @@ from tests.common import (
     make_scan,
 )
 from tolomeo._lib.units import _ARCSEC_PER_RAD
-from tolomeo.coords._ephemeris import _SRT_LOCATION
-from tolomeo.coords._transforms import radec2xy, xy2radec
+from tolomeo.coordinates._ephemeris import _SRT_LOCATION
+from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.tod import ScanSpec
 
 # -----------------------------------------------------------------------------
@@ -69,7 +69,7 @@ def test_scan_select_keeps_tod_and_pointing_together():
     selected = scan.select(mask)
 
     np.testing.assert_array_equal(selected.tod.signal, scan.tod.signal[mask])
-    np.testing.assert_array_equal(selected.coordinates.ra, scan.coordinates.ra[mask])
+    np.testing.assert_array_equal(selected.pointing.ra, scan.pointing.ra[mask])
     assert selected.channel_ids == scan.channel_ids
 
 
@@ -80,10 +80,10 @@ def test_scan_select_keeps_tod_and_pointing_together():
 
 def _with_source(scan, source_ra, source_dec):
     """Copy of ``scan`` with another position of the source (None: unknown)."""
-    coords = scan.coordinates.model_copy(
+    coords = scan.pointing.model_copy(
         update={"source_ra": source_ra, "source_dec": source_dec}
     )
-    return scan.model_copy(update={"coordinates": coords})
+    return scan.model_copy(update={"pointing": coords})
 
 
 def test_scan_source_is_the_position_of_the_source():
@@ -97,10 +97,10 @@ def test_scan_source_of_a_moving_source_is_the_middle_sample():
     # Check that for a planet, whose position changes along the scan, the position
     # is the one of the sample in the middle.
     scan = make_scan()
-    n_samples = scan.coordinates.ra.size
+    n_samples = scan.pointing.ra.size
     track = RA0 + np.linspace(0.0, 1e-4, n_samples)
 
-    ra, _ = _with_source(scan, track, scan.coordinates.source_dec).source
+    ra, _ = _with_source(scan, track, scan.pointing.source_dec).source
 
     assert ra == track[n_samples // 2]
 
@@ -150,7 +150,7 @@ def test_scan_to_converts_the_tod():
     expected = scan.tod.to("mJy/beam", gain="0.5 K/Jy")
     np.testing.assert_array_equal(converted.tod.signal, expected.signal)
     assert converted.tod.unit == expected.unit == "mJy beam-1"
-    assert converted.coordinates is scan.coordinates
+    assert converted.pointing is scan.pointing
     assert converted.channel_ids == scan.channel_ids
     assert scan.tod.unit == "K"
 
@@ -162,7 +162,7 @@ def test_scan_make_comoving_follows_the_moon():
     scan = make_scan()
     n = scan.tod.n_samples
     tod = scan.tod.model_copy(update={"time": 60600.9 + np.linspace(0, 1, n) / 24})
-    coords = scan.coordinates
+    coords = scan.pointing
     x = (coords.ra - coords.ra.mean()) * np.cos(coords.dec.mean())
     y = coords.dec - coords.dec.mean()
 
@@ -171,9 +171,9 @@ def test_scan_make_comoving_follows_the_moon():
     moon = moon.transform_to(FK5())
     ra, dec = xy2radec(x, y, moon.ra.rad, moon.dec.rad, projection="sin")
     coords = coords.model_copy(update={"ra": ra, "dec": dec})
-    scan = scan.model_copy(update={"tod": tod, "coordinates": coords})
+    scan = scan.model_copy(update={"tod": tod, "pointing": coords})
 
-    comoving = scan.make_comoving("moon").coordinates
+    comoving = scan.make_comoving("moon").pointing
 
     assert np.ptp(comoving.source_ra) == 0
     assert np.ptp(comoving.source_dec) == 0

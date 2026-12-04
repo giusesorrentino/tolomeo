@@ -60,7 +60,7 @@ def _drop_invalid_pointing(scan: Scan) -> Scan:
     Returns a new :class:`~tolomeo.tod.Scan` (see
     :meth:`~tolomeo.tod.Scan.select`).
     """
-    coords = scan.coordinates
+    coords = scan.pointing
     ok = (
         np.isfinite(coords.ra) & np.isfinite(coords.dec) & np.isfinite(coords.par_angle)
     )

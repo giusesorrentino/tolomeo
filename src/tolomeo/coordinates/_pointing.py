@@ -5,9 +5,9 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
 
-class Coordinates(BaseModel):
+class Pointing(BaseModel):
     """
-    Boresight coordinates of a scan, and the name and position of its source.
+    Boresight pointing of a scan, and the name and position of its source.
 
     The class stores the celestial pointing of the telescope boresight
     as a function of time, and which source the scan observes and where it is.
@@ -59,7 +59,7 @@ class Coordinates(BaseModel):
     source_dec: NDArray[np.float64] | None = None
     source_name: str | None = None
 
-    def select(self, mask: NDArray[np.bool_]) -> Coordinates:
+    def select(self, mask: NDArray[np.bool_]) -> Pointing:
         """
         Keep only the samples where ``mask`` is True.
 
@@ -70,7 +70,7 @@ class Coordinates(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.coords.Coordinates`
+        :class:`~tolomeo.coordinates.Pointing`
             New object whose arrays have shape ``(mask.sum(),)`` (copies).
 
         Raises

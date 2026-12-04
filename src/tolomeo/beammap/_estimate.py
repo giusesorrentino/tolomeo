@@ -14,7 +14,7 @@ from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD, _to_unit
-from ..coords._transforms import radec2xy, rot
+from ..coordinates._transforms import radec2xy, rot
 from ..io._beammap import write_beammap
 from ..tod import Scan
 from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
@@ -138,7 +138,7 @@ def reconstruct_focal_plane(
     # boresight relative to the source, in the horizontal orientation (the "azel"
     # branch of _pointing_matrix). The source is the one of every sample: a planet
     # moves from one subscan to the next
-    coords = scan.coordinates
+    coords = scan.pointing
     _ = scan.source  # raises if the scan has no position of the source
     x, y = radec2xy(
         coords.ra, coords.dec, coords.source_ra, coords.source_dec, projection="sin"
@@ -391,7 +391,7 @@ def reconstruct_focal_plane(
         ref_lat=ref_lat,
         ref_lon=ref_lon,
         snr_threshold=min_snr,
-        source_name=scan.coordinates.source_name,
+        source_name=scan.pointing.source_name,
         time_range=(float(np.nanmin(scan.tod.time)), float(np.nanmax(scan.tod.time))),
     )
     if output is not None:

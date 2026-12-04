@@ -48,7 +48,7 @@ def _colored_inverse_noise(scan):
 
 def _expected_binned(scan, geometry=GEOMETRY):
     """Hits, mean and sample standard deviation of every pixel, one pixel at a time."""
-    pixels, valid = _pointing_matrix(scan.coordinates, scan.offsets, geometry)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
     used = valid & scan.tod.flags[:, None] & np.isfinite(scan.tod.signal)
 
     hits = np.zeros(geometry.n_pixels, dtype=int)
@@ -192,7 +192,7 @@ def test_gls_map_source_name():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert result.source_name == scan.coordinates.source_name == SOURCE_NAME
+    assert result.source_name == scan.pointing.source_name == SOURCE_NAME
 
 
 def test_gls_map_unit_of_a_raw_scan():
@@ -210,7 +210,7 @@ def test_gls_map_weights_and_unit():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan, level))
 
-    pixels, valid = _pointing_matrix(scan.coordinates, scan.offsets, GEOMETRY)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
     expected = sum(
         level[j] * np.bincount(pixels[valid[:, j], j], minlength=GEOMETRY.n_pixels)
         for j in range(4)

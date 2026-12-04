@@ -54,7 +54,7 @@ class MapResult(BaseModel):
         Unit of ``image``, as a FITS unit string (``"K"`` for a calibrated scan). None
         means not known: the raw units of the instrument.
     source_name : str, optional
-        Name of the observed source, ``scan.coordinates.source_name``: the ``SOURCE``
+        Name of the observed source, ``scan.pointing.source_name``: the ``SOURCE``
         keyword of the FITS files without the direction of the scan.
         :func:`~tolomeo.io.write_map` writes it as ``OBJECT``. None if it is not
         known. Defaults to ``None``.

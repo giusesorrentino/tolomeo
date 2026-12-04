@@ -3,8 +3,8 @@ from itertools import pairwise
 import numpy as np
 from astropy.io import fits
 
-from tolomeo.coords import Coordinates
-from tolomeo.coords._transforms import radec2latlon
+from tolomeo.coordinates import Pointing
+from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.tod import Scan, TimeOrderedData
 
@@ -66,7 +66,7 @@ def raster(n_subscans=N_SUBSCANS, subscan_len=SUBSCAN_LEN, gap=0.0):
 
 def gaussian_source(scan, amplitude, fwhm=30 * ARCSEC, center=(RA0, DEC0)):
     """Signal of a Gaussian source seen by every detector, ``(n_samples, n_det)``."""
-    coords = scan.coordinates
+    coords = scan.pointing
     lat, lon = radec2latlon(
         coords.ra,
         coords.dec,
@@ -99,7 +99,7 @@ def pixelized_source(scan, geometry, amplitude, fwhm=30 * ARCSEC):
     sigma = fwhm / np.sqrt(8 * np.log(2))
     sky = amplitude * np.exp(-r2 / (2 * sigma**2))
 
-    pixels, valid = _pointing_matrix(scan.coordinates, scan.offsets, geometry)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
     return sky, np.where(valid, sky.ravel()[pixels], 0.0)
 
 
@@ -123,7 +123,7 @@ def make_scan(
     ra, dec, time, segments = raster(n_subscans, subscan_len, gap)
     n_samples = ra.size
 
-    coords = Coordinates(
+    coords = Pointing(
         ra=ra,
         dec=dec,
         par_angle=np.full(n_samples, par_angle),
@@ -141,7 +141,7 @@ def make_scan(
     )
     return Scan(
         tod=tod,
-        coordinates=coords,
+        pointing=coords,
         offsets={"lon": OFFSETS_LON[:n_det].copy(), "lat": OFFSETS_LAT[:n_det].copy()},
         channel_ids=DETECTOR_IDS[:n_det],
     )
@@ -172,14 +172,14 @@ def make_two_passes(**kwargs):
         }
     )
     names = ["ra", "dec", "par_angle", "az", "el", "source_ra", "source_dec"]
-    first_coords, second_coords = first.coordinates, second.coordinates
+    first_coords, second_coords = first.pointing, second.pointing
     coords = first_coords.model_copy(
         update={
             name: join(getattr(first_coords, name), getattr(second_coords, name))
             for name in names
         }
     )
-    return first.model_copy(update={"tod": tod, "coordinates": coords})
+    return first.model_copy(update={"tod": tod, "pointing": coords})
 
 
 def with_signal(scan, signal):
@@ -200,7 +200,7 @@ def _angle_column(name, values, unit="rad"):
 
 def write_subscan(path, scan, start, stop, angle_unit="rad"):
     """Write the samples ``start .. stop`` of ``scan`` as a MISTRAL FITS subscan."""
-    coords = scan.coordinates
+    coords = scan.pointing
     rows = slice(start, stop)
 
     data_table = fits.BinTableHDU.from_columns(

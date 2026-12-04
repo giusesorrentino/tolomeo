@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 from .._lib.units import _ARCMIN_PER_RAD, Arcmin, Degrees
-from ..coords._transforms import radec2latlon
+from ..coordinates._transforms import radec2latlon
 from ..map import MapGeometry
 from ..tod import Scan
 
@@ -56,7 +56,7 @@ class RadiusMask(BaseModel):
         Parameters
         ----------
         scan : :class:`~tolomeo.tod.Scan`
-            Scan to clean. Its boresight (``scan.coordinates``) and the detector offsets
+            Scan to clean. Its boresight (``scan.pointing``) and the detector offsets
             (``scan.offsets``) give the position of every detector at every sample.
         geometry : :class:`~tolomeo.map.MapGeometry`
             Geometry of the map. Only its projection and frame are used: the distance
@@ -82,7 +82,7 @@ class RadiusMask(BaseModel):
             ra0, dec0 = np.deg2rad(self.center)
 
         radius = self.radius / _ARCMIN_PER_RAD
-        coords, offsets = scan.coordinates, scan.offsets
+        coords, offsets = scan.pointing, scan.offsets
         n_samples, n_det = coords.ra.size, offsets["lon"].size
         background = np.zeros((n_samples, n_det), dtype=bool)
 

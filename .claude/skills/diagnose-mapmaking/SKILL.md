@@ -18,7 +18,7 @@ and let the user write it.
    - Units: radians versus degrees, arcsec versus degrees. Inside the package angles are radians and `pixel_size` is arcsec.
    - Fraction of samples outside the map: `gls_map` logs it (`[POINTING] ... fall outside the map`). A large fraction is
      normal if the scan is bigger than the map; 100% means a wrong centre, and `gls_map` stops with `No valid sample`.
-   - NaN in the coordinates: `Coordinates.center` ignores them, but `process_tod` drops the samples with a NaN pointing.
+   - NaN in the coordinates: `Pointing.center` ignores them, but `process_tod` drops the samples with a NaN pointing.
 1. **Binned map** of the same cleaned TOD (`binned_map`). Is the source where it should be? Check its sign (detectors that
    read a frequency shift can make a source negative). Use a robust colour scale (percentiles 1 to 99.5): extreme values
    elsewhere can hide the source.

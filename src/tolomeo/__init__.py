@@ -57,7 +57,7 @@ def info() -> None:
 from . import (
     beammap,
     calibration,
-    coords,
+    coordinates,
     io,
     map,
     mapmaking,
@@ -70,7 +70,7 @@ from . import (
 __all__ = [
     "beammap",
     "calibration",
-    "coords",
+    "coordinates",
     "debug",
     "info",
     "io",

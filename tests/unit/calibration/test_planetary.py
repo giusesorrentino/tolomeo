@@ -10,7 +10,7 @@ from tolomeo.calibration import (
     planet_gain,
 )
 from tolomeo.calibration._planetary import _model_map, _planck
-from tolomeo.coords._ephemeris import body_ephemeris
+from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 
 MJD = 60600.9

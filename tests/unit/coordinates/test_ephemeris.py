@@ -8,7 +8,7 @@ from astropy.time import Time
 
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo._typing import SolarSystemBody
-from tolomeo.coords._ephemeris import _RADII_KM, _SRT_LOCATION, body_ephemeris
+from tolomeo.coordinates._ephemeris import _RADII_KM, _SRT_LOCATION, body_ephemeris
 
 MJD = 60600.9 + np.linspace(0, 1, 400) / 24  # an hour
 

@@ -112,5 +112,5 @@ paths:
   silently.
 - Vocabulary: `n_samples`, `n_det`, `nperseg`, `n_freqs`, `n_cols`, `det_pairs`, `inv_noiseps`, `lag_zero`, `pixels`,
   `valid`, `geometry`, `core_len`, `context_len`. If a new name is needed, propose it and wait for the user's decision.
-- Reuse what exists (`Coordinates`, `MapGeometry`, `_pointing_matrix`, `_bin`) before suggesting new helpers, and check
+- Reuse what exists (`Pointing`, `MapGeometry`, `_pointing_matrix`, `_bin`) before suggesting new helpers, and check
   with a search that a function is really unused before saying so.

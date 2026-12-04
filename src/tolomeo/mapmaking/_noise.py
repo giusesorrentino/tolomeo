@@ -755,7 +755,7 @@ def _leave_one_out_residual(
         )
 
     pixels, inside = _pointing_matrix(
-        scan.coordinates, scan.offsets, geometry, workers=workers
+        scan.pointing, scan.offsets, geometry, workers=workers
     )
     if background.ndim == 1:
         background = background[:, None]

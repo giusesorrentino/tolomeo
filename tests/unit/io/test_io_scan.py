@@ -29,10 +29,10 @@ def _scan(seed=0):
 
 def _with_source(scan, source_ra, source_dec):
     """Copy of ``scan`` with another position of the source (None: unknown)."""
-    coords = scan.coordinates.model_copy(
+    coords = scan.pointing.model_copy(
         update={"source_ra": source_ra, "source_dec": source_dec}
     )
-    return scan.model_copy(update={"coordinates": coords})
+    return scan.model_copy(update={"pointing": coords})
 
 
 # -----------------------------------------------------------------------------
@@ -54,7 +54,7 @@ def test_read_scan_round_trip(tmp_path):
     np.testing.assert_array_equal(read.tod.segments, scan.tod.segments)
     for name in ["ra", "dec", "par_angle", "az", "el"]:
         np.testing.assert_array_equal(
-            getattr(read.coordinates, name), getattr(scan.coordinates, name)
+            getattr(read.pointing, name), getattr(scan.pointing, name)
         )
     assert read.channel_ids == scan.channel_ids
     np.testing.assert_allclose(read.offsets["lon"], scan.offsets["lon"], rtol=1e-14)
@@ -114,11 +114,11 @@ def test_read_scan_spec_shifts_the_boresight(tmp_path):
 
     read = read_scan(spec, beammap)
 
-    dec = scan.coordinates.dec
+    dec = scan.pointing.dec
     np.testing.assert_allclose(
-        read.coordinates.ra, scan.coordinates.ra + 10 * ARCSEC / np.cos(dec), atol=1e-10
+        read.pointing.ra, scan.pointing.ra + 10 * ARCSEC / np.cos(dec), atol=1e-10
     )
-    np.testing.assert_allclose(read.coordinates.dec, dec - 6 * ARCSEC, atol=1e-10)
+    np.testing.assert_allclose(read.pointing.dec, dec - 6 * ARCSEC, atol=1e-10)
 
 
 def test_read_scan_beammap_flags_and_order(tmp_path):
@@ -186,17 +186,17 @@ def test_read_scan_source_from_the_header_of_every_subscan(tmp_path):
     # of its subscan: for a planet it changes from one subscan to the next.
     scan = _scan()
     shift = np.repeat(np.arange(N_SUBSCANS), SUBSCAN_LEN) * 10 * ARCSEC
-    coords = scan.coordinates
+    coords = scan.pointing
     scan = _with_source(scan, coords.source_ra + shift, coords.source_dec - shift)
     tod_dir, beammap = write_scan_dir(tmp_path, scan)
 
     read = read_scan(tod_dir, beammap)
 
     np.testing.assert_allclose(
-        read.coordinates.source_ra, scan.coordinates.source_ra, rtol=1e-15
+        read.pointing.source_ra, scan.pointing.source_ra, rtol=1e-15
     )
     np.testing.assert_allclose(
-        read.coordinates.source_dec, scan.coordinates.source_dec, rtol=1e-15
+        read.pointing.source_dec, scan.pointing.source_dec, rtol=1e-15
     )
 
 
@@ -205,7 +205,7 @@ def test_read_scan_source_name_from_the_header(tmp_path):
 
     read = read_scan(tod_dir, beammap)
 
-    assert read.coordinates.source_name == SOURCE_NAME
+    assert read.pointing.source_name == SOURCE_NAME
 
 
 def test_read_scan_same_source_in_two_directions(tmp_path):
@@ -214,15 +214,15 @@ def test_read_scan_same_source_in_two_directions(tmp_path):
     dirs = []
     for k, name in enumerate(names):
         scan = _scan(seed=k)
-        coords = scan.coordinates.model_copy(update={"source_name": name})
+        coords = scan.pointing.model_copy(update={"source_name": name})
         tod_dir, beammap = write_scan_dir(
-            tmp_path / name, scan.model_copy(update={"coordinates": coords})
+            tmp_path / name, scan.model_copy(update={"pointing": coords})
         )
         dirs.append(tod_dir)
 
     read = read_scan(dirs, beammap)
 
-    assert read.coordinates.source_name == "CYG_A"
+    assert read.pointing.source_name == "CYG_A"
 
 
 @pytest.mark.parametrize(
@@ -246,13 +246,13 @@ def test_object_name(source, expected):
 def test_read_scan_header_without_source_name(tmp_path):
     # Check that a missing SOURCE keyword is not an error: the name is unknown.
     scan = _scan()
-    coords = scan.coordinates.model_copy(update={"source_name": None})
-    scan = scan.model_copy(update={"coordinates": coords})
+    coords = scan.pointing.model_copy(update={"source_name": None})
+    scan = scan.model_copy(update={"pointing": coords})
     tod_dir, beammap = write_scan_dir(tmp_path, scan)
 
     read = read_scan(tod_dir, beammap)
 
-    assert read.coordinates.source_name is None
+    assert read.pointing.source_name is None
 
 
 def test_read_scan_header_without_source_raises(tmp_path):

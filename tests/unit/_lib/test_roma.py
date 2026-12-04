@@ -4,8 +4,8 @@ from astropy.io import fits
 
 from tests.common import DEC0, DETECTOR_IDS, RA0, make_scan
 from tolomeo._lib.roma import _detector_radec, write_roma_fits
-from tolomeo.coords import Coordinates
-from tolomeo.coords._transforms import radec2xy
+from tolomeo.coordinates import Pointing
+from tolomeo.coordinates._transforms import radec2xy
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import estimate_inverse_noise
 from tolomeo.mapmaking._pointing import _pointing_matrix
@@ -42,7 +42,7 @@ def test_write_roma_fits_files_of_every_detector(tmp_path):
     # flags (also outside the map), and the keywords of the header.
     scan = _scan()
     inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, workers=1)
-    pixels, inside = _pointing_matrix(scan.coordinates, scan.offsets, GEOMETRY)
+    pixels, inside = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
     assert not inside.all()  # some samples are outside the map
 
     write_roma_fits(scan, GEOMETRY, inv_noise, tmp_path, workers=1)
@@ -143,8 +143,8 @@ def test_write_roma_fits_radec_of_a_detector_on_the_boresight(tmp_path):
     write_roma_fits(scan, None, inv_noise, tmp_path, pointing="radec")
 
     radec, _, _ = _column(tmp_path / f"radec_{j + 1}.fits")
-    np.testing.assert_allclose(radec["RA"], np.rad2deg(scan.coordinates.ra))
-    np.testing.assert_allclose(radec["DEC"], np.rad2deg(scan.coordinates.dec))
+    np.testing.assert_allclose(radec["RA"], np.rad2deg(scan.pointing.ra))
+    np.testing.assert_allclose(radec["DEC"], np.rad2deg(scan.pointing.dec))
 
 
 def test_write_roma_fits_radec_in_the_pixels_of_tolomeo(tmp_path):
@@ -156,7 +156,7 @@ def test_write_roma_fits_radec_in_the_pixels_of_tolomeo(tmp_path):
     scan = make_scan(par_angle=0.4)
     geometry = MapGeometry(nx=120, ny=100, pixel_size=2.0, center=(RA0, DEC0))
     inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, workers=1)
-    pixels, inside = _pointing_matrix(scan.coordinates, scan.offsets, geometry)
+    pixels, inside = _pointing_matrix(scan.pointing, scan.offsets, geometry)
     assert inside.mean() > 0.9
 
     write_roma_fits(scan, None, inv_noise, tmp_path, pointing="radec")
@@ -183,7 +183,7 @@ def test_detector_radec_is_the_inverse_gnomonic_projection(ra0, dec0):
     # do, near RA = 0 (the RA must wrap into [0, 360)) and near the pole.
     par_angle = np.linspace(-1.0, 2.0, 7)
     n = par_angle.size
-    coords = Coordinates(
+    coords = Pointing(
         ra=np.full(n, ra0),
         dec=np.full(n, dec0),
         par_angle=par_angle,

@@ -126,7 +126,7 @@ def test_from_scan_covers_every_detector(frame, par_angle):
     border_x = (geometry.nx - bare.nx) // 2
     border_y = (geometry.ny - bare.ny) // 2
 
-    pixels, valid = _pointing_matrix(scan.coordinates, scan.offsets, geometry)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
     ix, iy = pixels % geometry.nx, pixels // geometry.nx
 
     assert valid.all()

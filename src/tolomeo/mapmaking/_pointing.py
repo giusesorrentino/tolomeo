@@ -6,15 +6,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.units import _ARCSEC_PER_RAD
-from ..coords import Coordinates
-from ..coords._transforms import radec2xy, rot
+from ..coordinates import Pointing
+from ..coordinates._transforms import radec2xy, rot
 from ..map import MapGeometry
 
 _BLOCK = 16384
 
 
 def _pointing_matrix(
-    coords: Coordinates,
+    coords: Pointing,
     offsets: dict[str, NDArray[np.float64]],
     geometry: MapGeometry,
     workers: int = 1,
@@ -24,7 +24,7 @@ def _pointing_matrix(
 
     Parameters
     ----------
-    coords : :class:`~tolomeo.coords.Coordinates`
+    coords : :class:`~tolomeo.coordinates.Pointing`
         Boresight ``ra``, ``dec`` and ``par_angle``, each ``(n_samples,)``, in radians.
     offsets : dict
         ``"lon"`` and ``"lat"``: offset of every detector from the boresight, each

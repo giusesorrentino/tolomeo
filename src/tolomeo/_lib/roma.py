@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from .parallel import _resolve_workers
 
 if TYPE_CHECKING:
-    from ..coords import Coordinates
+    from ..coordinates import Pointing
     from ..map import MapGeometry
     from ..mapmaking import InverseNoise
     from ..tod import Scan
@@ -167,7 +167,7 @@ def write_roma_fits(
     if pointing == "pixels":
         # (n_samples, n_det): the pixel of every sample, and whether it is in the map
         pixels, inside = _pointing_matrix(
-            scan.coordinates, scan.offsets, geometry, workers=_resolve_workers(workers)
+            scan.pointing, scan.offsets, geometry, workers=_resolve_workers(workers)
         )
 
         # the WCS of the grid and its size, for the header of the pointing files
@@ -203,7 +203,7 @@ def write_roma_fits(
             good = scan.tod.flags & inside[:, j]
         else:
             ra, dec = _detector_radec(
-                scan.coordinates, scan.offsets["lon"][j], scan.offsets["lat"][j]
+                scan.pointing, scan.offsets["lon"][j], scan.offsets["lat"][j]
             )
             radec_header = common.copy()
             radec_header["RADESYS"] = ("FK5", "frame of RA and DEC")
@@ -236,7 +236,7 @@ def write_roma_fits(
 
 
 def _detector_radec(
-    coords: Coordinates, lon_offset: float, lat_offset: float
+    coords: Pointing, lon_offset: float, lat_offset: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""
     RA and Dec of one detector at every sample, in degrees.
@@ -258,7 +258,7 @@ def _detector_radec(
 
     Parameters
     ----------
-    coords : :class:`~tolomeo.coords.Coordinates`
+    coords : :class:`~tolomeo.coordinates.Pointing`
         Boresight ``ra``, ``dec`` and ``par_angle``, in radians, each of shape
         ``(n_samples,)``.
     lon_offset, lat_offset : float

@@ -21,9 +21,9 @@ from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from .._typing import EphemeridesType, SolarSystemBody
-from ..coords import Coordinates
-from ..coords._ephemeris import body_ephemeris
-from ..coords._transforms import radec2xy, xy2radec
+from ..coordinates import Pointing
+from ..coordinates._ephemeris import body_ephemeris
+from ..coordinates._transforms import radec2xy, xy2radec
 from ._tod import _JUMP_FACTOR, TimeOrderedData
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ class ScanSpec(BaseModel):
         Directory with the FITS subscans; turned into an absolute ``Path``.
     ra_offset, dec_offset : float
         Correction added to the boresight RA and Dec (see
-        :func:`tolomeo.coords._transforms.shift_boresight`). A number is in arcsec;
+        :func:`tolomeo.coordinates._transforms.shift_boresight`). A number is in arcsec;
         ``"1.5 arcmin"`` or an :class:`~astropy.units.Quantity` is converted to arcsec.
         Defaults to ``0.0``.
     """
@@ -76,7 +76,7 @@ class Scan(BaseModel):
     ----------
     tod : :class:`~tolomeo.tod.TimeOrderedData`
         Signal ``(n_samples, n_det)``, time, flags and subscan boundaries.
-    coordinates : :class:`~tolomeo.coords.Coordinates`
+    pointing : :class:`~tolomeo.coordinates.Pointing`
         Boresight pointing, one value per sample (``(n_samples,)`` arrays, radians).
     offsets : dict of str to :class:`~numpy.ndarray` of float64
         ``"lon"`` and ``"lat"``: offset of every detector from the boresight in the
@@ -96,7 +96,7 @@ class Scan(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     tod: TimeOrderedData
-    coordinates: Coordinates
+    pointing: Pointing
     offsets: dict[str, NDArray[np.float64]]
     channel_ids: list[int]
     telescope: str | None = "SRT"
@@ -119,7 +119,7 @@ class Scan(BaseModel):
         return self.model_copy(
             update={
                 "tod": self.tod.select(mask),
-                "coordinates": self.coordinates.select(mask),
+                "pointing": self.pointing.select(mask),
             }
         )
 
@@ -129,7 +129,7 @@ class Scan(BaseModel):
         Position ``(ra, dec)`` of the source, in radians, from the FITS headers.
 
         :func:`~tolomeo.io.read_scan` reads it from the header of every subscan
-        (:attr:`~tolomeo.coords.Coordinates.source_ra` and ``source_dec``). It is
+        (:attr:`~tolomeo.coordinates.Pointing.source_ra` and ``source_dec``). It is
         the same at every sample for a fixed source; a planet moves, and the
         position is the one of the sample in the middle of the scan.
 
@@ -139,7 +139,7 @@ class Scan(BaseModel):
             If the coordinates have no position of the source (a scan built by
             hand): then give the center explicitly.
         """
-        ra, dec = self.coordinates.source_ra, self.coordinates.source_dec
+        ra, dec = self.pointing.source_ra, self.pointing.source_dec
         if ra is None or dec is None or ra.size == 0:
             raise ValueError(
                 "The scan has no position of the source: give the center explicitly."
@@ -162,8 +162,8 @@ class Scan(BaseModel):
             if stop - start < 2:
                 continue
 
-            ra = self.coordinates.ra[start:stop]
-            dec = self.coordinates.dec[start:stop]
+            ra = self.pointing.ra[start:stop]
+            dec = self.pointing.dec[start:stop]
             t = self.tod.time[start:stop] * _SECONDS_PER_DAY
 
             ok = self.tod.flags[start:stop] & np.isfinite(ra) & np.isfinite(dec)
@@ -455,8 +455,8 @@ class Scan(BaseModel):
 
         # boresight position relative to the instantaneous body position.
         x, y = radec2xy(
-            self.coordinates.ra,
-            self.coordinates.dec,
+            self.pointing.ra,
+            self.pointing.dec,
             ra_body,
             dec_body,
             projection="sin",
@@ -475,7 +475,7 @@ class Scan(BaseModel):
         source_ra = np.full(self.tod.n_samples, ra_ref)
         source_dec = np.full(self.tod.n_samples, dec_ref)
 
-        new_coordinates = self.coordinates.model_copy(
+        new_pointing = self.pointing.model_copy(
             update={
                 "ra": ra_comoving,
                 "dec": dec_comoving,
@@ -484,7 +484,7 @@ class Scan(BaseModel):
             }
         )
 
-        return self.model_copy(update={"coordinates": new_coordinates})
+        return self.model_copy(update={"pointing": new_pointing})
 
     def _patch_tod(
         self,
@@ -497,7 +497,7 @@ class Scan(BaseModel):
         workers: int,
     ) -> Scan:
         """Insert the missing samples and fill the holes, as :meth:`patch` does."""
-        tod, coords = self.tod, self.coordinates
+        tod, coords = self.tod, self.pointing
         sample_rate = tod.sample_rate
 
         # time from the first sample, in seconds (tod.time is in MJD). A jump is a
@@ -701,7 +701,7 @@ class Scan(BaseModel):
             }
         )
         return self.model_copy(
-            update={"tod": new_tod, "coordinates": coords.model_copy(update=pointing)}
+            update={"tod": new_tod, "pointing": coords.model_copy(update=pointing)}
         )
 
 

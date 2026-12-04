@@ -71,12 +71,12 @@ def test_process_tod_overwrite_scan():
 
 def test_process_tod_drops_samples_without_pointing():
     scan = make_scan()
-    scan.coordinates.ra[10:15] = np.nan
+    scan.pointing.ra[10:15] = np.nan
 
     clean = process_tod(scan, FilteringConfig(steps=[]))
 
     assert clean.tod.signal.shape[0] == scan.tod.signal.shape[0] - 5
-    assert np.isfinite(clean.coordinates.ra).all()
+    assert np.isfinite(clean.pointing.ra).all()
 
 
 def test_process_tod_filters_narrow_the_passband():

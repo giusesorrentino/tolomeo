@@ -49,7 +49,7 @@ def test_antenna_temperature_opacity_correction():
 
     calibrated = antenna_temperature(scan, RESPONSIVITY, tau_atm=TAU_ATM)
 
-    transmission = np.exp(-TAU_ATM / np.sin(scan.coordinates.el))[:, None]
+    transmission = np.exp(-TAU_ATM / np.sin(scan.pointing.el))[:, None]
     np.testing.assert_allclose(
         calibrated.tod.signal, scan.tod.signal / RESPONSIVITY / transmission
     )

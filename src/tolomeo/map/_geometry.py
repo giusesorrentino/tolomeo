@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .._lib.units import _ARCSEC_PER_DEG, _ARCSEC_PER_RAD, Arcsec, Radians, _to_unit
 from .._typing import Frame, Projection
-from ..coords._transforms import radec2xy, rot
+from ..coordinates._transforms import radec2xy, rot
 from ..tod import Scan
 
 __all__ = ["MapGeometry"]
@@ -215,7 +215,7 @@ class MapGeometry(BaseModel):
             raise ValueError(f"`margin` must be between 0 and 1, got {margin}.")
 
         pix = _to_unit(pixel_size, u.arcsec) / _ARCSEC_PER_RAD
-        coords = scan.coordinates
+        coords = scan.pointing
 
         # the boresight is always projected around the center in RA/Dec; in azel it is
         # then turned into the horizontal orientation, as in _pointing_matrix

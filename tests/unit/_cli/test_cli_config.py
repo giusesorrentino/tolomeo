@@ -184,9 +184,9 @@ def test_from_yaml_scan_offsets(tmp_path):
     config = RunConfig.from_yaml(write_run(tmp_path, text))
 
     scan = make_scan()
-    np.testing.assert_allclose(config.scan.coordinates.ra, scan.coordinates.ra)
+    np.testing.assert_allclose(config.scan.pointing.ra, scan.pointing.ra)
     np.testing.assert_allclose(
-        config.scan.coordinates.dec, scan.coordinates.dec + 6 * ARCSEC, atol=1e-10
+        config.scan.pointing.dec, scan.pointing.dec + 6 * ARCSEC, atol=1e-10
     )
 
 

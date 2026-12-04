@@ -1,15 +1,15 @@
 import numpy as np
 import pytest
 
-from tolomeo.coords import Coordinates
+from tolomeo.coordinates import Pointing
 
 
-def _coordinates(ra_deg, dec_deg):
-    """Coordinates with the given RA and Dec (degrees) and zeros elsewhere."""
+def _pointing(ra_deg, dec_deg):
+    """A Pointing with the given RA and Dec (degrees) and zeros elsewhere."""
     ra = np.deg2rad(np.asarray(ra_deg, dtype=float))
     dec = np.deg2rad(np.asarray(dec_deg, dtype=float))
     zeros = np.zeros_like(ra)
-    return Coordinates(ra=ra, dec=dec, par_angle=zeros, az=zeros, el=zeros)
+    return Pointing(ra=ra, dec=dec, par_angle=zeros, az=zeros, el=zeros)
 
 
 # -----------------------------------------------------------------------------
@@ -18,7 +18,7 @@ def _coordinates(ra_deg, dec_deg):
 
 
 def test_select_keeps_the_masked_samples():
-    coords = _coordinates([1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])
+    coords = _pointing([1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])
     mask = np.array([True, False, True, False])
 
     selected = coords.select(mask)
@@ -30,7 +30,7 @@ def test_select_keeps_the_masked_samples():
 
 
 def test_select_keeps_the_position_of_the_source():
-    coords = _coordinates([1.0, 2.0, 3.0], [5.0, 6.0, 7.0]).model_copy(
+    coords = _pointing([1.0, 2.0, 3.0], [5.0, 6.0, 7.0]).model_copy(
         update={
             "source_ra": np.array([0.1, 0.2, 0.3]),
             "source_dec": np.ones(3),
@@ -46,7 +46,7 @@ def test_select_keeps_the_position_of_the_source():
 
 
 def test_select_without_the_position_of_the_source():
-    selected = _coordinates([1.0, 2.0], [5.0, 6.0]).select(np.array([True, False]))
+    selected = _pointing([1.0, 2.0], [5.0, 6.0]).select(np.array([True, False]))
 
     assert selected.source_ra is None
     assert selected.source_dec is None
@@ -54,7 +54,7 @@ def test_select_without_the_position_of_the_source():
 
 
 def test_select_does_not_modify_the_original():
-    coords = _coordinates([1.0, 2.0], [5.0, 6.0])
+    coords = _pointing([1.0, 2.0], [5.0, 6.0])
 
     selected = coords.select(np.array([True, False]))
     selected.ra[0] = 0.0
@@ -64,9 +64,9 @@ def test_select_does_not_modify_the_original():
 
 def test_select_non_boolean_mask_raises():
     with pytest.raises(TypeError):
-        _coordinates([1.0, 2.0], [5.0, 6.0]).select(np.array([1, 0]))
+        _pointing([1.0, 2.0], [5.0, 6.0]).select(np.array([1, 0]))
 
 
 def test_select_wrong_shape_raises():
     with pytest.raises(ValueError):
-        _coordinates([1.0, 2.0], [5.0, 6.0]).select(np.array([True]))
+        _pointing([1.0, 2.0], [5.0, 6.0]).select(np.array([True]))

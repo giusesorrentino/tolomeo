@@ -96,7 +96,7 @@ def antenna_temperature(
     signal = scan.tod.signal / responsivity[None, :]
 
     if tau_atm is not None:
-        signal /= _transmission(scan.coordinates.el, tau_atm)[:, None]
+        signal /= _transmission(scan.pointing.el, tau_atm)[:, None]
 
     return scan.model_copy(
         update={"tod": scan.tod.model_copy(update={"signal": signal, "unit": "K"})}

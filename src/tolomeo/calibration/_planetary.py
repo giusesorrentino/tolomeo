@@ -9,7 +9,7 @@ from scipy.special import j1
 
 from .._lib.units import _ARCSEC_PER_RAD, _is_temperature, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
-from ..coords._ephemeris import body_ephemeris
+from ..coordinates._ephemeris import body_ephemeris
 from ..map import BinnedMapResult, MapResult
 
 __all__ = [
@@ -240,7 +240,7 @@ def planet_flux(
     Flux density and apparent diameter of a planet.
 
     The planet is a uniform disc of apparent diameter :math:`\theta_p`, from
-    :func:`~tolomeo.coords._ephemeris.body_ephemeris`, at the brightness temperature
+    :func:`~tolomeo.coordinates._ephemeris.body_ephemeris`, at the brightness temperature
     :math:`T_B`. It covers the CMB behind it, so the map, which measures the sky
     against its surroundings, sees
 

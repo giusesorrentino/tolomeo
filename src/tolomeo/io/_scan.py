@@ -11,8 +11,8 @@ from numpy.typing import NDArray
 
 from .._lib.units import _ARCSEC_PER_RAD
 from ..beammap._beammap import BeamMap
-from ..coords import Coordinates
-from ..coords._transforms import shift_boresight
+from ..coordinates import Pointing
+from ..coordinates._transforms import shift_boresight
 from ..tod import Scan, ScanSpec, TimeOrderedData
 from ._beammap import read_beammap
 
@@ -155,7 +155,7 @@ def read_scan(
     first_subscans = np.concatenate(([0], np.cumsum(subscans_per_chunk)))
     chunks = segments[first_subscans]
 
-    coords = Coordinates(
+    coords = Pointing(
         ra=np.concatenate([s.ra for s in subscans]),
         dec=np.concatenate([s.dec for s in subscans]),
         par_angle=np.concatenate([s.par_angle for s in subscans]),
@@ -179,7 +179,7 @@ def read_scan(
 
     return Scan(
         tod=tod,
-        coordinates=coords,
+        pointing=coords,
         offsets=offsets,
         channel_ids=channel_ids.tolist(),
     )

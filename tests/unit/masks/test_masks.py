@@ -3,7 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.common import ARCMIN, ARCSEC, DEC0, PIXEL_SIZE, RA0, make_scan
-from tolomeo.coords._transforms import radec2latlon
+from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.map import MapGeometry
 from tolomeo.masks import EdgeMask, RadiusMask, SigmaClipMask
 
@@ -12,7 +12,7 @@ GEOMETRY = MapGeometry(nx=60, ny=40, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
 
 def _distance(scan, center=(RA0, DEC0)):
     """Distance of every detector from ``center``, ``(n_samples, n_det)``."""
-    coords = scan.coordinates
+    coords = scan.pointing
     lat, lon = radec2latlon(
         coords.ra,
         coords.dec,
@@ -67,7 +67,7 @@ def test_radius_mask_needs_geometry():
 
 def test_radius_mask_nan_pointing_is_not_background():
     scan = make_scan()
-    scan.coordinates.ra[:5] = np.nan
+    scan.pointing.ra[:5] = np.nan
 
     background = RadiusMask(radius=0.5).build(scan, GEOMETRY)
 

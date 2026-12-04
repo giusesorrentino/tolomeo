@@ -44,7 +44,7 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> BinnedMapResult:
     n_pixels = geometry.n_pixels
 
     # pixel of every sample and whether it falls inside the map, both (n_samples, n_det)
-    pixels, valid = _pointing_matrix(scan.coordinates, scan.offsets, geometry)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
 
     # a sample is used only if it is inside the map, not flagged in the TOD and finite.
     # scan.tod.flags is (n_samples,): [:, None] repeats it for every detector
@@ -194,7 +194,7 @@ def gls_map(
     # the map
     t0 = time.perf_counter()
     pixels, valid = _pointing_matrix(
-        scan.coordinates, scan.offsets, geometry, workers=workers
+        scan.pointing, scan.offsets, geometry, workers=workers
     )
     dt = time.perf_counter() - t0
     n_out = int((~valid).sum())
@@ -321,7 +321,7 @@ def gls_map(
         converged=converged,
         unit=scan.tod.unit,
         solver=solver,
-        source_name=scan.coordinates.source_name,
+        source_name=scan.pointing.source_name,
         gain=scan.tod.gain,
     )
 

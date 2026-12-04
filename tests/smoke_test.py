@@ -9,7 +9,7 @@ import numpy as np
 
 import tolomeo
 from tolomeo._cli import main
-from tolomeo.coords import Coordinates
+from tolomeo.coordinates import Pointing
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
 from tolomeo.plotting._map import CMB_RGB_FILE, STYLE_FILE, _cmb_cmap
@@ -47,7 +47,7 @@ scan = Scan(
         flags=np.ones(n_samples, dtype=bool),
         segments=np.arange(n_subscans + 1) * subscan_len,
     ),
-    coordinates=Coordinates(
+    pointing=Pointing(
         ra=ra,
         dec=dec,
         par_angle=np.zeros(n_samples),
