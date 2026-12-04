@@ -27,7 +27,7 @@ def skydip_responsivity(
     ----------
     skydips : sequence of :class:`~tolomeo.io.SkyDip`
         From :func:`~tolomeo.io.read_skydip`. The result is in the order of the
-        ``channel_ids`` given to it, which for :func:`~tolomeo.calibration.calibrate`
+        ``channel_ids`` given to it, which for :func:`~tolomeo.calibration.antenna_temperature`
         must be ``scan.channel_ids``.
     T_atm : float
         Temperature of the atmosphere, in kelvin. Defaults to ``267``.

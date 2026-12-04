@@ -224,7 +224,7 @@ class MapMakingConfig(BaseModel):
 
 class CalibrationConfig(BaseModel):
     """
-    The skydip calibration (``skydip_responsivity`` and ``calibrate``).
+    The skydip calibration (``skydip_responsivity`` and ``antenna_temperature``).
 
     Attributes
     ----------

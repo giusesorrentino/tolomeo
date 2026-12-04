@@ -168,7 +168,7 @@ def test_conversion_factor(unit, target, factor, fits):
         ("K", "blah", {}, "did not parse"),
         ("K", "s", {}, "not convertible"),
         ("K", "Jy", {}, "not convertible"),  # a flux density is per beam
-        ("rad", "K", {}, "calibrate"),
+        ("rad", "K", {}, "antenna_temperature"),
         ("K", "Jy/beam", {"gain": None}, "requires the antenna `gain`"),
         ("K", "Jy/beam", {"gain": 0.0}, "must be positive"),
         ("K", "Jy/beam", {"gain": "-0.5 K/Jy"}, "must be positive"),

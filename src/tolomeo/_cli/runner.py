@@ -8,7 +8,7 @@ import numpy as np
 from astropy.time import Time
 
 from .._lib.messages import _warn
-from ..calibration import calibrate, skydip_responsivity
+from ..calibration import antenna_temperature, skydip_responsivity
 from ..io import read_skydip, write_map
 from ..map import MapGeometry, MapResult
 from ..mapmaking import InverseNoise, estimate_inverse_noise, gls_map
@@ -122,7 +122,7 @@ class RunMapmaker:
         """
         Calibrate ``scan`` with the skydip of ``config.calibration``.
 
-        ``read_skydip``, then ``skydip_responsivity`` and ``calibrate``. Without a
+        ``read_skydip``, then ``skydip_responsivity`` and ``antenna_temperature``. Without a
         ``calibration`` section it returns ``scan`` itself; otherwise a new scan, and
         ``scan`` keeps the signal before the calibration.
         """
@@ -145,7 +145,7 @@ class RunMapmaker:
         logger.info(f"[CALIBRATION] Responsivity computed in {t1 - t0:.2f}s")
 
         tau_atm = calibration.tau_atm if calibration.correct_opacity else None
-        scan = calibrate(scan, responsivity, tau_atm=tau_atm)
+        scan = antenna_temperature(scan, responsivity, tau_atm=tau_atm)
 
         logger.info(f"[CALIBRATION] TOD calibrated in {time.perf_counter() - t1:.2f}s")
         logger.info(f"[CALIBRATION] Completed in {time.perf_counter() - t0:.2f}s")

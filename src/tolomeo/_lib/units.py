@@ -154,7 +154,7 @@ def _conversion_factor(
     if source.is_equivalent(u.rad) and not new.is_equivalent(u.rad):
         raise ValueError(
             f"The unit is {unit!r}, the phase of the KIDs: "
-            "tolomeo.calibration.calibrate converts a TOD to a temperature."
+            "tolomeo.calibration.antenna_temperature converts a TOD to a temperature."
         )
 
     # the antenna gain enters only when crossing between temperature and flux

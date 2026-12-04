@@ -21,7 +21,7 @@ from tests.common import (
     write_scan_dir,
     write_skydip,
 )
-from tolomeo.calibration import calibrate, skydip_responsivity
+from tolomeo.calibration import antenna_temperature, skydip_responsivity
 from tolomeo.io import read_map, read_scan, read_skydip, write_map
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
@@ -119,7 +119,7 @@ def test_calibrated_pipeline_in_kelvin(tmp_path):
 
     scan = _sky_scan(gain=responsivity)
     skydips = read_skydip(cal_dir, scan.channel_ids)
-    calibrated = calibrate(
+    calibrated = antenna_temperature(
         scan, skydip_responsivity(skydips, T_atm=t_atm, tau_atm=tau_atm)
     )
     _, result = _clean_and_map(calibrated)

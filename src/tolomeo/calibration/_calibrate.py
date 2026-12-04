@@ -4,25 +4,28 @@ from numpy.typing import NDArray
 from .._lib.units import _is_temperature
 from ..tod import Scan
 
-__all__ = ["calibrate"]
+__all__ = ["antenna_temperature"]
 
 
-def calibrate(
+def antenna_temperature(
     scan: Scan,
     responsivity: NDArray[np.float64],
     *,
     tau_atm: float | None = None,
 ) -> Scan:
-    """
-    Divide the signal of every detector by its responsivity.
+    r"""
+    Antenna temperature of a scan: its signal divided by the responsivity of every
+    detector.
 
     The TOD must be cleaned first (:func:`~tolomeo.processing.process_tod`) and
-    calibrated after.
+    converted after. With the responsivity of
+    :func:`~tolomeo.calibration.skydip_responsivity` the result is on the
+    :math:`T_A^*` scale (see Notes).
 
     Parameters
     ----------
     scan : :class:`~tolomeo.tod.Scan`
-        Data to calibrate. It is not modified.
+        Data to convert. It is not modified.
     responsivity : :class:`~numpy.ndarray`
         For example from :func:`~tolomeo.calibration.skydip_responsivity`, in the
         order of ``scan.channel_ids``: for MISTRAL in rad/K. Shape ``(n_det,)``.
@@ -41,9 +44,33 @@ def calibrate(
     Raises
     ------
     ValueError
-        If the TOD is already in a temperature unit (calibrated twice), if
+        If the TOD is already in a temperature unit (converted twice), if
         ``responsivity`` does not have one value per detector, or if one of them is
         zero or not finite.
+
+    Notes
+    -----
+    A skydip fits the signal of a detector against the temperature of the sky,
+    :math:`T_\mathrm{sky}`. If a fraction :math:`F_\mathrm{eff}` of the beam (the
+    forward efficiency, ohmic losses included) sees the sky and the rest sees warm
+    surroundings at :math:`T_\mathrm{gnd}`, the same at every elevation, the signal is
+
+    .. math::
+
+        s = R \left[F_\mathrm{eff}\,T_\mathrm{sky}
+            + (1 - F_\mathrm{eff})\,T_\mathrm{gnd}\right] + c,
+
+    with :math:`R` the response of the detector to the temperature it receives and
+    :math:`c` an offset. The slope of the fit, the responsivity, is then
+    :math:`R\,F_\mathrm{eff}`. A source gives
+    :math:`s = R\,F_\mathrm{eff}\,e^{-\tau A}\,T_A^*`, with :math:`T_A^*` the
+    antenna temperature corrected for the atmosphere, the ohmic losses and the rear
+    spillover (Kutner & Ulich 1981, ApJ 250, 341), :math:`\tau` the zenith opacity
+    and :math:`A` the airmass. Dividing by the responsivity gives
+    :math:`e^{-\tau A}\,T_A^*`, and dividing also by the transmission
+    (``tau_atm``) gives :math:`T_A^*`. If the surroundings seen by the beam change
+    with the elevation, they enter the slope and bias the scale. A responsivity
+    measured in another way gives the scale of that measurement.
     """
     if _is_temperature(scan.tod.unit):
         raise ValueError(

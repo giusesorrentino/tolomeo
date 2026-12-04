@@ -128,7 +128,7 @@ def test_tod_to_jy_per_beam():
         (None, "mK", "not known"),
         ("K", "blah", "did not parse"),
         ("K", "s", "not convertible"),
-        ("rad", "K", "calibrate"),
+        ("rad", "K", "antenna_temperature"),
     ],
 )
 def test_tod_to_invalid_raises(unit, target, match):

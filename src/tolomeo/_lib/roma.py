@@ -102,7 +102,7 @@ def write_roma_fits(
         from tolomeo.io import read_scan, read_skydip
         from tolomeo.map import MapGeometry
         from tolomeo.mapmaking import estimate_inverse_noise
-        from tolomeo.calibration import calibrate, skydip_responsivity
+        from tolomeo.calibration import antenna_temperature, skydip_responsivity
         from tolomeo.processing import clean_subscans
 
         # one folder per scan, all joined in one Scan; only the good channels of the
@@ -121,7 +121,7 @@ def write_roma_fits(
         # stays in the units of the instrument (rad)
         skydips = read_skydip("path/to/gain_cal/", scan.channel_ids)
         responsivity = skydip_responsivity(skydips)
-        scan = calibrate(scan, responsivity, tau_atm=0.16)
+        scan = antenna_temperature(scan, responsivity, tau_atm=0.16)
 
         # grid of the pixels: centre, pixel size, projection and frame can be chosen,
         # see MapGeometry.from_scan

@@ -141,18 +141,19 @@ class MapResult(BaseModel):
 
         Notes
         -----
-        A map calibrated on the atmosphere (skydips) is in antenna temperature
-        :math:`T_A` (or :math:`T_A^*`). The flux density per beam is
+        A map calibrated on the skydips is on the :math:`T_A^*` scale (see
+        :func:`~tolomeo.calibration.antenna_temperature`). The flux density per beam is
 
         .. math::
 
-            S_\nu = \frac{T_A}{G},
+            S_\nu = \frac{T_A^*}{G},
 
         where :math:`G` is the antenna gain in ``K/Jy``, measured on a flux
         calibrator of known flux density (for example a planet or a quasar).
-        Equivalently, :math:`G = \eta_A A_\mathrm{geom} / (2 k_B)`, with
-        :math:`\eta_A` the aperture efficiency and :math:`A_\mathrm{geom}` the
-        geometric area of the dish; it already accounts for the beam size and
+        Equivalently, :math:`G = \eta_A A_\mathrm{geom} / (2 k_B F_\mathrm{eff})`,
+        with :math:`\eta_A` the aperture efficiency, :math:`A_\mathrm{geom}` the
+        geometric area of the dish and :math:`F_\mathrm{eff}` the forward efficiency
+        (without it on the :math:`T_A` scale); it already accounts for the beam size and
         the efficiencies of the telescope, so neither frequency nor beam FWHM
         is needed. For a smoothed map, ``gain`` is the effective gain at the
         smoothed resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and

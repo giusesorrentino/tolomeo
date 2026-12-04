@@ -467,7 +467,7 @@ def antenna_gain(
     unit = getattr(sky_map, "unit", None)
     if unit is not None and not _is_temperature(unit):
         raise ValueError(
-            f"The map is in {unit!r}, not a temperature: calibrate the TOD first."
+            f"The map is in {unit!r}, not a temperature: convert the TOD with antenna_temperature first."
         )
     to_kelvin = 1.0 if unit is None else u.Unit(unit, format="fits").to(u.K)
     if flux <= 0:

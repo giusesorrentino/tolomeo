@@ -56,7 +56,7 @@ class TimeOrderedData(BaseModel):
     unit : str, optional
         Unit of ``signal``, as a FITS unit string: ``"rad"`` for the raw TOD of
         MISTRAL, the phase shift of the KIDs, and ``"K"`` after
-        :func:`~tolomeo.calibration.calibrate`. For another instrument give the unit
+        :func:`~tolomeo.calibration.antenna_temperature`. For another instrument give the unit
         of its signal, or None if it is not known. Defaults to ``"rad"``.
     gain : :class:`~tolomeo.calibration.GainInfo`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam`` by
@@ -183,7 +183,7 @@ class TimeOrderedData(BaseModel):
         (``"Jy/beam"``) the conversion uses the antenna ``gain``
         (:math:`G = T_A / S`, in ``K/Jy``); it is not used for the other units. A
         TOD in ``rad``, the phase of the KIDs, becomes a temperature with
-        :func:`~tolomeo.calibration.calibrate`, not with this method.
+        :func:`~tolomeo.calibration.antenna_temperature`, not with this method.
 
         Parameters
         ----------
