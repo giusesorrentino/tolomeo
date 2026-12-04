@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_signal
+from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise, binned_map, estimate_inverse_noise, gls_map
 from tolomeo.mapmaking._pointing import _pointing_matrix
@@ -216,6 +217,19 @@ def test_gls_map_weights_and_unit():
     )
     np.testing.assert_allclose(result.weights.ravel(), expected)
     assert result.unit == "K"
+
+
+def test_gls_map_gain():
+    # The map takes the gain the TOD was converted with, and Scan.to stores it there.
+    scan = make_scan()
+    scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": "K"})})
+    scan = scan.to("mJy/beam", gain=0.5)
+
+    result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
+
+    assert scan.tod.gain == GainInfo(value=0.5)
+    assert result.gain == scan.tod.gain
+    assert result.unit == "mJy beam-1"
 
 
 def test_gls_map_flagged_samples_do_not_touch_the_map():

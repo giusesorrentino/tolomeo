@@ -5,6 +5,7 @@ import pytest
 from astropy.io import fits
 
 from tests.common import DEC0, RA0
+from tolomeo.calibration import GainInfo
 from tolomeo.io import read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
@@ -56,6 +57,7 @@ def _assert_same_map(read, result):
     assert read.solver == result.solver
     assert read.unit == result.unit
     assert read.source_name == result.source_name
+    assert read.gain == result.gain
 
     geometry, expected = read.geometry, result.geometry
     assert (geometry.nx, geometry.ny) == (expected.nx, expected.ny)
@@ -126,6 +128,45 @@ def test_map_round_trip_converted_unit(tmp_path):
     read = read_map(path)
     _assert_same_map(read, result)
     assert read.unit == "mJy beam-1"
+
+
+def test_write_map_gain_keywords(tmp_path):
+    # The gain is written with its errors and its calibrator, each only if known. A
+    # comment longer than the card would be truncated with a VerifyWarning, an error
+    # in the tests.
+    gain = GainInfo(
+        value=0.028, stat_error=3.5e-4, model_error=1.4e-3, calibrator="MARS"
+    )
+    path, bare, none = (tmp_path / f"{name}.fits" for name in ("map", "bare", "none"))
+
+    write_map(_map_result().to("Jy/beam", gain=gain), path)
+    write_map(_map_result().to("Jy/beam", gain=0.028), bare)
+    write_map(_map_result(), none)
+
+    header = fits.getheader(path, 0)
+    assert header["GAIN"] == 0.028
+    assert header["GAINSTAT"] == 3.5e-4
+    assert header["GAINMODL"] == 1.4e-3
+    assert header["GAINCAL"] == "MARS"
+    header = fits.getheader(bare, 0)
+    assert header["GAIN"] == 0.028
+    assert not {"GAINSTAT", "GAINMODL", "GAINCAL"} & set(header)
+    assert "GAIN" not in fits.getheader(none, 0)
+
+
+def test_map_round_trip_gain(tmp_path):
+    # Check that the gain, with its errors and its calibrator, is read back.
+    gain = GainInfo(
+        value=0.028, stat_error=3.5e-4, model_error=1.4e-3, calibrator="MARS"
+    )
+    result = _map_result().to("mJy/beam", gain=gain)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    read = read_map(path)
+    _assert_same_map(read, result)
+    assert read.gain == gain
 
 
 def test_map_round_trip_source_name(tmp_path):

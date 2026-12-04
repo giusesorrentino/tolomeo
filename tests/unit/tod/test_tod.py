@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from tests.common import MJD_START, SAMPLE_RATE
+from tolomeo.calibration import GainInfo
 from tolomeo.tod import TimeOrderedData
 
 
@@ -142,5 +143,35 @@ def test_tod_to_mrad():
 
 @pytest.mark.parametrize("gain", [0.0, "-0.5 K/Jy"])
 def test_tod_to_non_positive_gain_raises(gain):
-    with pytest.raises(ValueError, match="must be positive"):
+    with pytest.raises(ValueError, match="greater than 0"):
         _tod_in("K").to("mJy/beam", gain=gain)
+
+
+def test_tod_to_stores_the_gain():
+    # The gain of the conversion is stored; a conversion that does not need a gain
+    # keeps it, and a TOD never converted with a gain has none.
+    converted = _tod_in("K").to("Jy/beam", gain="500 mK/Jy")
+
+    assert converted.gain == GainInfo(value=0.5)
+    assert converted.to("mJy/beam").gain == converted.gain
+    assert _tod_in("K").to("mK").gain is None
+    assert _tod().gain is None
+
+
+def test_tod_to_back_to_kelvin_with_the_stored_gain():
+    # Going back to K without a gain uses the gain of the first conversion.
+    tod = _tod_in("K")
+
+    back = tod.to("mJy/beam", gain=0.5).to("K")
+
+    np.testing.assert_allclose(back.signal, tod.signal, rtol=1e-12)
+    assert back.unit == "K"
+
+
+def test_tod_to_another_gain_raises():
+    # The same gain is accepted, another one would give wrong temperatures.
+    converted = _tod_in("K").to("Jy/beam", gain=0.5)
+
+    converted.to("K", gain="500 mK/Jy")
+    with pytest.raises(ValueError, match="converted with a gain of 0.5 K/Jy"):
+        converted.to("K", gain=0.6)

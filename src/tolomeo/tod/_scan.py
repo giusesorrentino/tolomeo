@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import astropy.units as u
 import numpy as np
@@ -15,6 +15,7 @@ from scipy.interpolate import make_lsq_spline
 from scipy.signal import welch
 from scipy.stats import median_abs_deviation
 
+from .._lib.gain import GainInfo
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
@@ -24,6 +25,9 @@ from ..coords import Coordinates
 from ..coords._ephemeris import body_ephemeris
 from ..coords._transforms import radec2xy, xy2radec
 from ._tod import _JUMP_FACTOR, TimeOrderedData
+
+if TYPE_CHECKING:
+    from ..calibration import AntennaGain
 
 __all__ = ["Scan", "ScanSpec"]
 
@@ -183,7 +187,7 @@ class Scan(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | None = None,
+        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
     ) -> Scan:
         r"""
         The same scan with its TOD in another unit.
@@ -201,10 +205,12 @@ class Scan(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"`` or ``"mJy/beam"``. A string is read as a
             FITS unit string.
-        gain : float, str or :class:`~astropy.units.Quantity`, optional
+        gain : float, str, Quantity, AntennaGain or GainInfo, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
-            temperature and a flux density per beam. A number is in ``K/Jy``.
-            Defaults to ``None``.
+            temperature and a flux density per beam, as in
+            :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`; the copy
+            stores it in ``tod.gain``. Defaults to ``None``: the gain already in
+            ``tod.gain``, if any.
 
         Returns
         -------

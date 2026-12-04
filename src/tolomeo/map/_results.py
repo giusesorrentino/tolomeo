@@ -1,13 +1,17 @@
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import astropy.units as u
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
+from .._lib.gain import GainInfo, _resolve_gain
 from .._lib.units import _conversion_factor
 from .._typing import Solver
 from ._geometry import MapGeometry
+
+if TYPE_CHECKING:
+    from ..calibration import AntennaGain
 
 __all__ = ["BinnedMapResult", "MapResult"]
 
@@ -54,6 +58,11 @@ class MapResult(BaseModel):
         keyword of the FITS files without the direction of the scan.
         :func:`~tolomeo.io.write_map` writes it as ``OBJECT``. None if it is not
         known. Defaults to ``None``.
+    gain : :class:`~tolomeo.calibration.GainInfo`, optional
+        Antenna gain of the last conversion between a temperature and ``Jy/beam``:
+        the one of the TOD the map was made from, or the one of :meth:`to`. Written by
+        :func:`~tolomeo.io.write_map` as ``GAIN``. Defaults to ``None``: no such
+        conversion.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
@@ -69,6 +78,7 @@ class MapResult(BaseModel):
     converged: bool = True
     unit: str | None = None
     source_name: str | None = None
+    gain: GainInfo | None = None
 
     def model_post_init(self, context: Any, /) -> None:
         """Raise ``ValueError`` if ``image``, ``hits`` or ``weights`` is not ``(ny, nx)``."""
@@ -87,7 +97,7 @@ class MapResult(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | None = None,
+        gain: "float | str | u.Quantity | AntennaGain | GainInfo | None" = None,
     ) -> Self:
         r"""
         The same map in another unit.
@@ -104,16 +114,20 @@ class MapResult(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string is
             read as a FITS unit string.
-        gain : float, str or :class:`~astropy.units.Quantity`, optional
+        gain : float, str, Quantity, AntennaGain or GainInfo, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
-            temperature and a flux density per beam. A number is in ``K/Jy``.
-            Defaults to ``None``.
+            temperature and a flux density per beam. A number is in ``K/Jy``, a
+            string or a :class:`~astropy.units.Quantity` is converted to ``K/Jy``. An
+            :class:`~tolomeo.calibration.AntennaGain` also gives its errors and its
+            calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
+            other data) is used as it is. The copy stores it in ``gain``. Defaults to
+            ``None``: the gain already in ``gain``, if any.
 
         Returns
         -------
         :class:`~tolomeo.map.MapResult`
-            A copy with the new ``image``, ``weights`` and ``unit``, the last one in
-            the FITS syntax (``"Jy beam-1"`` for ``"Jy/beam"``). The other arrays are
+            A copy with the new ``image``, ``weights``, ``unit`` and ``gain``; the
+            unit is in the FITS syntax (``"Jy beam-1"`` for ``"Jy/beam"``). The other arrays are
             shared with this map, not copied.
 
         Raises
@@ -122,7 +136,8 @@ class MapResult(BaseModel):
             If the unit of this map is not known (None), if ``unit`` is not a FITS
             unit, if the two units cannot be converted into each other, or if
             converting between a temperature and ``Jy/beam`` without a positive
-            ``gain``.
+            ``gain``, or if this map already has a ``gain`` and ``gain`` has another
+            value (see Notes).
 
         Notes
         -----
@@ -140,14 +155,25 @@ class MapResult(BaseModel):
         geometric area of the dish; it already accounts for the beam size and
         the efficiencies of the telescope, so neither frequency nor beam FWHM
         is needed. For a smoothed map, ``gain`` is the effective gain at the
-        smoothed resolution.
+        smoothed resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and
+        :math:`\Omega_1` the solid angles of the beam before and after the smoothing:
+        the smoothing keeps the flux and spreads it over the larger beam. Such a map
+        still stores the gain at its original resolution: remove it with
+        ``model_copy(update={"gain": None})`` before converting it with the
+        effective gain.
         """
-        factor, unit = _conversion_factor(self.unit, unit, gain=gain)
+        gain_info, value = _resolve_gain(current=self.gain, gain=gain)
+        factor, unit = _conversion_factor(self.unit, unit, gain=value)
 
         # new arrays: the copy shares with this map the fields that are not updated
         weights = None if self.weights is None else self.weights / factor**2
         return self.model_copy(
-            update={"image": factor * self.image, "weights": weights, "unit": unit}
+            update={
+                "image": factor * self.image,
+                "weights": weights,
+                "unit": unit,
+                "gain": gain_info,
+            }
         )
 
 

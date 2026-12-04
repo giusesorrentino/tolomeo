@@ -3,6 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.common import DEC0, RA0
+from tolomeo.calibration import GainInfo
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 
 GEOMETRY = MapGeometry(nx=4, ny=3, pixel_size=10.0, center=(RA0, DEC0))
@@ -152,8 +153,39 @@ def test_map_result_to_invalid_raises(unit, target, match):
 
 @pytest.mark.parametrize("gain", [0.0, "-0.5 K/Jy"])
 def test_map_result_to_non_positive_gain_raises(gain):
-    with pytest.raises(ValueError, match="must be positive"):
+    with pytest.raises(ValueError, match="greater than 0"):
         _map_result(unit="K").to("mJy/beam", gain=gain)
+
+
+def test_map_result_gain_field_is_a_gain_info():
+    # The field holds a GainInfo, not the argument of to().
+    assert _map_result().gain is None
+    with pytest.raises(ValidationError):
+        _map_result(gain=0.5)
+
+
+def test_map_result_to_stores_the_gain():
+    # The gain of the conversion is stored, and a conversion without a gain keeps it.
+    converted = _map_result(unit="K").to("Jy/beam", gain=0.5)
+
+    assert converted.gain == GainInfo(value=0.5)
+    assert converted.to("mJy/beam").gain == converted.gain
+
+
+def test_map_result_to_back_to_kelvin_with_the_stored_gain():
+    result = _map_result(image=np.ones(SHAPE), unit="K")
+
+    back = result.to("mJy/beam", gain=0.5).to("K")
+
+    np.testing.assert_allclose(back.image, 1.0, rtol=1e-12)
+    np.testing.assert_allclose(back.weights, result.weights, rtol=1e-12)
+
+
+def test_map_result_to_another_gain_raises():
+    converted = _map_result(unit="K").to("Jy/beam", gain=0.5)
+
+    with pytest.raises(ValueError, match="converted with a gain of 0.5 K/Jy"):
+        converted.to("K", gain=0.6)
 
 
 # -----------------------------------------------------------------------------

@@ -1,11 +1,10 @@
-"""Write a map to FITS, and read it back."""
-
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 
+from .._lib.gain import GainInfo
 from .._lib.units import _ARCSEC_PER_DEG
 from ..map import MapGeometry, MapResult
 
@@ -34,7 +33,9 @@ def write_map(
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
       ``result.geometry`` and the keywords ``OBJECT`` (``result.source_name``, if
       known, also in the other image HDUs), ``BUNIT`` (if ``result.unit`` is known),
-      ``NITER``, ``RESID``, ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the
+      ``GAIN``, ``GAINSTAT``, ``GAINMODL`` and ``GAINCAL`` (``result.gain``: value,
+      statistical error and error from the calibrator model in ``K/Jy``, and
+      calibrator; each only if known), ``NITER``, ``RESID``, ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the
       package), those of ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
       ``PROJ`` (frame, centre in degrees and projection of the geometry, which
       :func:`read_map` needs for an ``"azel"`` map, whose WCS has neither the centre
@@ -89,6 +90,18 @@ def write_map(
     hdr = base.copy()
     if result.unit is not None:
         hdr["BUNIT"] = (result.unit, "Unit of the map")
+    gain = result.gain
+    if gain is not None:
+        hdr["GAIN"] = (gain.value, "[K/Jy] Gain of the conversion to/from Jy/beam")
+        if gain.stat_error is not None:
+            hdr["GAINSTAT"] = (gain.stat_error, "[K/Jy] Statistical error of GAIN")
+        if gain.model_error is not None:
+            hdr["GAINMODL"] = (
+                gain.model_error,
+                "[K/Jy] Error of GAIN from the calibrator model",
+            )
+        if gain.calibrator is not None:
+            hdr["GAINCAL"] = (gain.calibrator, "Source GAIN was measured on")
     hdr["NITER"] = (result.n_iter, "Iterations of the solver")
     hdr["RESID"] = (result.residual, "Final relative residual")
     hdr["CONVERGD"] = (result.converged, "The solver reached the tolerance")
@@ -191,6 +204,15 @@ def read_map(path: str | Path) -> MapResult:
         if "WEIGHTS" in hdul:
             weights = hdul["WEIGHTS"].data.astype(np.float64)
 
+        gain = None
+        if header.get("GAIN") is not None:
+            gain = GainInfo(
+                value=header.get("GAIN"),
+                stat_error=header.get("GAINSTAT"),
+                model_error=header.get("GAINMODL"),
+                calibrator=header.get("GAINCAL"),
+            )
+
         return MapResult(
             image=image,
             hits=hits,
@@ -202,4 +224,5 @@ def read_map(path: str | Path) -> MapResult:
             solver=header.get("SOLVER", "cg"),
             unit=header.get("BUNIT"),
             source_name=header.get("OBJECT"),
+            gain=gain,
         )

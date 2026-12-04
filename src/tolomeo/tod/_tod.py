@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import astropy.units as u
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from .._lib.gain import GainInfo, _resolve_gain
 from .._lib.units import _SECONDS_PER_DAY, _conversion_factor
+
+if TYPE_CHECKING:
+    from ..calibration import AntennaGain
 
 __all__ = ["TimeOrderedData"]
 
@@ -52,6 +58,10 @@ class TimeOrderedData(BaseModel):
         MISTRAL, the phase shift of the KIDs, and ``"K"`` after
         :func:`~tolomeo.calibration.calibrate`. For another instrument give the unit
         of its signal, or None if it is not known. Defaults to ``"rad"``.
+    gain : :class:`~tolomeo.calibration.GainInfo`, optional
+        Antenna gain of the last conversion between a temperature and ``Jy/beam`` by
+        :meth:`to`, with its errors and its calibrator. Defaults to ``None``: no such
+        conversion.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
@@ -65,6 +75,7 @@ class TimeOrderedData(BaseModel):
     patched: NDArray[np.bool_] | None = None  # shape (n_samples,)
     passband: tuple[float, float] | None = None
     unit: str | None = "rad"
+    gain: GainInfo | None = None
 
     @model_validator(mode="after")
     def _one_chunk(self) -> TimeOrderedData:
@@ -162,13 +173,13 @@ class TimeOrderedData(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | None = None,
+        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
     ) -> TimeOrderedData:
         r"""
         The same TOD in another unit.
 
-        ``signal`` is multiplied by the conversion factor; the other fields do not
-        change. Between an antenna temperature and a flux density per beam
+        ``signal`` is multiplied by the conversion factor and ``gain`` keeps the gain
+        of the conversion; the other fields do not change. Between an antenna temperature and a flux density per beam
         (``"Jy/beam"``) the conversion uses the antenna ``gain``
         (:math:`G = T_A / S`, in ``K/Jy``); it is not used for the other units. A
         TOD in ``rad``, the phase of the KIDs, becomes a temperature with
@@ -179,24 +190,36 @@ class TimeOrderedData(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string
             is read as a FITS unit string.
-        gain : float, str or :class:`~astropy.units.Quantity`, optional
+        gain : float, str, Quantity, AntennaGain or GainInfo, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
-            temperature and a flux density per beam. A number is in ``K/Jy``.
-            Defaults to ``None``.
+            temperature and a flux density per beam. A number is in ``K/Jy``, a
+            string or a :class:`~astropy.units.Quantity` is converted to ``K/Jy``. An
+            :class:`~tolomeo.calibration.AntennaGain` also gives its errors and its
+            calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
+            other data) is used as it is. The copy stores it in ``gain``. Defaults to
+            ``None``: the gain already in ``gain``, if any.
 
         Returns
         -------
         :class:`~tolomeo.tod.TimeOrderedData`
-            A copy with the new ``signal`` and ``unit``, the last one in the FITS
-            syntax (``"Jy beam-1"`` for ``"Jy/beam"``).
+            A copy with the new ``signal``, ``unit`` and ``gain``; the unit is in the
+            FITS syntax (``"Jy beam-1"`` for ``"Jy/beam"``).
 
         Raises
         ------
         ValueError
             If the unit of this TOD is not known (None), if ``unit`` is not a FITS
             unit, if the two units cannot be converted into each other (as ``rad``
-            and ``K``), or if converting between a temperature and ``Jy/beam``
-            without a positive ``gain``.
+            and ``K``), if converting between a temperature and ``Jy/beam`` without
+            a positive ``gain``, or if this TOD already has a ``gain`` and ``gain``
+            has another value.
         """
-        factor, unit = _conversion_factor(self.unit, unit, gain=gain)
-        return self.model_copy(update={"signal": factor * self.signal, "unit": unit})
+        gain_info, value = _resolve_gain(self.gain, gain)
+        factor, unit = _conversion_factor(self.unit, unit, gain=value)
+        return self.model_copy(
+            update={
+                "signal": factor * self.signal,
+                "unit": unit,
+                "gain": gain_info,
+            }
+        )
