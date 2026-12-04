@@ -1,0 +1,624 @@
+import astropy.units as u
+import numpy as np
+from astropy.coordinates import EarthLocation
+from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict
+from scipy.constants import c, h, k
+from scipy.optimize import least_squares
+from scipy.special import j1
+
+from .._lib.units import _ARCSEC_PER_RAD, _is_temperature, _to_unit
+from .._typing import EphemeridesType, SolarSystemBody
+from ..coords._ephemeris import body_ephemeris
+from ..map import BinnedMapResult, MapResult
+
+__all__ = [
+    "AntennaGain",
+    "antenna_gain",
+    "brightness_temperature",
+    "planet_flux",
+    "planet_gain",
+]
+
+# temperature of the CMB, in K (Fixsen 2009, ApJ 707, 916)
+_T_CMB = 2.7255
+
+# one jansky, in W m-2 Hz-1
+_JANSKY = 1e-26
+
+_FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
+
+# brightness temperature at 90 GHz of the bodies with a model, as (T_ref in K, r_ref in
+# au, beta, relative error), for T_B = T_ref (r_ref / r_h)^beta with r_h the distance
+# from the Sun. Mars, heated by the Sun: Ulich 1981 (AJ 86, 1619), with the 5% error of
+# the models of Mars. The giant planets, whose emission comes from the deep atmosphere
+# and does not depend on r_h: the temperatures of Planck HFI (Planck Collaboration LII
+# 2017, A&A 607, A122, Table 4), fitted with a power law in frequency with its pivot at
+# 90 GHz, then turned into absolute temperatures by adding the CMB that the planet
+# blocks, B(T_abs) = B(T) + B(T_CMB). Their errors are those of the fit, with the
+# statistical and systematic errors of Planck in quadrature, as if independent between
+# the bands: slightly optimistic
+_BRIGHTNESS = {
+    "mars": (206.8, 1.524, 0.5, 0.05),
+    # the giants: r_ref is their distance from the Sun during the HFI survey of
+    # Planck (2009-2012), which changed by less than 2%; with beta = 0 it does not
+    # matter, it only says where the value comes from
+    # Jupiter, 30 to 50 arcsec across, is much wider than a beam of about 12 arcsec:
+    # its peak depends on the model of its disc, so it is a poor calibrator for MISTRAL
+    "jupiter": (173.161, 5.0, 0.0, 0.0064),
+    "uranus": (124.390, 20.1, 0.0, 0.0083),
+    "neptune": (120.758, 30.0, 0.0, 0.0104),
+}
+
+# limits of the fitted FWHM, relative to the expected one
+_FWHM_RANGE = (0.4, 2.5)
+
+
+class AntennaGain(BaseModel):
+    """
+    Gain of the antenna from the map of a source of known flux density.
+
+    The gain is the peak temperature that a point source of 1 Jy gives in the map,
+    :math:`G = T_A / S`: :meth:`tolomeo.map.MapResult.to` converts a map in
+    temperature to ``Jy/beam`` with it.
+
+    Attributes
+    ----------
+    gain : float
+        The gain, in K/Jy.
+    gain_error : float
+        Statistical error of the gain, from the fit, in K/Jy.
+    gain_model_error : float or None
+        Error of the gain from the model of the flux density (the brightness
+        temperature of a planet), in K/Jy. None if not known. Defaults to ``None``.
+    flux : float
+        Flux density of the source, in Jy.
+    diameter : float
+        Apparent diameter of the source, in arcsec: 0 for a point source.
+    dilution : float
+        Peak of the source in the map over the peak of a point source of the same
+        flux density: below 1 because the disc of the planet and the pixels spread
+        the flux. For a uniform disc in a Gaussian beam it is the inverse of the
+        source size correction of Baars (1973), :math:`(1 - e^{-x})/x` with
+        :math:`x = \\ln 2\\,(\\theta_p/\\theta_b)^2`, times the window of the pixels.
+        It does not enter the gain, which the model already corrects.
+    fwhm_major, fwhm_minor : float
+        FWHM of the beam along its major and minor axis, in arcsec, without the
+        disc and the pixels.
+    angle : float
+        Angle of the major axis of the beam from the x axis of the map towards the y
+        axis, in radians, between :math:`-\\pi/2` and :math:`\\pi/2`. Not determined for
+        a round beam.
+    x0, y0 : float
+        Position of the source from the centre of the map, along its x and y axes
+        (its columns and rows), in arcsec.
+    offset : float
+        Constant level of the map around the source, in the units of the map.
+    chi2_red : float
+        Reduced chi-squared of the fit. It is meaningful for a
+        :class:`~tolomeo.map.BinnedMapResult`; the weights of a
+        :class:`~tolomeo.map.MapResult` are known up to a constant, which the errors
+        of the fit take from it.
+    n_pixels : int
+        Number of pixels in the fit.
+    source_name : str or None
+        Name of the source. Defaults to ``None``.
+    mjd : float or None
+        Time of the map, MJD (UTC), when known. Defaults to ``None``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    gain: float
+    gain_error: float
+    gain_model_error: float | None = None
+    flux: float
+    diameter: float
+    dilution: float
+    fwhm_major: float
+    fwhm_minor: float
+    angle: float
+    x0: float
+    y0: float
+    offset: float
+    chi2_red: float
+    n_pixels: int
+    source_name: str | None = None
+    mjd: float | None = None
+
+    def __str__(self) -> str:
+        """Summary of the calibration, one line per fact."""
+        lines = []
+        if self.source_name is not None:
+            when = "" if self.mjd is None else f" (MJD {self.mjd:.4f})"
+            lines.append(f"Source: {self.source_name}{when}")
+        gain = f"Gain: {self.gain:.4g} +/- {self.gain_error:.2g} (stat)"
+        if self.gain_model_error is not None:
+            gain += f" +/- {self.gain_model_error:.2g} (model)"
+        lines.append(gain + " K/Jy")
+        lines.append(
+            f'Flux density: {self.flux:.4g} Jy, diameter {self.diameter:.2f}", '
+            f"dilution {self.dilution:.3f}"
+        )
+        lines.append(
+            f'Beam: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", major axis '
+            f"at {np.rad2deg(self.angle):.1f} deg from x"
+        )
+        lines.append(
+            f'Position: ({self.x0:.2f}", {self.y0:.2f}") from the centre of the map'
+        )
+        lines.append(f"Fit: {self.n_pixels} pixels, reduced chi2 {self.chi2_red:.3g}")
+        return "\n".join(lines)
+
+    def info(self) -> None:
+        """Print the summary of the calibration, the same text as ``str(result)``."""
+        print(self)
+
+
+def _planck(frequency: float, temperature: float) -> float:
+    """Planck function, in W m-2 Hz-1 sr-1, at ``frequency`` in Hz and in K."""
+    return 2 * h * frequency**3 / c**2 / np.expm1(h * frequency / (k * temperature))
+
+
+def brightness_temperature(body: SolarSystemBody, sun_distance: float) -> float:
+    r"""
+    Brightness temperature of a planet at about 90 GHz.
+
+    .. math::
+
+        T_B = T_\mathrm{ref} \left(\frac{r_\mathrm{ref}}{r_h}\right)^\beta,
+
+    with :math:`r_h` the distance of the planet from the Sun. Mars is heated by the
+    Sun: :math:`T_\mathrm{ref} = 206.8` K at :math:`r_\mathrm{ref} = 1.524` au and
+    :math:`\beta = 1/2` (Ulich 1981), with an error of about 5%. The emission of
+    Jupiter, Uranus and Neptune comes from their deep atmosphere, so
+    :math:`\beta = 0`; their temperatures are those of Planck (Planck Collaboration
+    LII 2017) brought to 90 GHz by a power law in frequency: 173.2, 124.4 and 120.8 K,
+    with errors of 0.6%, 0.8% and 1.0%. They are absolute temperatures, with the CMB
+    that the planet blocks: subtract it as :func:`planet_flux` does. Jupiter, 30 to 50
+    arcsec across, is a poor calibrator for a beam of about 12 arcsec.
+
+    Parameters
+    ----------
+    body : :class:`~tolomeo._typing.SolarSystemBody`
+        The planet: ``"mars"``, ``"jupiter"``, ``"uranus"`` or ``"neptune"``.
+    sun_distance : float
+        Distance of the planet from the Sun, in au.
+
+    Returns
+    -------
+    float
+        Brightness temperature, in K.
+
+    Raises
+    ------
+    ValueError
+        If there is no model for ``body`` (Saturn, whose rings add to the disc; the
+        bodies whose temperature changes with the phase).
+
+    Notes
+    -----
+    For Mars the distance from the Sun is not enough. Planck observed it three times
+    (Planck Collaboration LII 2017, Table 4, surveys 1, 2 and 5: 198.4, 186.7 and
+    197.7 K at 100 GHz, each :math:`\pm 0.7` K). Brought to the same distance with
+    :math:`T\,(r_h / r_\mathrm{ref})^{1/2}`, they still differ by about
+    :math:`\pm 5` K, or 2.5%: the second and the third were taken with Mars at almost
+    the same distance from the Sun (1.665 and 1.651 au), and differ by 11 K. The rest
+    is seasonal (the Martian season, the hemisphere in view, the dust), which this
+    model does not hold. Their mean at 1.524 au, about 200.5 K at 100 GHz, is also 3%
+    below the 206.8 K of Ulich.
+
+    For an accurate calibration on Mars, take the temperature for the date and the
+    frequency of the observation from the model of Lellouch & Amri (2008),
+    https://lira.obspm.fr/perso/emmanuel-lellouch/mars/tedate_v1.2_100pts.php, which
+    holds the season and the geometry of the planet. Multiply it by
+    :math:`\zeta_P = 0.980`, the factor that brings the model to the calibration of
+    Planck between 100 and 353 GHz (Planck LII, Sect. 3.1), and pass it as ``t_b`` to
+    :func:`planet_flux` or :func:`planet_gain`, with an error of about 2%. It must be
+    the temperature averaged over the disc, not in a beam.
+    """
+    try:
+        t_ref, r_ref, beta, _ = _BRIGHTNESS[body.lower()]
+    except KeyError:
+        raise ValueError(
+            f"No model of the brightness temperature of {body!r} (only of "
+            f"{', '.join(_BRIGHTNESS)}): pass `t_b`."
+        ) from None
+    return t_ref * (r_ref / sun_distance) ** beta
+
+
+def planet_flux(
+    body: SolarSystemBody,
+    mjd: float,
+    *,
+    frequency: float | str | u.Quantity = 90.0,
+    t_b: float | None = None,
+    location: EarthLocation | None = None,
+    ephemeris: EphemeridesType = "builtin",
+) -> tuple[float, float]:
+    r"""
+    Flux density and apparent diameter of a planet.
+
+    The planet is a uniform disc of apparent diameter :math:`\theta_p`, from
+    :func:`~tolomeo.coords._ephemeris.body_ephemeris`, at the brightness temperature
+    :math:`T_B`. It covers the CMB behind it, so the map, which measures the sky
+    against its surroundings, sees
+
+    .. math::
+
+        S = \Omega_p \left[B_\nu(T_B) - B_\nu(T_\mathrm{CMB})\right], \qquad
+        \Omega_p = \frac{\pi \theta_p^2}{4},
+
+    with :math:`B_\nu` the Planck function: the CMB is about 1.1 K at 90 GHz, 0.5% of
+    Mars and 1% of Uranus.
+
+    Parameters
+    ----------
+    body : :class:`~tolomeo._typing.SolarSystemBody`
+        The planet.
+    mjd : float
+        Time of the observation, MJD (UTC): the mean time of the samples of the map.
+    frequency : float, str or :class:`~astropy.units.Quantity`, optional
+        Frequency. A number is in GHz. Defaults to ``90``.
+    t_b : float or None, optional
+        Brightness temperature, in K: averaged over the disc (not in a beam), absolute
+        (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
+        function, not of Rayleigh-Jeans). None: from :func:`brightness_temperature`;
+        for Mars a value from the model of Lellouch & Amri is better (see the Notes of
+        :func:`brightness_temperature`). Defaults to ``None``.
+    location : :class:`~astropy.coordinates.EarthLocation`, optional
+        Location of the observer. Defaults to the Sardinia Radio Telescope (SRT).
+    ephemeris : :class:`~tolomeo._typing.EphemeridesType`, optional
+        Solar System ephemeris. Defaults to ``"builtin"``.
+
+    Returns
+    -------
+    flux : float
+        Flux density, in Jy.
+    diameter : float
+        Apparent diameter, in arcsec.
+
+    Raises
+    ------
+    ValueError
+        If ``t_b`` is None and there is no model for ``body``.
+    """
+    nu = _to_unit(frequency, u.GHz) * 1e9
+    track = body_ephemeris(body, mjd, location=location, ephemeris=ephemeris)
+    if t_b is None:
+        t_b = brightness_temperature(body, float(track.sun_distance))
+
+    diameter = float(track.diameter)  # radians
+    solid_angle = np.pi * diameter**2 / 4
+    flux = solid_angle * (_planck(nu, t_b) - _planck(nu, _T_CMB)) / _JANSKY
+    return float(flux), diameter * _ARCSEC_PER_RAD
+
+
+def _model_map(
+    params: NDArray[np.float64],
+    kx: NDArray[np.float64],
+    ky: NDArray[np.float64],
+    diameter: float,
+    pixel: float,
+) -> NDArray[np.float64]:
+    r"""
+    Map of a uniform disc seen by an elliptical Gaussian beam, in pixels.
+
+    The map is :math:`c + A\,[D * b * \Pi](\mathbf x - \mathbf x_0)`: the disc
+    :math:`D` (integral 1), the beam :math:`b` (1 at its peak), the pixel :math:`\Pi`,
+    a square of side ``pixel`` (integral 1: a pixel is the mean of the samples spread
+    over it). A point source gives a peak :math:`A` without pixels, so :math:`A` is
+    the gain times the flux density. The convolutions are products in Fourier space,
+    where the three are known:
+
+    .. math::
+
+        \tilde D = \frac{2 J_1(\pi\theta_p k)}{\pi\theta_p k}, \quad
+        \tilde b = 2\pi\sigma_x\sigma_y\,
+        e^{-2\pi^2(\sigma_x^2 k_{x'}^2 + \sigma_y^2 k_{y'}^2)}, \quad
+        \tilde\Pi = \mathrm{sinc}(p k_x)\,\mathrm{sinc}(p k_y),
+
+    with :math:`k_{x'}, k_{y'}` the frequencies turned by the angle of the beam. The
+    inverse FFT is a sum over the grid of frequencies, of step :math:`1/(np)`, so it is
+    divided by :math:`p^2`.
+
+    Parameters
+    ----------
+    params : :class:`~numpy.ndarray` of float
+        ``(A, x0, y0, fwhm_x, fwhm_y, phi, offset)``: the amplitude; the position, in
+        arcsec from the centre of the pixel ``[n // 2, n // 2]``; the FWHM of the beam
+        along its axes, in arcsec; the angle of its x axis from the x axis of the map,
+        in radians; the constant level.
+    kx, ky : :class:`~numpy.ndarray` of float
+        Frequencies of the grid, in cycles per arcsec, as from
+        ``np.meshgrid(np.fft.fftfreq(n, pixel), ...)``. Shape ``(ny, nx)``.
+    diameter : float
+        Diameter of the disc, in arcsec; 0 for a point source.
+    pixel : float
+        Side of the pixels, in arcsec.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float
+        The map, shape ``(ny, nx)``.
+    """
+    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset = params
+
+    if diameter > 0:
+        arg = np.pi * diameter * np.hypot(kx, ky)
+        disc = np.ones_like(arg)
+        nonzero = arg > 0
+        disc[nonzero] = 2 * j1(arg[nonzero]) / arg[nonzero]  # 1 at k = 0
+    else:
+        disc = 1.0
+
+    sx, sy = fwhm_x * _FWHM2SIGMA, fwhm_y * _FWHM2SIGMA
+    kx_beam = kx * np.cos(phi) + ky * np.sin(phi)
+    ky_beam = -kx * np.sin(phi) + ky * np.cos(phi)
+    beam = (
+        2
+        * np.pi
+        * sx
+        * sy
+        * np.exp(-2 * np.pi**2 * (sx**2 * kx_beam**2 + sy**2 * ky_beam**2))
+    )
+    window = np.sinc(pixel * kx) * np.sinc(pixel * ky)
+    shift = np.exp(-2j * np.pi * (kx * x0 + ky * y0))
+
+    spectrum = amplitude * disc * beam * window * shift
+    return np.fft.fftshift(np.fft.ifft2(spectrum).real) / pixel**2 + offset
+
+
+def _cutout(
+    sky_map: MapResult | BinnedMapResult, radius: float
+) -> tuple[NDArray, NDArray, NDArray, NDArray, tuple[float, float]]:
+    """
+    Square of the map around its centre, with the noise and the frequencies of it.
+
+    Returns ``data``, ``sigma`` (NaN where unknown), ``kx``, ``ky`` and the position,
+    in arcsec from the centre of the map, of the centre of the pixel
+    ``[n // 2, n // 2]`` of the square, the origin of :func:`_model_map`.
+    """
+    pixel = sky_map.geometry.pixel_size
+    ny, nx = sky_map.image.shape
+    iy0, ix0 = ny // 2, nx // 2
+    half = min(int(np.ceil(radius / pixel)), iy0, ix0, ny - iy0, nx - ix0)
+    if half < 3:
+        raise ValueError(f"The map is too small for a fit within {radius:g} arcsec.")
+    rows, cols = slice(iy0 - half, iy0 + half), slice(ix0 - half, ix0 + half)
+
+    data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
+    hits = sky_map.hits[rows, cols].astype(np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if isinstance(sky_map, BinnedMapResult):
+            # the noise of one sample: the median of the std of the pixels, which near a
+            # bright source also holds the change of the signal across the pixel
+            sigma = np.nanmedian(sky_map.std[rows, cols]) / np.sqrt(hits)
+        elif sky_map.weights is not None:
+            sigma = 1 / np.sqrt(sky_map.weights[rows, cols])
+        else:
+            sigma = 1 / np.sqrt(hits)
+    sigma = np.where(np.isfinite(sigma) & (sigma > 0), sigma, np.nan)
+
+    freqs = np.fft.fftfreq(2 * half, d=pixel)
+    kx, ky = np.meshgrid(freqs, freqs)
+
+    # MapGeometry puts the centre of pixel ix at (ix + 0.5 - nx / 2) * pixel from the
+    # centre of the map, a corner between pixels when nx is even
+    origin = ((ix0 + 0.5 - nx / 2) * pixel, (iy0 + 0.5 - ny / 2) * pixel)
+    return data, sigma, kx, ky, origin
+
+
+def antenna_gain(
+    sky_map: MapResult | BinnedMapResult,
+    flux: float,
+    diameter: float | str | u.Quantity = 0.0,
+    *,
+    fwhm: float | str | u.Quantity = 12.0,
+    fit_radius: float | str | u.Quantity | None = None,
+) -> AntennaGain:
+    r"""
+    Gain of the antenna from the map of a source of known flux density.
+
+    The map, calibrated in temperature and centred on the source (for a planet, made
+    from :meth:`~tolomeo.tod.Scan.make_comoving`, best with the ``"azel"`` frame where
+    the beam does not turn), is fitted within ``fit_radius`` of its centre with the
+    disc of the source seen by an elliptical Gaussian beam and averaged over the
+    pixels, plus a constant level (see :func:`_model_map`). The amplitude :math:`A` of
+    the fit is the peak of a point source of the same flux density, so the gain is
+    :math:`G = A / S`: the disc and the pixels, which lower the peak, are in the model
+    and need no correction. The free parameters are :math:`A`, the position, the two
+    FWHM and the angle of the beam and the level; the noise of every pixel weights
+    the fit.
+
+    Parameters
+    ----------
+    sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
+        Map of the source, in a temperature; a :class:`~tolomeo.map.BinnedMapResult`
+        has no unit and is taken to be in K.
+    flux : float
+        Flux density of the source, in Jy: :func:`planet_flux` for a planet, a
+        measure of the same days for a variable source like 3C84.
+    diameter : float, str or :class:`~astropy.units.Quantity`, optional
+        Apparent diameter of the source. A number is in arcsec. Defaults to ``0``: a
+        point source.
+    fwhm : float, str or :class:`~astropy.units.Quantity`, optional
+        Expected FWHM of the beam, the starting point of the fit; the fitted ones
+        must stay between 0.4 and 2.5 times it. A number is in arcsec. Defaults to
+        ``12``.
+    fit_radius : float, str or :class:`~astropy.units.Quantity` or None, optional
+        Half side of the square of the map in the fit. A number is in arcsec. None:
+        ``diameter / 2 + 3 * fwhm``, which holds the source and its beam. Defaults to
+        ``None``.
+
+    Returns
+    -------
+    AntennaGain
+        The gain in K/Jy, its error, the fitted beam and position, and the quality of
+        the fit.
+
+    Raises
+    ------
+    ValueError
+        If the map is not in a temperature, if ``flux`` is not positive, if the map
+        has no source above its median, if the fit fails, or if a fitted FWHM is at
+        its limit.
+    """
+    unit = getattr(sky_map, "unit", None)
+    if unit is not None and not _is_temperature(unit):
+        raise ValueError(
+            f"The map is in {unit!r}, not a temperature: calibrate the TOD first."
+        )
+    to_kelvin = 1.0 if unit is None else u.Unit(unit, format="fits").to(u.K)
+    if flux <= 0:
+        raise ValueError(f"`flux` must be positive, got {flux} Jy.")
+
+    diameter = _to_unit(diameter, u.arcsec)
+    fwhm = _to_unit(fwhm, u.arcsec)
+    if fit_radius is None:
+        radius = diameter / 2 + 3 * fwhm
+    else:
+        radius = _to_unit(fit_radius, u.arcsec)
+    pixel = sky_map.geometry.pixel_size
+
+    data, sigma, kx, ky, origin = _cutout(sky_map, radius)
+    valid = np.isfinite(data) & np.isfinite(sigma)
+    n_pixels = int(valid.sum())
+    if n_pixels <= 7:
+        raise ValueError(f"Only {n_pixels} valid pixels within {radius:g} arcsec.")
+
+    level = float(np.median(data[valid]))
+    peak = float(np.max(data[valid])) - level
+    if peak <= 0:
+        raise ValueError("No source above the median of the map.")
+
+    def residuals(params: NDArray[np.float64]) -> NDArray[np.float64]:
+        model = _model_map(params, kx, ky, diameter, pixel)
+        return ((data - model) / sigma)[valid]
+
+    low, high = _FWHM_RANGE[0] * fwhm, _FWHM_RANGE[1] * fwhm
+    start = [peak, 0.0, 0.0, fwhm, fwhm, 0.0, level]
+    lower = [0.0, -radius / 2, -radius / 2, low, low, -np.pi / 2, -np.inf]
+    upper = [np.inf, radius / 2, radius / 2, high, high, np.pi / 2, np.inf]
+    fit = least_squares(residuals, start, bounds=(lower, upper), x_scale="jac")
+    if not fit.success:
+        raise ValueError(f"The fit failed: {fit.message}")
+
+    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset = fit.x
+    for value in (fwhm_x, fwhm_y):
+        if np.isclose(value, low, rtol=1e-3) or np.isclose(value, high, rtol=1e-3):
+            raise ValueError(
+                f"A fitted FWHM is at its limit ({value:.3g} arcsec, the range is "
+                f"{low:.3g} to {high:.3g}): is the map centred on the source, and is "
+                "`fwhm` right?"
+            )
+
+    # the errors from the inverse of J^T J, scaled by the reduced chi2: right also
+    # when the noise is known up to a constant. pinv: for a round beam the angle is
+    # not determined
+    chi2_red = float(np.sum(fit.fun**2) / (n_pixels - len(fit.x)))
+    covariance = np.linalg.pinv(fit.jac.T @ fit.jac) * chi2_red
+    errors = np.sqrt(np.diag(covariance))
+
+    # peak of the source over A: the value of the model, with A = 1, at the source
+    unit_source = [1.0, 0.0, 0.0, fwhm_x, fwhm_y, phi, 0.0]
+    half = data.shape[0] // 2
+    dilution = float(_model_map(unit_source, kx, ky, diameter, pixel)[half, half])
+
+    # one ellipse, two descriptions: name the major axis
+    if fwhm_y > fwhm_x:
+        fwhm_x, fwhm_y, phi = fwhm_y, fwhm_x, phi + np.pi / 2
+    angle = (phi + np.pi / 2) % np.pi - np.pi / 2
+
+    return AntennaGain(
+        gain=float(amplitude * to_kelvin / flux),
+        gain_error=float(errors[0] * to_kelvin / flux),
+        flux=float(flux),
+        diameter=float(diameter),
+        dilution=dilution,
+        fwhm_major=float(fwhm_x),
+        fwhm_minor=float(fwhm_y),
+        angle=float(angle),
+        x0=float(x0 + origin[0]),
+        y0=float(y0 + origin[1]),
+        offset=float(offset),
+        chi2_red=chi2_red,
+        n_pixels=n_pixels,
+        source_name=getattr(sky_map, "source_name", None),
+    )
+
+
+def planet_gain(
+    sky_map: MapResult | BinnedMapResult,
+    body: SolarSystemBody,
+    mjd: float,
+    *,
+    frequency: float | str | u.Quantity = 90.0,
+    t_b: float | None = None,
+    t_b_error: float | None = None,
+    location: EarthLocation | None = None,
+    ephemeris: EphemeridesType = "builtin",
+    fwhm: float | str | u.Quantity = 12.0,
+    fit_radius: float | str | u.Quantity | None = None,
+) -> AntennaGain:
+    """
+    Gain of the antenna from the map of a planet.
+
+    :func:`planet_flux` gives the flux density and the apparent diameter of the planet
+    at ``mjd``, :func:`antenna_gain` fits the map with them. The relative error of the
+    brightness temperature goes into the gain unchanged, as ``gain_model_error``.
+
+    Parameters
+    ----------
+    sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
+        Map of the planet, calibrated in temperature and centred on it: made from
+        :meth:`~tolomeo.tod.Scan.make_comoving`, best in the ``"azel"`` frame.
+    body : :class:`~tolomeo._typing.SolarSystemBody`
+        The planet.
+    mjd : float
+        Time of the map, MJD (UTC): the mean time of its samples.
+    frequency : float, str or :class:`~astropy.units.Quantity`, optional
+        Frequency. A number is in GHz. Defaults to ``90``.
+    t_b : float or None, optional
+        Brightness temperature, in K: averaged over the disc (not in a beam), absolute
+        (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
+        function, not of Rayleigh-Jeans). None: from :func:`brightness_temperature`;
+        for Mars a value from the model of Lellouch & Amri is better (see the Notes of
+        :func:`brightness_temperature`). Defaults to ``None``.
+    t_b_error : float or None, optional
+        Relative error of the brightness temperature. None: that of the model of
+        :func:`brightness_temperature` when ``t_b`` is None, otherwise not known.
+        Defaults to ``None``.
+    location : :class:`~astropy.coordinates.EarthLocation`, optional
+        Location of the observer. Defaults to the Sardinia Radio Telescope (SRT).
+    ephemeris : :class:`~tolomeo._typing.EphemeridesType`, optional
+        Solar System ephemeris. Defaults to ``"builtin"``.
+    fwhm, fit_radius : float, str or :class:`~astropy.units.Quantity`, optional
+        As in :func:`antenna_gain`.
+
+    Returns
+    -------
+    AntennaGain
+        As from :func:`antenna_gain`, with ``gain_model_error``, the name of the
+        planet when the map has none, and ``mjd``.
+
+    Raises
+    ------
+    ValueError
+        As :func:`planet_flux` and :func:`antenna_gain`.
+    """
+    flux, diameter = planet_flux(
+        body, mjd, frequency=frequency, t_b=t_b, location=location, ephemeris=ephemeris
+    )
+    result = antenna_gain(sky_map, flux, diameter, fwhm=fwhm, fit_radius=fit_radius)
+
+    if t_b_error is None and t_b is None:
+        t_b_error = _BRIGHTNESS[body.lower()][3]
+    model_error = None if t_b_error is None else t_b_error * result.gain
+    return result.model_copy(
+        update={
+            "gain_model_error": model_error,
+            "source_name": result.source_name or body,
+            "mjd": float(mjd),
+        }
+    )
