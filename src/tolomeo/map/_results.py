@@ -58,6 +58,11 @@ class MapResult(BaseModel):
         keyword of the FITS files without the direction of the scan.
         :func:`~tolomeo.io.write_map` writes it as ``OBJECT``. None if it is not
         known. Defaults to ``None``.
+    mjd : float, optional
+        Modified Julian date of the first sample of the TOD the map was made from:
+        the date of the observation, for example for the ephemeris of a planet.
+        :func:`~tolomeo.io.write_map` writes it as ``MJD-OBS`` and ``DATE-OBS``.
+        None if it is not known. Defaults to ``None``.
     gain : :class:`~tolomeo.calibration.GainInfo`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam``:
         the one of the TOD the map was made from, or the one of :meth:`to`. Written by
@@ -78,6 +83,7 @@ class MapResult(BaseModel):
     converged: bool = True
     unit: str | None = None
     source_name: str | None = None
+    mjd: float | None = None
     gain: GainInfo | None = None
 
     def model_post_init(self, context: Any, /) -> None:

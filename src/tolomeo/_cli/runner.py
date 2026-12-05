@@ -4,8 +4,6 @@ from pathlib import Path
 
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
-from astropy.time import Time
 
 from .._lib.messages import _warn
 from ..calibration import antenna_temperature, skydip_responsivity
@@ -77,15 +75,15 @@ class RunMapmaker:
         FITS keywords of the run, from ``scan``, ``inv_noise`` and the config.
 
         ``TELESCOP`` and ``INSTRUME`` (``scan.telescope`` and ``scan.instrument``, if not
-        None), ``DATE-OBS`` and ``MJD-OBS`` (first sample), ``NDET``, ``CALIB`` and, with a
-        calibration, ``TATM`` and ``TAUATM``, ``PATCH`` and, with a ``patch`` section,
+        None), ``NDET``, ``CALIB`` and, with a calibration, ``TATM``, ``TAUATM`` and
+        ``OPACORR``, ``PATCH`` and, with a ``patch`` section,
         ``PATCHMOD`` and ``PATCHWHR``, then ``NPERSEG`` (from ``inv_noise``, so it is
         the value used also when ``noise.nperseg`` is ``auto``), ``GLSTOL``,
         ``MAXITER`` and ``MINHITS``. The keywords of ``config.output.header`` come last,
-        so they replace these if they have the same name.
+        so they replace these if they have the same name. ``MJD-OBS`` and ``DATE-OBS``
+        are written by ``write_map`` from ``MapResult.mjd``.
         """
         config = self.config
-        mjd = float(np.nanmin(scan.tod.time))
 
         header = {}
         if scan.telescope is not None:
@@ -94,8 +92,6 @@ class RunMapmaker:
             header["INSTRUME"] = (scan.instrument, "Instrument")
 
         header |= {
-            "DATE-OBS": (Time(mjd, format="mjd").isot, "UTC of the first sample"),
-            "MJD-OBS": (mjd, "MJD of the first sample"),
             "NDET": (scan.tod.n_det, "Detectors read from the beammap"),
             "CALIB": (config.calibration is not None, "Skydip calibration applied"),
         }

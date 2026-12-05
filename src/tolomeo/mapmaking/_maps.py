@@ -322,6 +322,7 @@ def gls_map(
         unit=scan.tod.unit,
         solver=solver,
         source_name=scan.pointing.source_name,
+        mjd=float(np.nanmin(scan.tod.time)),
         gain=scan.tod.gain,
     )
 

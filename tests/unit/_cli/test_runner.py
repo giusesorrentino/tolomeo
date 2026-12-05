@@ -124,8 +124,6 @@ def test_header(tmp_path):
 
     assert header["TELESCOP"][0] == "SRT"
     assert header["INSTRUME"][0] == "MISTRAL"
-    assert header["DATE-OBS"][0] == Time(MJD_START, format="mjd").isot
-    assert header["MJD-OBS"][0] == MJD_START
     assert header["CALIB"][0] is False
     assert header["NPERSEG"][0] == 128  # the value used, not the one of the config
     assert header["GLSTOL"][0] == 1e-4
@@ -374,3 +372,11 @@ def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     assert header["GAIN"] == 0.5
     assert header["GAINSTAT"] == 0.01
     assert header["GAINCAL"] == "MARS"
+
+
+def test_run_writes_the_time_of_the_first_sample(tmp_path):
+    # MJD-OBS and DATE-OBS come from MapResult.mjd, through write_map.
+    _, header = _run_in(tmp_path)
+
+    assert header["MJD-OBS"] == MJD_START
+    assert header["DATE-OBS"] == Time(MJD_START, format="mjd").isot

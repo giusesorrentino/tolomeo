@@ -203,3 +203,9 @@ def test_binned_map_result_is_frozen():
 
     with pytest.raises(ValidationError):
         result.image = np.ones(SHAPE)
+
+
+def test_map_result_to_keeps_the_mjd():
+    result = _map_result(unit="K", mjd=60765.9201)
+
+    assert result.to("mK").mjd == 60765.9201

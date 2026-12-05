@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
+from astropy.time import Time
 
 from .._lib.gain import GainInfo
 from .._lib.units import _ARCSEC_PER_DEG
@@ -32,11 +33,14 @@ def write_map(
 
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
       ``result.geometry`` and the keywords ``OBJECT`` (``result.source_name``, if
-      known, also in the other image HDUs), ``BUNIT`` (if ``result.unit`` is known),
-      ``GAIN``, ``GAINSTAT``, ``GAINMODL`` and ``GAINCAL`` (``result.gain``: value,
-      statistical error and error from the calibrator model in ``K/Jy``, and
-      calibrator; each only if known), ``NITER``, ``RESID``, ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the
-      package), those of ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
+      known), ``MJD-OBS`` and ``DATE-OBS`` (``result.mjd`` and the same time as UTC,
+      if known), these three also in the other image HDUs, ``BUNIT`` (if
+      ``result.unit`` is known), ``GAIN``, ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``
+      and ``GAINMJD`` (``result.gain``: value, statistical error and error from the
+      calibrator model in ``K/Jy``, calibrator and MJD of its observation; each only
+      if known), ``NITER``, ``RESID``,
+      ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the package), those of
+      ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
       ``PROJ`` (frame, centre in degrees and projection of the geometry, which
       :func:`read_map` needs for an ``"azel"`` map, whose WCS has neither the centre
       nor the projection).
@@ -67,11 +71,15 @@ def write_map(
     check_fits_suffix(Path(path))
     geometry = result.geometry
 
-    # header shared by the image HDUs: the WCS, the source and the keywords of the
-    # caller, which can replace OBJECT
+    # header shared by the image HDUs: the WCS, the source, the time and the keywords
+    # of the caller, which can replace OBJECT, MJD-OBS and DATE-OBS
     base = geometry.to_wcs().to_header()
     if result.source_name is not None:
         base["OBJECT"] = (result.source_name, "Observed source")
+    if result.mjd is not None:
+        mjd = result.mjd
+        base["MJD-OBS"] = (mjd, "MJD of the first sample")
+        base["DATE-OBS"] = (Time(mjd, format="mjd").isot, "UTC of the first sample")
     base.update(extra_header or {})
 
     # what read_map needs to rebuild the geometry: the WCS of an azel map has neither
@@ -102,6 +110,8 @@ def write_map(
             )
         if gain.calibrator is not None:
             hdr["GAINCAL"] = (gain.calibrator, "Source GAIN was measured on")
+        if gain.mjd is not None:
+            hdr["GAINMJD"] = (gain.mjd, "MJD of the calibrator of GAIN")
     hdr["NITER"] = (result.n_iter, "Iterations of the solver")
     hdr["RESID"] = (result.residual, "Final relative residual")
     hdr["CONVERGD"] = (result.converged, "The solver reached the tolerance")
@@ -211,6 +221,7 @@ def read_map(path: str | Path) -> MapResult:
                 stat_error=header.get("GAINSTAT"),
                 model_error=header.get("GAINMODL"),
                 calibrator=header.get("GAINCAL"),
+                mjd=header.get("GAINMJD"),
             )
 
         return MapResult(
@@ -224,5 +235,6 @@ def read_map(path: str | Path) -> MapResult:
             solver=header.get("SOLVER", "cg"),
             unit=header.get("BUNIT"),
             source_name=header.get("OBJECT"),
+            mjd=header.get("MJD-OBS"),
             gain=gain,
         )

@@ -180,3 +180,8 @@ def test_resolve_gain_another_value_raises():
         ValueError, match=r"converted with a gain of 0\.5 K/Jy, not 0\.6"
     ):
         _resolve_gain(GainInfo(value=0.5), 0.6)
+
+
+def test_gain_info_of_an_antenna_gain_with_mjd():
+    # The date of the calibrator goes with the gain.
+    assert _gain_info(_antenna_gain(mjd=60765.9201)).mjd == 60765.9201

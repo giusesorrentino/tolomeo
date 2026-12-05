@@ -322,3 +322,12 @@ def test_gls_map_no_sample_in_the_map_raises():
 
     with pytest.raises(ValueError, match=r"No valid sample"):
         gls_map(scan, far, _white_inverse_noise(scan))
+
+
+def test_gls_map_mjd_of_the_first_sample():
+    # The map takes the time of the first sample of the TOD.
+    scan = make_scan()
+
+    result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
+
+    assert result.mjd == float(np.nanmin(scan.tod.time))

@@ -33,6 +33,11 @@ class GainInfo(BaseModel):
         ``None``: not known.
     calibrator : str, optional
         Name of the source the gain was measured on. Defaults to ``None``: not known.
+    mjd : float, optional
+        Modified Julian date of the observation of the calibrator: the gain of SRT at
+        90 GHz changes from one session to another, so it tells which session the
+        gain belongs to. The ``mjd`` of :class:`~tolomeo.calibration.AntennaGain`.
+        Defaults to ``None``: not known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -41,6 +46,7 @@ class GainInfo(BaseModel):
     stat_error: float | None = None
     model_error: float | None = None
     calibrator: str | None = None
+    mjd: float | None = None
 
 
 def _gain_info(gain: Any) -> GainInfo | None:
@@ -79,12 +85,14 @@ def _gain_info(gain: Any) -> GainInfo | None:
         stat_error = gain.gain_error
         model_error = gain.gain_model_error
         calibrator = gain.source_name
+        mjd = gain.mjd
 
         return GainInfo(
             value=value,
             stat_error=stat_error,
             model_error=model_error,
             calibrator=calibrator,
+            mjd=mjd,
         )
 
     return GainInfo(value=_to_unit(gain, u.K / u.Jy))

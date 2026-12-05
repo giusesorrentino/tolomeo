@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.time import Time
 
 from tests.common import DEC0, RA0
 from tolomeo.calibration import GainInfo
@@ -16,7 +17,7 @@ NX, NY = 6, 4
 
 
 def _map_result(
-    frame="radec", projection="sin", weights=True, unit="K", source_name=None
+    frame="radec", projection="sin", weights=True, unit="K", source_name=None, mjd=None
 ):
     """
     A MapResult with random maps on a small grid. The solver is ``"minres"``, not the
@@ -41,6 +42,7 @@ def _map_result(
         converged=False,
         unit=unit,
         source_name=source_name,
+        mjd=mjd,
     )
 
 
@@ -57,6 +59,7 @@ def _assert_same_map(read, result):
     assert read.solver == result.solver
     assert read.unit == result.unit
     assert read.source_name == result.source_name
+    assert read.mjd == result.mjd
     assert read.gain == result.gain
 
     geometry, expected = read.geometry, result.geometry
@@ -249,3 +252,47 @@ def test_read_map_without_data_raises(tmp_path):
 
     with pytest.raises(ValueError, match=r"the primary HDU has no data"):
         read_map(path)
+
+
+def test_map_round_trip_mjd(tmp_path):
+    # MJD-OBS and DATE-OBS are written in every image HDU, and MJD-OBS is read back.
+    result = _map_result(mjd=60765.9201)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    with fits.open(path) as hdul:
+        for hdu in hdul[:3]:
+            assert hdu.header["MJD-OBS"] == 60765.9201
+            assert hdu.header["DATE-OBS"] == Time(60765.9201, format="mjd").isot
+    _assert_same_map(read_map(path), result)
+
+
+def test_write_map_without_mjd(tmp_path):
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result(), path)
+
+    header = fits.getheader(path, 0)
+    assert "MJD-OBS" not in header
+    assert "DATE-OBS" not in header
+
+
+def test_write_map_extra_header_replaces_mjd(tmp_path):
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result(mjd=60765.9201), path, extra_header={"MJD-OBS": 60000.5})
+
+    assert fits.getheader(path, 0)["MJD-OBS"] == 60000.5
+
+
+def test_map_round_trip_gain_mjd(tmp_path):
+    # The date of the calibrator is written as GAINMJD and read back with the gain.
+    gain = GainInfo(value=0.028, calibrator="MARS", mjd=60765.9201)
+    result = _map_result().to("mJy/beam", gain=gain)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    assert fits.getheader(path, 0)["GAINMJD"] == 60765.9201
+    assert read_map(path).gain == gain
