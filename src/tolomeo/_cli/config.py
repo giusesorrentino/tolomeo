@@ -30,6 +30,9 @@ Example::
       T_atm: 267.0                   # K
       tau_atm: 0.16                  # zenith opacity
       correct_opacity: true          # also divide by exp(-tau_atm * airmass)
+      gain: 28 mK/Jy                 # optional, for an output.unit in Jy/beam: K/Jy, a
+                                     #   string with a unit, or a mapping with `value`,
+                                     #   `stat_error`, `model_error` and `calibrator`
 
     filtering:                       # FilteringConfig, same keys as in its own YAML
       mask:
@@ -77,6 +80,9 @@ Example::
       header:                        # more FITS keywords. OBJECT is the SOURCE of the
         OBJECT: Jupiter              #   FITS files: set it only to replace it
       plot: jupiter.png              # optional
+      unit: mJy/beam                 # optional: unit of the map (default: the one of the
+                                     #   TOD, K after `calibration`); Jy/beam needs
+                                     #   `calibration.gain`
 
 Every relative path of the file is relative to the folder of the YAML file, not to the
 directory where ``tolomeo`` is launched.
@@ -103,7 +109,8 @@ import yaml
 from numpy import deg2rad
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .._lib.units import Kelvin, _to_unit
+from .._lib.gain import GainInfo, _gain_info
+from .._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
 from .._typing import ResidualNorm, Solver
 from ..io import read_scan
 from ..io._map import check_fits_suffix
@@ -242,6 +249,15 @@ class CalibrationConfig(BaseModel):
         If True the signal is also divided by ``exp(-tau_atm * airmass)``, so that the
         map is the temperature of the source above the atmosphere; if False only by
         the responsivity. Defaults to ``True``.
+    gain : :class:`~tolomeo.calibration.GainInfo`, optional
+        Antenna gain that converts the map to a flux density per beam, used only with
+        an ``output.unit`` in Jy/beam. A number is in K/Jy; a string has a unit
+        (``"28 mK/Jy"``); a mapping has ``value`` and, if known, ``stat_error``,
+        ``model_error`` and ``calibrator``, written in the FITS header. It must come
+        from a calibrator mapped with the same calibration, the same
+        ``correct_opacity`` above all (with and without it the maps differ by
+        ``exp(-tau_atm * airmass)``), and from the same session: at 90 GHz the gain of
+        SRT changes from one session to another. Defaults to ``None``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -250,12 +266,25 @@ class CalibrationConfig(BaseModel):
     T_atm: Kelvin = Field(default=267.0, gt=0)  # implicit unit: kelvin
     tau_atm: float = Field(default=0.16, ge=0)
     correct_opacity: bool = True
+    gain: GainInfo | None = None
 
     @field_validator("skydip_dir", mode="before")
     @classmethod
     def _one_or_more(cls, skydip_dir: Any) -> Any:
         """Turn a single path into a list of one."""
         return skydip_dir if isinstance(skydip_dir, list | tuple) else [skydip_dir]
+
+    @field_validator("gain", mode="before")
+    @classmethod
+    def _validate_gain(cls, gain: Any) -> Any:
+        try:
+            return gain if isinstance(gain, dict) else _gain_info(gain)
+        except TypeError as error:
+            raise ValueError(
+                "`calibration.gain` must be a number in K/Jy, a string with a unit "
+                "('28 mK/Jy') or a mapping with `value` and, optionally, `stat_error`, "
+                f"`model_error` and `calibrator`: {error}"
+            ) from None
 
 
 class PatchConfig(BaseModel):
@@ -300,6 +329,12 @@ class OutputConfig(BaseModel):
         More FITS keywords, written to both HDUs (``extra_header`` of ``write_map``).
     plot : :class:`~pathlib.Path`, optional
         Image of the map (``plot_map`` with its defaults); no image if None.
+    unit : str, optional
+        Unit of the saved map, as a FITS unit string (``"mK"``, ``"mJy/beam"``):
+        :meth:`MapResult.to <tolomeo.map.MapResult.to>` converts it after the
+        mapmaking. A temperature needs a ``calibration`` section, a flux density per
+        beam also ``calibration.gain``; :class:`RunConfig` checks it when the file is
+        read. None keeps the unit of the TOD: rad, or K with the calibration.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -308,6 +343,7 @@ class OutputConfig(BaseModel):
     overwrite: bool = False
     header: dict[str, str | int | float | bool] = Field(default_factory=dict)
     plot: Path | None = None
+    unit: str | None = None
 
     @field_validator("path")
     @classmethod
@@ -341,6 +377,47 @@ class RunConfig(BaseModel):
     mapmaking: MapMakingConfig = Field(default_factory=MapMakingConfig)
     # text of the YAML file, written in the FITS map (None if not built from a file)
     yaml_text: str | None = None
+
+    @model_validator(mode="after")
+    def _unit_and_gain(self) -> Self:
+        """
+        Check, before the map is made, that it can be converted to ``output.unit``.
+
+        * The conversion is tried on the units alone, with ``_conversion_factor`` of
+          ``tolomeo._lib.units``: from the unit of the TOD at the end of the pipeline,
+          ``"K"`` with a ``calibration`` section and ``"rad"`` (the raw TOD of
+          MISTRAL) without, and with the value of ``calibration.gain`` if there is
+          one. This refuses a temperature or a flux density per beam without the
+          calibration, a flux density per beam without the gain, a unit that astropy
+          cannot read and two units that do not convert into each other, and accepts
+          the rest, as ``"rad"`` to ``"mrad"``. Nothing is checked without
+          ``output.unit``.
+        * ``calibration.gain`` with an ``output.unit`` that is not a flux density per
+          beam, or with none, is refused too: the gain would not be used, and the
+          FITS header would say that the map was converted.
+
+        Raises
+        ------
+        ValueError
+            If the conversion fails, or if the gain would not be used, with what to
+            change in the YAML file.
+        """
+        gain = None if self.calibration is None else self.calibration.gain
+        if gain is not None and not _is_flux_per_beam(self.output.unit):
+            raise ValueError(
+                "`calibration.gain` is given, but the map is not converted to a flux "
+                f"density per beam (`output.unit` is {self.output.unit!r}): set "
+                "`output.unit` to one, as 'mJy/beam', or remove the gain."
+            )
+
+        if self.output.unit is None:
+            return self
+
+        start = "rad" if self.calibration is None else "K"
+        value = None if gain is None else gain.value
+        _conversion_factor(start, self.output.unit, gain=value)
+
+        return self
 
     @classmethod
     def from_yaml(cls: type[RunConfig], path: str | Path) -> RunConfig:

@@ -24,6 +24,7 @@ from tolomeo._cli.config import (
     RunConfig,
 )
 from tolomeo._cli.runner import RunMapmaker
+from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
 from tolomeo.masks import RadiusMask
@@ -327,3 +328,49 @@ def test_estimate_noise_single_scan_without_a_mask(tmp_path):
 
     expected = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
     np.testing.assert_allclose(inv_noise.inv_noiseps, expected.inv_noiseps)
+
+
+# -----------------------------------------------------------------------------
+# output.unit
+# -----------------------------------------------------------------------------
+
+
+def _run_in(folder, **kwargs):
+    """Run the pipeline with the output in ``folder``; return the map and its header."""
+    output = OutputConfig(path=folder / "map.fits", **kwargs.pop("output", {}))
+    config = _config(folder, output=output, **kwargs)
+    result = RunMapmaker(config).run()
+    return result, fits.getheader(config.output.path, 0)
+
+
+def test_run_converts_to_output_unit_without_calibration(tmp_path):
+    # A phase can change its angular unit without the skydips: the map in mrad is
+    # 1000 times the map in rad, and BUNIT says so.
+    in_rad, _ = _run_in(tmp_path / "rad")
+    in_mrad, header = _run_in(tmp_path / "mrad", output={"unit": "mrad"})
+
+    np.testing.assert_allclose(in_mrad.image, 1000 * in_rad.image, rtol=1e-12)
+    assert in_mrad.unit == header["BUNIT"] == "mrad"
+    assert in_mrad.gain is None
+    assert "GAIN" not in header
+
+
+def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
+    # With a gain of 0.5 K/Jy, 1 K is 2 Jy/beam; the gain goes in the header.
+    gain = GainInfo(value=0.5, stat_error=0.01, calibrator="MARS")
+    skydips = _skydip_dir(tmp_path)
+    in_kelvin, _ = _run_in(
+        tmp_path / "k", calibration=CalibrationConfig(skydip_dir=skydips)
+    )
+    in_jy, header = _run_in(
+        tmp_path / "jy",
+        calibration=CalibrationConfig(skydip_dir=skydips, gain=gain),
+        output={"unit": "Jy/beam"},
+    )
+
+    np.testing.assert_allclose(in_jy.image, 2 * in_kelvin.image, rtol=1e-12)
+    assert in_jy.unit == header["BUNIT"] == "Jy beam-1"
+    assert in_jy.gain == gain
+    assert header["GAIN"] == 0.5
+    assert header["GAINSTAT"] == 0.01
+    assert header["GAINCAL"] == "MARS"

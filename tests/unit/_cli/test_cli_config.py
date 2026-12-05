@@ -19,6 +19,7 @@ from tolomeo._cli.config import (
     PatchConfig,
     RunConfig,
 )
+from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Bandpass, Lowpass
@@ -379,3 +380,102 @@ def test_from_yaml_missing_data_raises(tmp_path):
 
     with pytest.raises(NotADirectoryError):
         RunConfig.from_yaml(path)
+
+
+# -----------------------------------------------------------------------------
+# calibration.gain and output.unit
+# -----------------------------------------------------------------------------
+
+_CALIBRATION = "calibration:\n  skydip_dir: cal\n"
+
+
+def _run_yaml(unit=None, calibration=""):
+    """RUN_YAML with ``output.unit`` (the last section) and a calibration section."""
+    text = RUN_YAML + (f"  unit: {unit}\n" if unit is not None else "")
+    return text + calibration
+
+
+@pytest.mark.parametrize(
+    "gain",
+    ["0.028", "28 mK/Jy", "\n    value: 0.028"],
+    ids=["number", "string", "mapping"],
+)
+def test_calibration_gain_forms(tmp_path, gain):
+    # A number in K/Jy, a string with a unit and a mapping all become a GainInfo.
+    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+
+    config = RunConfig.from_yaml(write_run(tmp_path, text))
+
+    assert isinstance(config.calibration.gain, GainInfo)
+    assert config.calibration.gain.value == pytest.approx(0.028, rel=1e-12)
+
+
+def test_calibration_gain_mapping_with_errors(tmp_path):
+    gain = (
+        "\n    value: 0.02795\n    stat_error: 0.00035\n    model_error: 0.0014"
+        "\n    calibrator: MARS"
+    )
+    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+
+    config = RunConfig.from_yaml(write_run(tmp_path, text))
+
+    assert config.calibration.gain == GainInfo(
+        value=0.02795, stat_error=0.00035, model_error=0.0014, calibrator="MARS"
+    )
+
+
+@pytest.mark.parametrize(
+    "gain",
+    ["-0.5", "3 Hz", "\n    value: 0.028\n    stat_err: 0.001"],
+    ids=["negative", "not-a-gain", "unknown-key"],
+)
+def test_calibration_gain_invalid_raises(tmp_path, gain):
+    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+
+    with pytest.raises(ValidationError):
+        RunConfig.from_yaml(write_run(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("unit", "calibration"),
+    [
+        (None, ""),  # nothing to convert
+        ("mrad", ""),  # a phase in another angular unit, without the calibration
+        ("mK", _CALIBRATION),
+        ("mJy/beam", _CALIBRATION + "  gain: 0.028\n"),
+    ],
+)
+def test_output_unit_accepted(tmp_path, unit, calibration):
+    config = RunConfig.from_yaml(write_run(tmp_path, _run_yaml(unit, calibration)))
+
+    assert config.output.unit == unit
+
+
+@pytest.mark.parametrize(
+    ("unit", "calibration", "match"),
+    [
+        # without the calibration the TOD stays in rad
+        ("mK", "", "antenna_temperature"),
+        ("mJy/beam", "", "antenna_temperature"),
+        # a flux density per beam needs the gain
+        ("mJy/beam", _CALIBRATION, "requires the antenna `gain`"),
+        # a gain that would not be used
+        ("mK", _CALIBRATION + "  gain: 0.028\n", "not converted to a flux density"),
+        (None, _CALIBRATION + "  gain: 0.028\n", "not converted to a flux density"),
+        # a unit that astropy cannot read
+        ("blah", _CALIBRATION, "did not parse"),
+    ],
+)
+def test_output_unit_invalid_raises(tmp_path, unit, calibration, match):
+    # The combinations are refused when the YAML file is read, not after the map.
+    with pytest.raises(ValidationError, match=match):
+        RunConfig.from_yaml(write_run(tmp_path, _run_yaml(unit, calibration)))
+
+
+def test_calibration_gain_wrong_type_raises(tmp_path):
+    # A list is neither a number, nor a string, nor a mapping: a ValidationError of
+    # the field, not a TypeError from inside the conversion.
+    text = _run_yaml("mJy/beam", _CALIBRATION + "  gain: [0.028]\n")
+
+    with pytest.raises(ValidationError, match="must be a number in K/Jy"):
+        RunConfig.from_yaml(write_run(tmp_path, text))

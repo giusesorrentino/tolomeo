@@ -11,6 +11,7 @@ from tolomeo._lib.units import (
     Hz,
     Kelvin,
     _conversion_factor,
+    _is_flux_per_beam,
     _is_temperature,
     _to_unit,
 )
@@ -178,3 +179,20 @@ def test_conversion_factor_invalid_raises(unit, target, kwargs, match):
     arguments = {"gain": 0.5} | kwargs
     with pytest.raises(ValueError, match=match):
         _conversion_factor(unit, target, **arguments)
+
+
+# -----------------------------------------------------------------------------
+# _is_flux_per_beam
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["Jy/beam", "mJy/beam", "uJy/beam", "Jy beam-1"])
+def test_is_flux_per_beam(unit):
+    assert _is_flux_per_beam(unit)
+
+
+@pytest.mark.parametrize("unit", ["Jy", "K", "mK", "rad", None, "blah"])
+def test_is_not_flux_per_beam(unit):
+    # A flux density without the beam is not one; None and a string astropy cannot
+    # read are not either.
+    assert not _is_flux_per_beam(unit)

@@ -62,6 +62,12 @@ class RunMapmaker:
         # after the noise estimate: NPERSEG is the value used, also when it is automatic
         header = self._header(self.config.scan, inv_noise)
         result = self._make_map(scan, self.config.geometry, inv_noise)
+
+        unit = self.config.output.unit
+        gain = None if self.config.calibration is None else self.config.calibration.gain
+        if unit is not None:
+            result = result.to(unit, gain=gain)
+
         self._save(result, header)
 
         return result

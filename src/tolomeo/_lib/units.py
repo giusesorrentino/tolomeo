@@ -104,6 +104,33 @@ def _is_temperature(unit: str | None) -> bool:
         return False
 
 
+def _is_flux_per_beam(unit: str | None) -> bool:
+    """
+    Whether ``unit``, a FITS unit string, is a flux density per beam (``"Jy/beam"``,
+    ``"mJy/beam"``, ``"Jy beam-1"``, ...).
+
+    A flux density without the beam (``"Jy"``) is not, because a map in Jy/beam is
+    converted to a temperature with the antenna gain and one in Jy is not. None and a
+    string that astropy cannot read are not either, as in :func:`_is_temperature`.
+
+    Parameters
+    ----------
+    unit : str or None
+        A unit in the FITS syntax.
+
+    Returns
+    -------
+    bool
+        True if ``unit`` converts to ``Jy/beam``.
+    """
+    if unit is None:
+        return False
+    try:
+        return u.Unit(unit, format="fits").is_equivalent(u.Jy / u.beam)
+    except ValueError:
+        return False
+
+
 def _conversion_factor(
     unit: str | None,
     target: str | u.UnitBase,
