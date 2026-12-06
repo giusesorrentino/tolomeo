@@ -297,10 +297,10 @@ def write_skydip(path, el, signal, channel_ids, flags=None):
 # YAML of the command line
 # -----------------------------------------------------------------------------
 
-# smallest working configuration of `tolomeo`, for the files written by `write_run`.
+# smallest working configuration of `tolomeo`, for the files written by `write_map_yaml`.
 # On the short scans of make_scan() the CG does not get much below a residual of 1e-2,
 # so the tolerance is loose: these tests check the command line, not the solution
-RUN_YAML = """\
+MAP_YAML = """\
 scan:
   tod_dirs: tod
   beammap: beammap.dat
@@ -314,16 +314,16 @@ output:
 """
 
 
-def write_run(folder, text=RUN_YAML, scan=None):
+def write_map_yaml(folder, text=MAP_YAML, scan=None):
     """
     Write ``scan`` as MISTRAL files in ``folder`` (see :func:`write_scan_dir`) and
-    ``text`` as ``folder/run.yaml``; return the path of the YAML file.
+    ``text`` as ``folder/map.yaml``; return the path of the YAML file.
 
     ``scan`` defaults to ``make_scan()``. The paths in ``text`` are relative to
     ``folder``, as the command line reads them.
     """
     write_scan_dir(folder, make_scan() if scan is None else scan)
-    path = folder / "run.yaml"
+    path = folder / "map.yaml"
     path.write_text(text)
     return path
 
@@ -335,7 +335,7 @@ def write_calibrator_map(
     Write the FITS map, in K, of a calibrator: a disc of ``diameter`` arcsec and
     amplitude ``amplitude`` (before the beam) at the centre, in a round beam of 12
     arcsec, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with white noise of
-    rms ``noise``. ``header`` holds more keywords, as the ones of ``tolomeo run``.
+    rms ``noise``. ``header`` holds more keywords, as the ones of ``tolomeo map``.
     """
     freqs = np.fft.fftfreq(n, d=pixel)
     kx, ky = np.meshgrid(freqs, freqs)

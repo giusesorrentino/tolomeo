@@ -15,15 +15,15 @@ from tests.common import (
     make_two_passes,
     write_skydip,
 )
-from tolomeo._cli.config import (
+from tolomeo._cli.map_config import (
     CalibrationConfig,
+    MapConfig,
     MapMakingConfig,
+    MapOutputConfig,
     NoiseConfig,
-    OutputConfig,
     PatchConfig,
-    RunConfig,
 )
-from tolomeo._cli.runner import RunMapmaker
+from tolomeo._cli.map_pipeline import MapPipeline
 from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
@@ -34,16 +34,16 @@ GEOMETRY = MapGeometry(nx=36, ny=30, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
 
 
 def _config(tmp_path, **kwargs):
-    """A RunConfig of a synthetic scan, with the given fields replaced."""
+    """A MapConfig of a synthetic scan, with the given fields replaced."""
     fields = {
         "scan": make_scan(),
-        "output": OutputConfig(path=tmp_path / "out" / "map.fits"),
+        "output": MapOutputConfig(path=tmp_path / "out" / "map.fits"),
         "geometry": GEOMETRY,
         "noise": NoiseConfig(nperseg=128, leave_one_out=False),  # a single scan
         # loose: on this short scan the CG does not get much below 1e-2
         "mapmaking": MapMakingConfig(tol=5e-2, workers=1),
     }
-    return RunConfig(**(fields | kwargs))
+    return MapConfig(**(fields | kwargs))
 
 
 def _skydip_dir(tmp_path):
@@ -59,14 +59,14 @@ def _skydip_dir(tmp_path):
 
 
 # -----------------------------------------------------------------------------
-# RunMapmaker
+# MapPipeline
 # -----------------------------------------------------------------------------
 
 
 def test_run_writes_the_map(tmp_path):
     config = _config(tmp_path, yaml_text="name: test\n")
 
-    result = RunMapmaker(config).run()
+    result = MapPipeline(config).run()
 
     assert isinstance(result, MapResult)
     with fits.open(config.output.path) as hdul:
@@ -82,7 +82,7 @@ def test_run_uses_the_solver_of_the_config(tmp_path):
     )
     config = _config(tmp_path, mapmaking=mapmaking)
 
-    result = RunMapmaker(config).run()
+    result = MapPipeline(config).run()
 
     assert result.solver == "minres"
     with fits.open(config.output.path) as hdul:
@@ -97,16 +97,16 @@ def test_run_refuses_an_existing_output(tmp_path):
     original = config.scan.tod.signal.copy()
 
     with pytest.raises(FileExistsError, match=r"already exists"):
-        RunMapmaker(config).run()
+        MapPipeline(config).run()
 
     np.testing.assert_array_equal(config.scan.tod.signal, original)
 
 
 def test_run_overwrites_when_asked(tmp_path):
-    output = OutputConfig(path=tmp_path / "map.fits", overwrite=True)
+    output = MapOutputConfig(path=tmp_path / "map.fits", overwrite=True)
     output.path.touch()
 
-    RunMapmaker(_config(tmp_path, output=output)).run()
+    MapPipeline(_config(tmp_path, output=output)).run()
 
     assert output.path.stat().st_size > 0
 
@@ -115,9 +115,9 @@ def test_header(tmp_path):
     config = _config(
         tmp_path,
         mapmaking=MapMakingConfig(tol=1e-4, maxiter=50, min_hits_frac=0.2),
-        output=OutputConfig(path=tmp_path / "map.fits", header={"NDET": 99}),
+        output=MapOutputConfig(path=tmp_path / "map.fits", header={"NDET": 99}),
     )
-    runner = RunMapmaker(config)
+    runner = MapPipeline(config)
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
     header = runner._header(config.scan, inv_noise)
@@ -139,7 +139,7 @@ def test_header_with_patch(tmp_path):
     config = _config(tmp_path, patch=PatchConfig(mode="spline", where="both"))
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
-    header = RunMapmaker(config)._header(config.scan, inv_noise)
+    header = MapPipeline(config)._header(config.scan, inv_noise)
 
     assert header["PATCH"][0] is True
     assert header["PATCHMOD"][0] == "spline"
@@ -151,7 +151,7 @@ def test_header_with_calibration(tmp_path):
     config = _config(tmp_path, calibration=calibration)
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
-    header = RunMapmaker(config)._header(config.scan, inv_noise)
+    header = MapPipeline(config)._header(config.scan, inv_noise)
 
     assert header["CALIB"][0] is True
     assert header["TATM"][0] == 270.0
@@ -163,7 +163,7 @@ def test_header_with_calibration(tmp_path):
 def test_patch_without_patch_returns_the_scan(tmp_path):
     config = _config(tmp_path)
 
-    assert RunMapmaker(config)._patch(config.scan) is config.scan
+    assert MapPipeline(config)._patch(config.scan) is config.scan
 
 
 def test_patch_passes_where(tmp_path, monkeypatch):
@@ -177,7 +177,7 @@ def test_patch_passes_where(tmp_path, monkeypatch):
         return self
 
     monkeypatch.setattr("tolomeo.tod.Scan.patch", fake_patch)
-    RunMapmaker(config)._patch(config.scan)
+    MapPipeline(config)._patch(config.scan)
 
     assert received == {
         "mode": "constrained",
@@ -190,7 +190,7 @@ def test_patch_passes_where(tmp_path, monkeypatch):
 
 
 def _received_by_patch(config, monkeypatch):
-    """The keyword arguments that RunMapmaker._patch passes to Scan.patch."""
+    """The keyword arguments that MapPipeline._patch passes to Scan.patch."""
     received = {}
 
     def fake_patch(self, **kwargs):
@@ -198,7 +198,7 @@ def _received_by_patch(config, monkeypatch):
         return self
 
     monkeypatch.setattr("tolomeo.tod.Scan.patch", fake_patch)
-    RunMapmaker(config)._patch(config.scan)
+    MapPipeline(config)._patch(config.scan)
     return received
 
 
@@ -260,7 +260,7 @@ def test_patch_spline_with_the_mask_of_filtering_does_not_warn(tmp_path, monkeyp
 def test_calibrate_without_calibration_returns_the_scan(tmp_path):
     config = _config(tmp_path)
 
-    assert RunMapmaker(config)._calibrate(config.scan) is config.scan
+    assert MapPipeline(config)._calibrate(config.scan) is config.scan
 
 
 def test_calibrate_with_skydips(tmp_path):
@@ -270,7 +270,7 @@ def test_calibrate_with_skydips(tmp_path):
     )
     config = _config(tmp_path, calibration=calibration)
 
-    scan = RunMapmaker(config)._calibrate(config.scan)
+    scan = MapPipeline(config)._calibrate(config.scan)
 
     np.testing.assert_allclose(scan.tod.signal, config.scan.tod.signal / -2.0)
     assert scan.tod.unit == "K"
@@ -282,7 +282,7 @@ def test_estimate_noise_uses_the_mask_of_filtering(tmp_path):
     mask = RadiusMask(radius=0.5)
     config = _config(tmp_path, filtering=FilteringConfig(mask=mask))
 
-    inv_noise = RunMapmaker(config)._estimate_noise(config.scan)
+    inv_noise = MapPipeline(config)._estimate_noise(config.scan)
 
     expected = estimate_inverse_noise(
         config.scan, nperseg=128, mask=mask, geometry=GEOMETRY, workers=1
@@ -304,7 +304,7 @@ def test_estimate_noise_leave_one_out_without_the_mask_of_filtering(tmp_path):
         noise=NoiseConfig(nperseg=128, leave_one_out=True),
     )
 
-    inv_noise = RunMapmaker(config)._estimate_noise(config.scan)
+    inv_noise = MapPipeline(config)._estimate_noise(config.scan)
 
     expected = estimate_inverse_noise(
         config.scan, nperseg=128, geometry=GEOMETRY, leave_one_out=True, workers=1
@@ -322,7 +322,7 @@ def test_estimate_noise_single_scan_without_a_mask(tmp_path):
     )
 
     with pytest.warns(UserWarning, match="estimated without a mask"):
-        inv_noise = RunMapmaker(config)._estimate_noise(config.scan)
+        inv_noise = MapPipeline(config)._estimate_noise(config.scan)
 
     expected = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
     np.testing.assert_allclose(inv_noise.inv_noiseps, expected.inv_noiseps)
@@ -335,9 +335,9 @@ def test_estimate_noise_single_scan_without_a_mask(tmp_path):
 
 def _run_in(folder, **kwargs):
     """Run the pipeline with the output in ``folder``; return the map and its header."""
-    output = OutputConfig(path=folder / "map.fits", **kwargs.pop("output", {}))
+    output = MapOutputConfig(path=folder / "map.fits", **kwargs.pop("output", {}))
     config = _config(folder, output=output, **kwargs)
-    result = RunMapmaker(config).run()
+    result = MapPipeline(config).run()
     return result, fits.getheader(config.output.path, 0)
 
 

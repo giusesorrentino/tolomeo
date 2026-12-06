@@ -8,23 +8,23 @@ from astropy.io import fits
 from .._lib.gain import _gain_info
 from ..calibration import AntennaGain, antenna_gain, planet_gain
 from ..io import read_map, write_gain
-from .config import GainConfig
+from .gain_config import GainConfig
 
 logger = logging.getLogger(__name__)
 
 
-class RunGain:
+class GainPipeline:
     """
     Measure the antenna gain on the map of a calibrator, for ``tolomeo gain``.
 
-    The counterpart of :class:`~tolomeo._cli.runner.RunMapmaker` for ``tolomeo gain``:
+    The counterpart of :class:`~tolomeo._cli.map_pipeline.MapPipeline` for ``tolomeo gain``:
     it is built from the configuration and does the work in :meth:`run`.
 
     Parameters
     ----------
-    config : :class:`~tolomeo._cli.config.GainConfig`
+    config : :class:`~tolomeo._cli.gain_config.GainConfig`
         The configuration, from :meth:`GainConfig.from_yaml
-        <tolomeo._cli.config.GainConfig.from_yaml>`.
+        <tolomeo._cli.gain_config.GainConfig.from_yaml>`.
     """
 
     def __init__(self, config: GainConfig) -> None:
@@ -44,7 +44,7 @@ class RunGain:
         :func:`~tolomeo.io.write_gain`, with its provenance: the map, the source as
         in the YAML file, the frequency, the MJD, the flux density and the diameter
         used, the results of the fit and, if the map was calibrated on the skydips
-        by ``tolomeo run`` (``CALIB`` in its header), its calibration (``T_atm``,
+        by ``tolomeo map`` (``CALIB`` in its header), its calibration (``T_atm``,
         ``tau_atm``, ``correct_opacity``). An existing file stops the run before the
         map is read, unless ``output.overwrite``.
 

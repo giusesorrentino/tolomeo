@@ -1,0 +1,214 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from tolomeo._cli.gain_config import (
+    FitConfig,
+    GainConfig,
+    GainOutputConfig,
+    SourceConfig,
+)
+
+# -----------------------------------------------------------------------------
+# GainConfig (tolomeo gain)
+# -----------------------------------------------------------------------------
+
+
+def test_gain_config_defaults():
+    config = GainConfig(map="mars.fits", source={"body": "mars"})
+
+    assert config.map == Path("mars.fits")
+    assert config.source.body == "mars"
+    assert config.frequency == 90.0
+    assert config.mjd is None
+    assert config.fit == FitConfig(fwhm=12.0, radius=None)
+    assert config.output == GainOutputConfig(gain=None, overwrite=False)
+
+
+def test_gain_config_units():
+    # The keys with a dimension take a number in their implicit unit or a string with
+    # a unit, converted to it.
+    config = GainConfig(
+        map="mars.fits",
+        source={"body": "mars", "t_b": "0.2 kK", "t_b_error": "4000 mK"},
+        frequency="90000 MHz",
+        fit={"fwhm": "0.5 arcmin", "radius": "1 arcmin"},
+    )
+
+    assert config.frequency == pytest.approx(90.0)
+    assert config.source.t_b == pytest.approx(200.0)
+    assert config.source.t_b_error == pytest.approx(4.0)
+    assert config.fit.fwhm == pytest.approx(30.0)
+    assert config.fit.radius == pytest.approx(60.0)
+
+
+def test_source_config_flux_in_jansky():
+    assert SourceConfig(flux="2100 mJy", name="3C84").flux == pytest.approx(2.1)
+
+
+@pytest.mark.parametrize(
+    ("model", "fields"),
+    [
+        (SourceConfig, {"body": "mars", "tb": 200}),
+        (FitConfig, {"fwhm_guess": 12}),
+        (GainOutputConfig, {"path": "gain.yaml"}),
+        (GainConfig, {"map": "m.fits", "source": {"body": "mars"}, "freq": 90}),
+    ],
+)
+def test_gain_config_unknown_key_raises(model, fields):
+    # A typo in a key is an error, not ignored.
+    with pytest.raises(ValidationError):
+        model(**fields)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"body": "vulcan"},
+        {"body": "mars", "t_b": -10},
+        {"body": "mars", "t_b_error": -1},
+        {"flux": 0},
+        {"flux": "2 K"},
+    ],
+)
+def test_source_config_invalid_value_raises(source):
+    with pytest.raises(ValidationError):
+        SourceConfig(**source)
+
+
+@pytest.mark.parametrize("fit", [{"fwhm": 0}, {"radius": -5}])
+def test_fit_config_invalid_value_raises(fit):
+    with pytest.raises(ValidationError):
+        FitConfig(**fit)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"body": "mars"},
+        {"body": "uranus", "t_b": 120.0, "t_b_error": 1.0},
+        {"flux": 2.1},
+        {"flux": 2.1, "name": "3C84"},
+    ],
+)
+def test_source_config_valid(source):
+    assert SourceConfig(**source).model_dump(exclude_none=True) == source
+
+
+@pytest.mark.parametrize(
+    ("source", "match"),
+    [
+        ({}, "exactly one of `body`"),
+        ({"body": "mars", "flux": 2.1}, "exactly one of `body`"),
+        ({"flux": 2.1, "t_b": 200.0}, "brightness temperature of a planet"),
+        ({"flux": 2.1, "t_b_error": 1.0}, "brightness temperature of a planet"),
+        ({"body": "mars", "name": "MARS"}, "the name of a planet is `body`"),
+        ({"body": "mars", "diameter": 8.2}, "diameter of a planet comes from"),
+    ],
+)
+def test_source_config_wrong_kind_raises(source, match):
+    with pytest.raises(ValidationError, match=match):
+        SourceConfig(**source)
+
+
+# -----------------------------------------------------------------------------
+# GainConfig.from_yaml
+# -----------------------------------------------------------------------------
+
+_GAIN_YAML = """\
+map: maps/mars.fits
+source:
+  body: mars
+"""
+
+
+def _write_gain_yaml(folder, text=_GAIN_YAML):
+    path = folder / "gain.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_gain_from_yaml_minimal(tmp_path):
+    # Only `map` and `source`: the relative path is resolved from the folder of the
+    # YAML file, and the rest takes the defaults.
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path))
+
+    assert config.map == (tmp_path / "maps" / "mars.fits").resolve()
+    assert config.source == SourceConfig(body="mars")
+    assert config.frequency == 90.0
+    assert config.output.gain is None
+
+
+def test_gain_from_yaml_full(tmp_path):
+    text = _GAIN_YAML + (
+        "  t_b: 200.5\n"
+        "  t_b_error: 4\n"
+        "frequency: 90 GHz\n"
+        "mjd: 60765.9201\n"
+        "fit:\n"
+        "  fwhm: 20 arcsec\n"
+        "  radius: 1 arcmin\n"
+        "output:\n"
+        "  gain: gains/mars.yaml\n"
+        "  overwrite: true\n"
+    )
+
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+    assert config.source == SourceConfig(body="mars", t_b=200.5, t_b_error=4.0)
+    assert config.mjd == 60765.9201
+    assert config.fit == FitConfig(fwhm=20.0, radius=60.0)
+    assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
+    assert config.output.overwrite is True
+
+
+def test_gain_from_yaml_absolute_map(tmp_path):
+    absolute = tmp_path / "elsewhere" / "mars.fits"
+    text = f"map: {absolute}\nsource:\n  flux: 2.1\n  name: 3C84\n"
+
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+    assert config.map == absolute.resolve()
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("", "is empty"),
+        ("source:\n  body: mars\n", "`map` is missing"),
+        (_GAIN_YAML + "freq: 90\n", "Extra inputs are not permitted"),
+        (_GAIN_YAML + "  tb: 200\n", "Extra inputs are not permitted"),
+        (_GAIN_YAML + "  flux: 2.1\n", "exactly one of `body`"),
+        ("map: mars.fits\n", "source"),
+    ],
+    ids=[
+        "empty",
+        "no-map",
+        "unknown-key",
+        "unknown-key-in-source",
+        "body-and-flux",
+        "no-source",
+    ],
+)
+def test_gain_from_yaml_invalid_raises(tmp_path, text, match):
+    with pytest.raises(ValueError, match=match):
+        GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+
+def test_gain_from_yaml_missing_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        GainConfig.from_yaml(tmp_path / "missing.yaml")
+
+
+def test_source_config_diameter_in_arcsec():
+    # An extended source of known flux: its diameter takes a unit, like the others.
+    source = SourceConfig(flux=2.1, name="EXT", diameter="0.25 arcmin")
+
+    assert source.diameter == pytest.approx(15.0)
+    assert SourceConfig(flux=2.1).diameter is None
+
+
+def test_source_config_negative_diameter_raises():
+    with pytest.raises(ValidationError):
+        SourceConfig(flux=2.1, diameter=-1.0)

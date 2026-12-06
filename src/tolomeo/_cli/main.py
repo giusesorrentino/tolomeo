@@ -7,16 +7,17 @@ from pathlib import Path
 
 from yaml import YAMLError
 
-from .config import GainConfig, RunConfig
-from .gain import RunGain
-from .runner import RunMapmaker
+from .gain_config import GainConfig
+from .gain_pipeline import GainPipeline
+from .map_config import MapConfig
+from .map_pipeline import MapPipeline
 
 
 def main(argv: list[str] | None = None) -> int:
     """
     Run the command ``tolomeo``: read the subcommand and run it.
 
-    ``tolomeo run run.yaml`` makes a map, ``tolomeo gain gain.yaml`` measures the
+    ``tolomeo map map.yaml`` makes a map, ``tolomeo gain gain.yaml`` measures the
     antenna gain on a calibrator. The progress messages are shown by default; ``-v``,
     written after the subcommand, adds the detailed ones and the traceback of an
     error, ``-q`` leaves only the warnings and the errors.
@@ -29,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit code of the subcommand (see :func:`_run` and :func:`_gain`). A
+        The exit code of the subcommand (see :func:`_map` and :func:`_gain`). A
         command line that cannot be read exits with 2, from ``argparse``.
     """
     args = _parser().parse_args(argv)
@@ -45,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     warnings.showwarning = _show_warning
 
     # the function of each subcommand, by the name that the user wrote
-    commands = {"run": _run, "gain": _gain}
+    commands = {"map": _map, "gain": _gain}
     return commands[args.command](args)
 
 
@@ -53,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     """
     The parser of the command line.
 
-    Two subcommands, ``run`` and ``gain``, each with the path to its YAML file and
+    Two subcommands, ``map`` and ``gain``, each with the path to its YAML file and
     the options ``-v`` and ``-q``, written after the name of the subcommand.
     """
     # the options shared by the subcommands, given to each of them with `parents`.
@@ -76,51 +77,53 @@ def _parser() -> argparse.ArgumentParser:
     # the name of the subcommand goes in args.command; without one it is an error
     subcommands = parser.add_subparsers(dest="command", required=True)
 
-    run = subcommands.add_parser(
-        "run",
+    map_parser = subcommands.add_parser(
+        "map",
         parents=[common],
         help="Make a map from a YAML configuration.",
         description="Make a map from a YAML configuration.",
     )
-    run.add_argument("config", type=Path, help="Path to the YAML file of the run.")
+    map_parser.add_argument(
+        "config", type=Path, help="Path to the YAML file of the map."
+    )
 
-    gain = subcommands.add_parser(
+    gain_parser = subcommands.add_parser(
         "gain",
         parents=[common],
         help="Measure the antenna gain on a calibrator.",
         description="Measure the antenna gain on the map of a calibrator.",
     )
-    gain.add_argument(
+    gain_parser.add_argument(
         "config", type=Path, help="Path to the YAML file of the calibration."
     )
 
     return parser
 
 
-def _run(args: argparse.Namespace) -> int:
+def _map(args: argparse.Namespace) -> int:
     """
-    Run the subcommand ``tolomeo run``: read the YAML file, make the map and write it.
+    Run the subcommand ``tolomeo map``: read the YAML file, make the map and write it.
 
     Parameters
     ----------
     args : :class:`argparse.Namespace`
         The parsed command line: ``args.config`` is the path to the YAML file of the
-        run and ``args.verbose`` whether to show the traceback of an error.
+        map and ``args.verbose`` whether to show the traceback of an error.
 
     Returns
     -------
     int
         The exit code: 0 if the map was written, 2 if the configuration cannot be
-        read, 1 if the run fails.
+        read, 1 if making the map fails.
     """
     try:
-        config = RunConfig.from_yaml(args.config)
+        config = MapConfig.from_yaml(args.config)
     except (ValueError, YAMLError, FileNotFoundError, NotADirectoryError) as e:
         _report(e, verbose=args.verbose)
         return 2
 
     try:
-        RunMapmaker(config).run()
+        MapPipeline(config).run()
     except Exception as e:  # noqa: BLE001  any failure of the run: message and exit code 1
         _report(e, verbose=args.verbose)
         return 1
@@ -134,7 +137,7 @@ def _gain(args: argparse.Namespace) -> int:
 
     It prints the summary of the result (the gain, the source, the beam and the fit)
     and, with ``output.gain`` in the YAML file, writes the file of the gain (see
-    :class:`~tolomeo._cli.gain.RunGain`).
+    :class:`~tolomeo._cli.gain_pipeline.GainPipeline`).
 
     Parameters
     ----------
@@ -155,7 +158,7 @@ def _gain(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        gain = RunGain(config).run()
+        gain = GainPipeline(config).run()
         print(gain)
     except Exception as e:  # noqa: BLE001  any failure of the run: message and exit code 1
         _report(e, verbose=args.verbose)

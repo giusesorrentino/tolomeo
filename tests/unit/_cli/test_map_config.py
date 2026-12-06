@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import numpy as np
 import pytest
 from pydantic import ValidationError
@@ -7,23 +5,19 @@ from pydantic import ValidationError
 from tests.common import (
     ARCSEC,
     DEC0,
+    MAP_YAML,
     RA0,
-    RUN_YAML,
     make_scan,
-    write_run,
+    write_map_yaml,
     write_scan_dir,
 )
-from tolomeo._cli.config import (
+from tolomeo._cli.map_config import (
     CalibrationConfig,
-    FitConfig,
-    GainConfig,
-    GainOutputConfig,
+    MapConfig,
     MapMakingConfig,
+    MapOutputConfig,
     NoiseConfig,
-    OutputConfig,
     PatchConfig,
-    RunConfig,
-    SourceConfig,
 )
 from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry
@@ -80,7 +74,7 @@ def test_noise_config_unknown_key_raises():
 
 
 # -----------------------------------------------------------------------------
-# MapMakingConfig, CalibrationConfig, OutputConfig
+# MapMakingConfig, CalibrationConfig, MapOutputConfig
 # -----------------------------------------------------------------------------
 
 
@@ -97,11 +91,11 @@ def test_patch_config_defaults():
 @pytest.mark.parametrize(
     "text, expected",
     [
-        (RUN_YAML, None),
-        (RUN_YAML + "patch:\n", PatchConfig()),
-        (RUN_YAML + "patch:\n  where: both\n", PatchConfig(where="both")),
+        (MAP_YAML, None),
+        (MAP_YAML + "patch:\n", PatchConfig()),
+        (MAP_YAML + "patch:\n  where: both\n", PatchConfig(where="both")),
         (
-            RUN_YAML + "patch:\n  mask:\n    type: radius\n    radius: 3.5\n",
+            MAP_YAML + "patch:\n  mask:\n    type: radius\n    radius: 3.5\n",
             PatchConfig(mask=RadiusMask(radius=3.5)),
         ),
     ],
@@ -110,7 +104,7 @@ def test_patch_config_defaults():
 def test_from_yaml_patch_section(tmp_path, text, expected):
     # Check that without the section there is no patch, and that `patch:` alone
     # means the default values.
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert config.patch == expected
 
@@ -153,23 +147,23 @@ def test_calibration_config_temperature_in_kelvin(tmp_path):
 
 def test_output_config_invalid_suffix_raises(tmp_path):
     with pytest.raises(ValidationError, match=r"must end with one of"):
-        OutputConfig(path=tmp_path / "map.png")
+        MapOutputConfig(path=tmp_path / "map.png")
 
 
 # -----------------------------------------------------------------------------
-# RunConfig.from_yaml
+# MapConfig.from_yaml
 # -----------------------------------------------------------------------------
 
 
 def test_from_yaml_minimal(tmp_path, monkeypatch):
     # Check that the relative paths are relative to the folder of the YAML file, not
     # to the working directory, and that the geometry is fitted to the scan.
-    path = write_run(tmp_path)
+    path = write_map_yaml(tmp_path)
     other = tmp_path / "elsewhere"
     other.mkdir()
     monkeypatch.chdir(other)
 
-    config = RunConfig.from_yaml(path)
+    config = MapConfig.from_yaml(path)
 
     scan = make_scan()
     np.testing.assert_array_equal(config.scan.tod.signal, scan.tod.signal)
@@ -177,18 +171,18 @@ def test_from_yaml_minimal(tmp_path, monkeypatch):
     assert config.geometry == MapGeometry.from_scan(config.scan)
     assert config.calibration is None
     assert config.noise.nperseg == 128
-    assert config.yaml_text == RUN_YAML
+    assert config.yaml_text == MAP_YAML
 
 
 def test_from_yaml_scan_offsets(tmp_path):
     # Check that the offsets of an entry of tod_dirs are applied to the boresight, and
     # that an empty one is zero.
-    text = RUN_YAML.replace(
+    text = MAP_YAML.replace(
         "  tod_dirs: tod\n",
         "  tod_dirs:\n    - path: tod\n      ra_offset:\n      dec_offset: 0.1 arcmin\n",
     )
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     scan = make_scan()
     np.testing.assert_allclose(config.scan.pointing.ra, scan.pointing.ra)
@@ -198,18 +192,18 @@ def test_from_yaml_scan_offsets(tmp_path):
 
 
 def test_from_yaml_several_scans(tmp_path):
-    text = RUN_YAML.replace("  tod_dirs: tod\n", "  tod_dirs: [tod, second/tod]\n")
-    path = write_run(tmp_path, text)
+    text = MAP_YAML.replace("  tod_dirs: tod\n", "  tod_dirs: [tod, second/tod]\n")
+    path = write_map_yaml(tmp_path, text)
     write_scan_dir(tmp_path / "second", make_scan(seed=1))
 
-    config = RunConfig.from_yaml(path)
+    config = MapConfig.from_yaml(path)
 
     assert config.scan.tod.signal.shape[0] == 2 * make_scan().tod.signal.shape[0]
 
 
 def test_from_yaml_explicit_geometry(tmp_path):
     # Numbers in the implicit unit and strings with a unit give the same geometry.
-    text = RUN_YAML + (
+    text = MAP_YAML + (
         "geometry:\n"
         "  nx: 40\n"
         "  ny: 30\n"
@@ -218,7 +212,7 @@ def test_from_yaml_explicit_geometry(tmp_path):
         "  center: [52.0, 41.5 deg]\n"
     )
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     geometry = config.geometry
     assert (geometry.nx, geometry.ny) == (40, 30)
@@ -229,10 +223,10 @@ def test_from_yaml_explicit_geometry(tmp_path):
 
 def test_from_yaml_automatic_size_with_center(tmp_path):
     text = (
-        RUN_YAML + "geometry:\n  pixel_size: 5\n  center: [52.0, 41.5]\n  margin: 0.2\n"
+        MAP_YAML + "geometry:\n  pixel_size: 5\n  center: [52.0, 41.5]\n  margin: 0.2\n"
     )
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     expected = MapGeometry.from_scan(
         config.scan, pixel_size=5, center=(RA0, DEC0), margin=0.2
@@ -243,9 +237,9 @@ def test_from_yaml_automatic_size_with_center(tmp_path):
 def test_from_yaml_several_skydip_dirs(tmp_path):
     # Check that a list of skydip directories and files is resolved against the folder
     # of the YAML file.
-    text = RUN_YAML + "calibration:\n  skydip_dir:\n    - cal\n    - more/skydip.fits\n"
+    text = MAP_YAML + "calibration:\n  skydip_dir:\n    - cal\n    - more/skydip.fits\n"
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert config.calibration.skydip_dir == [
         (tmp_path / "cal").resolve(),
@@ -257,10 +251,10 @@ def test_from_yaml_several_skydip_dirs(tmp_path):
     ("value", "match"), [("[]", "is empty"), ("\n    - cal\n    -", "must be a path")]
 )
 def test_from_yaml_invalid_skydip_dir_raises(tmp_path, value, match):
-    text = RUN_YAML + f"calibration:\n  skydip_dir: {value}\n"
+    text = MAP_YAML + f"calibration:\n  skydip_dir: {value}\n"
 
     with pytest.raises(ValueError, match=match):
-        RunConfig.from_yaml(write_run(tmp_path, text))
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
 def test_from_yaml_sections(tmp_path):
@@ -286,7 +280,7 @@ def test_from_yaml_sections(tmp_path):
         "  plot: plots/map.png\n"
     )
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert config.calibration.skydip_dir == [(tmp_path / "cal").resolve()]
     assert config.calibration.T_atm == 270.0
@@ -316,16 +310,16 @@ def test_from_yaml_sections(tmp_path):
             r"`scan.tod_dirs\[\].path` is missing or empty",
         ),
         (
-            RUN_YAML.replace("  path: out/map.fits\n", "  overwrite: true\n"),
+            MAP_YAML.replace("  path: out/map.fits\n", "  overwrite: true\n"),
             "output.path",
         ),
-        (RUN_YAML + "cleaning:\n  steps: []\n", r"now called `filtering`"),
-        (RUN_YAML + "gls:\n  tol: 1.0e-3\n", r"now called `mapmaking`"),
-        (RUN_YAML.replace("nperseg: 128", "n_freqs: 4097"), r"is now `noise.nperseg`"),
-        (RUN_YAML.replace("nperseg: 128", "nperseg: 127"), r"must be even"),
-        (RUN_YAML + "geometry:\n  nx: 40\n", r"both numbers or both `auto`"),
+        (MAP_YAML + "cleaning:\n  steps: []\n", r"now called `filtering`"),
+        (MAP_YAML + "gls:\n  tol: 1.0e-3\n", r"now called `mapmaking`"),
+        (MAP_YAML.replace("nperseg: 128", "n_freqs: 4097"), r"is now `noise.nperseg`"),
+        (MAP_YAML.replace("nperseg: 128", "nperseg: 127"), r"must be even"),
+        (MAP_YAML + "geometry:\n  nx: 40\n", r"both numbers or both `auto`"),
         (
-            RUN_YAML + "geometry:\n  center: [1, 2, 3]\n",
+            MAP_YAML + "geometry:\n  center: [1, 2, 3]\n",
             r"must be `auto` or \[ra, dec\]",
         ),
     ],
@@ -346,21 +340,21 @@ def test_from_yaml_sections(tmp_path):
 )
 def test_from_yaml_invalid_file_raises(tmp_path, text, match):
     with pytest.raises(ValueError, match=match):
-        RunConfig.from_yaml(write_run(tmp_path, text))
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
 @pytest.mark.parametrize(
     ("text", "match"),
     [
-        (RUN_YAML + "filterng:\n  steps: []\n", r"unknown sections: `filterng`"),
+        (MAP_YAML + "filterng:\n  steps: []\n", r"unknown sections: `filterng`"),
         (
-            RUN_YAML.replace(
+            MAP_YAML.replace(
                 "  beammap: beammap.dat\n", "  beammap: beammap.dat\n  typo: 1\n"
             ),
             r"unknown keys in `scan`: `typo`",
         ),
         (
-            RUN_YAML.replace(
+            MAP_YAML.replace(
                 "  tod_dirs: tod\n", "  tod_dirs:\n    - {path: tod, ra: 1}\n"
             ),
             r"unknown keys in `scan.tod_dirs\[\]`: `ra`",
@@ -369,23 +363,23 @@ def test_from_yaml_invalid_file_raises(tmp_path, text, match):
     ids=["section", "scan_key", "tod_dirs_key"],
 )
 def test_from_yaml_unknown_key_raises(tmp_path, text, match):
-    # The docstring of RunConfig: unknown keys are an error, so that a typo does not
+    # The docstring of MapConfig: unknown keys are an error, so that a typo does not
     # go unnoticed (here the misspelled section would leave the default filtering).
     with pytest.raises(ValueError, match=match):
-        RunConfig.from_yaml(write_run(tmp_path, text))
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
 def test_from_yaml_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
-        RunConfig.from_yaml(tmp_path / "missing.yaml")
+        MapConfig.from_yaml(tmp_path / "missing.yaml")
 
 
 def test_from_yaml_missing_data_raises(tmp_path):
-    path = tmp_path / "run.yaml"
-    path.write_text(RUN_YAML)
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML)
 
     with pytest.raises(NotADirectoryError):
-        RunConfig.from_yaml(path)
+        MapConfig.from_yaml(path)
 
 
 # -----------------------------------------------------------------------------
@@ -395,9 +389,9 @@ def test_from_yaml_missing_data_raises(tmp_path):
 _CALIBRATION = "calibration:\n  skydip_dir: cal\n"
 
 
-def _run_yaml(unit=None, calibration=""):
-    """RUN_YAML with ``output.unit`` (the last section) and a calibration section."""
-    text = RUN_YAML + (f"  unit: {unit}\n" if unit is not None else "")
+def _map_yaml(unit=None, calibration=""):
+    """MAP_YAML with ``output.unit`` (the last section) and a calibration section."""
+    text = MAP_YAML + (f"  unit: {unit}\n" if unit is not None else "")
     return text + calibration
 
 
@@ -408,9 +402,9 @@ def _run_yaml(unit=None, calibration=""):
 )
 def test_calibration_gain_forms(tmp_path, gain):
     # A number in K/Jy, a string with a unit and a mapping all become a GainInfo.
-    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+    text = _map_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert isinstance(config.calibration.gain, GainInfo)
     assert config.calibration.gain.value == pytest.approx(0.028, rel=1e-12)
@@ -421,9 +415,9 @@ def test_calibration_gain_mapping_with_errors(tmp_path):
         "\n    value: 0.02795\n    stat_error: 0.00035\n    model_error: 0.0014"
         "\n    calibrator: MARS"
     )
-    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+    text = _map_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
 
-    config = RunConfig.from_yaml(write_run(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert config.calibration.gain == GainInfo(
         value=0.02795, stat_error=0.00035, model_error=0.0014, calibrator="MARS"
@@ -436,10 +430,10 @@ def test_calibration_gain_mapping_with_errors(tmp_path):
     ids=["negative", "not-a-gain", "unknown-key"],
 )
 def test_calibration_gain_invalid_raises(tmp_path, gain):
-    text = _run_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
+    text = _map_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
 
     with pytest.raises(ValidationError):
-        RunConfig.from_yaml(write_run(tmp_path, text))
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
 @pytest.mark.parametrize(
@@ -452,7 +446,7 @@ def test_calibration_gain_invalid_raises(tmp_path, gain):
     ],
 )
 def test_output_unit_accepted(tmp_path, unit, calibration):
-    config = RunConfig.from_yaml(write_run(tmp_path, _run_yaml(unit, calibration)))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, _map_yaml(unit, calibration)))
 
     assert config.output.unit == unit
 
@@ -475,217 +469,13 @@ def test_output_unit_accepted(tmp_path, unit, calibration):
 def test_output_unit_invalid_raises(tmp_path, unit, calibration, match):
     # The combinations are refused when the YAML file is read, not after the map.
     with pytest.raises(ValidationError, match=match):
-        RunConfig.from_yaml(write_run(tmp_path, _run_yaml(unit, calibration)))
+        MapConfig.from_yaml(write_map_yaml(tmp_path, _map_yaml(unit, calibration)))
 
 
 def test_calibration_gain_wrong_type_raises(tmp_path):
     # A list is neither a number, nor a string, nor a mapping: a ValidationError of
     # the field, not a TypeError from inside the conversion.
-    text = _run_yaml("mJy/beam", _CALIBRATION + "  gain: [0.028]\n")
+    text = _map_yaml("mJy/beam", _CALIBRATION + "  gain: [0.028]\n")
 
     with pytest.raises(ValidationError, match="must be a number in K/Jy"):
-        RunConfig.from_yaml(write_run(tmp_path, text))
-
-
-# -----------------------------------------------------------------------------
-# GainConfig (tolomeo gain)
-# -----------------------------------------------------------------------------
-
-
-def test_gain_config_defaults():
-    config = GainConfig(map="mars.fits", source={"body": "mars"})
-
-    assert config.map == Path("mars.fits")
-    assert config.source.body == "mars"
-    assert config.frequency == 90.0
-    assert config.mjd is None
-    assert config.fit == FitConfig(fwhm=12.0, radius=None)
-    assert config.output == GainOutputConfig(gain=None, overwrite=False)
-
-
-def test_gain_config_units():
-    # The keys with a dimension take a number in their implicit unit or a string with
-    # a unit, converted to it.
-    config = GainConfig(
-        map="mars.fits",
-        source={"body": "mars", "t_b": "0.2 kK", "t_b_error": "4000 mK"},
-        frequency="90000 MHz",
-        fit={"fwhm": "0.5 arcmin", "radius": "1 arcmin"},
-    )
-
-    assert config.frequency == pytest.approx(90.0)
-    assert config.source.t_b == pytest.approx(200.0)
-    assert config.source.t_b_error == pytest.approx(4.0)
-    assert config.fit.fwhm == pytest.approx(30.0)
-    assert config.fit.radius == pytest.approx(60.0)
-
-
-def test_source_config_flux_in_jansky():
-    assert SourceConfig(flux="2100 mJy", name="3C84").flux == pytest.approx(2.1)
-
-
-@pytest.mark.parametrize(
-    ("model", "fields"),
-    [
-        (SourceConfig, {"body": "mars", "tb": 200}),
-        (FitConfig, {"fwhm_guess": 12}),
-        (GainOutputConfig, {"path": "gain.yaml"}),
-        (GainConfig, {"map": "m.fits", "source": {"body": "mars"}, "freq": 90}),
-    ],
-)
-def test_gain_config_unknown_key_raises(model, fields):
-    # A typo in a key is an error, not ignored.
-    with pytest.raises(ValidationError):
-        model(**fields)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        {"body": "vulcan"},
-        {"body": "mars", "t_b": -10},
-        {"body": "mars", "t_b_error": -1},
-        {"flux": 0},
-        {"flux": "2 K"},
-    ],
-)
-def test_source_config_invalid_value_raises(source):
-    with pytest.raises(ValidationError):
-        SourceConfig(**source)
-
-
-@pytest.mark.parametrize("fit", [{"fwhm": 0}, {"radius": -5}])
-def test_fit_config_invalid_value_raises(fit):
-    with pytest.raises(ValidationError):
-        FitConfig(**fit)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        {"body": "mars"},
-        {"body": "uranus", "t_b": 120.0, "t_b_error": 1.0},
-        {"flux": 2.1},
-        {"flux": 2.1, "name": "3C84"},
-    ],
-)
-def test_source_config_valid(source):
-    assert SourceConfig(**source).model_dump(exclude_none=True) == source
-
-
-@pytest.mark.parametrize(
-    ("source", "match"),
-    [
-        ({}, "exactly one of `body`"),
-        ({"body": "mars", "flux": 2.1}, "exactly one of `body`"),
-        ({"flux": 2.1, "t_b": 200.0}, "brightness temperature of a planet"),
-        ({"flux": 2.1, "t_b_error": 1.0}, "brightness temperature of a planet"),
-        ({"body": "mars", "name": "MARS"}, "the name of a planet is `body`"),
-        ({"body": "mars", "diameter": 8.2}, "diameter of a planet comes from"),
-    ],
-)
-def test_source_config_wrong_kind_raises(source, match):
-    with pytest.raises(ValidationError, match=match):
-        SourceConfig(**source)
-
-
-# -----------------------------------------------------------------------------
-# GainConfig.from_yaml
-# -----------------------------------------------------------------------------
-
-_GAIN_YAML = """\
-map: maps/mars.fits
-source:
-  body: mars
-"""
-
-
-def _write_gain_yaml(folder, text=_GAIN_YAML):
-    path = folder / "gain.yaml"
-    path.write_text(text)
-    return path
-
-
-def test_gain_from_yaml_minimal(tmp_path):
-    # Only `map` and `source`: the relative path is resolved from the folder of the
-    # YAML file, and the rest takes the defaults.
-    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path))
-
-    assert config.map == (tmp_path / "maps" / "mars.fits").resolve()
-    assert config.source == SourceConfig(body="mars")
-    assert config.frequency == 90.0
-    assert config.output.gain is None
-
-
-def test_gain_from_yaml_full(tmp_path):
-    text = _GAIN_YAML + (
-        "  t_b: 200.5\n"
-        "  t_b_error: 4\n"
-        "frequency: 90 GHz\n"
-        "mjd: 60765.9201\n"
-        "fit:\n"
-        "  fwhm: 20 arcsec\n"
-        "  radius: 1 arcmin\n"
-        "output:\n"
-        "  gain: gains/mars.yaml\n"
-        "  overwrite: true\n"
-    )
-
-    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
-
-    assert config.source == SourceConfig(body="mars", t_b=200.5, t_b_error=4.0)
-    assert config.mjd == 60765.9201
-    assert config.fit == FitConfig(fwhm=20.0, radius=60.0)
-    assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
-    assert config.output.overwrite is True
-
-
-def test_gain_from_yaml_absolute_map(tmp_path):
-    absolute = tmp_path / "elsewhere" / "mars.fits"
-    text = f"map: {absolute}\nsource:\n  flux: 2.1\n  name: 3C84\n"
-
-    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
-
-    assert config.map == absolute.resolve()
-
-
-@pytest.mark.parametrize(
-    ("text", "match"),
-    [
-        ("", "is empty"),
-        ("source:\n  body: mars\n", "`map` is missing"),
-        (_GAIN_YAML + "freq: 90\n", "Extra inputs are not permitted"),
-        (_GAIN_YAML + "  tb: 200\n", "Extra inputs are not permitted"),
-        (_GAIN_YAML + "  flux: 2.1\n", "exactly one of `body`"),
-        ("map: mars.fits\n", "source"),
-    ],
-    ids=[
-        "empty",
-        "no-map",
-        "unknown-key",
-        "unknown-key-in-source",
-        "body-and-flux",
-        "no-source",
-    ],
-)
-def test_gain_from_yaml_invalid_raises(tmp_path, text, match):
-    with pytest.raises(ValueError, match=match):
-        GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
-
-
-def test_gain_from_yaml_missing_file_raises(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        GainConfig.from_yaml(tmp_path / "missing.yaml")
-
-
-def test_source_config_diameter_in_arcsec():
-    # An extended source of known flux: its diameter takes a unit, like the others.
-    source = SourceConfig(flux=2.1, name="EXT", diameter="0.25 arcmin")
-
-    assert source.diameter == pytest.approx(15.0)
-    assert SourceConfig(flux=2.1).diameter is None
-
-
-def test_source_config_negative_diameter_raises():
-    with pytest.raises(ValidationError):
-        SourceConfig(flux=2.1, diameter=-1.0)
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))

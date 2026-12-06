@@ -14,7 +14,7 @@ paths:
   `test_plot_*.py`.
 - Shared constants and helpers are in `tests/common.py`: `make_scan` (a synthetic raster with white noise),
   `with_signal`, `gaussian_source`, `pixelized_source`, `write_subscan`, `write_beammap`, `write_scan_dir`,
-  `write_skydip`, `write_run` and `RUN_YAML`. Use them before writing new ones. Each file starts with its imports and
+  `write_skydip`, `write_map_yaml` and `MAP_YAML`. Use them before writing new ones. Each file starts with its imports and
   its own constants, then one section per function under test.
 - The configuration is in `[tool.pytest]` of `pyproject.toml`: `strict = true` (parametrize ids must be unique, xfail
   is strict) and `filterwarnings = ["error"]`. A test that expects a warning wraps the call in `pytest.warns`; one that

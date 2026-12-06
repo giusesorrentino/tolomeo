@@ -18,7 +18,7 @@ def write_gain(
     overwrite: bool = False,
 ) -> None:
     """
-    Write an antenna gain to a YAML file, which ``tolomeo run`` can read.
+    Write an antenna gain to a YAML file, which ``tolomeo map`` can read.
 
     The file has two blocks:
 
@@ -26,7 +26,7 @@ def write_gain(
       ``model_error``, ``calibrator``, ``mjd``), read back by :func:`read_gain` as a
       :class:`~tolomeo.calibration.GainInfo`;
     * ``provenance``: where the gain comes from, for example the map, the fit and the
-      calibration of the map, for the checks of ``tolomeo run`` and for the people
+      calibration of the map, for the checks of ``tolomeo map`` and for the people
       who read the file. Only if ``provenance`` is given.
 
     Parameters

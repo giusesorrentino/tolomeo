@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from tests.common import RUN_YAML, write_calibrator_map, write_run
+from tests.common import MAP_YAML, write_calibrator_map, write_map_yaml
 from tolomeo._cli import main
 from tolomeo.calibration import planet_flux
 from tolomeo.io import read_gain
@@ -23,9 +23,9 @@ def restore_log_level():
 
 
 def test_main_writes_the_map(tmp_path, capsys):
-    path = write_run(tmp_path)
+    path = write_map_yaml(tmp_path)
 
-    code = main(["run", str(path)])
+    code = main(["map", str(path)])
 
     out, err = capsys.readouterr()
     assert code == 0
@@ -35,7 +35,7 @@ def test_main_writes_the_map(tmp_path, capsys):
 
 
 def test_main_quiet(tmp_path, capsys):
-    code = main(["run", "-q", str(write_run(tmp_path))])
+    code = main(["map", "-q", str(write_map_yaml(tmp_path))])
 
     out, _ = capsys.readouterr()
     assert code == 0
@@ -44,7 +44,7 @@ def test_main_quiet(tmp_path, capsys):
 
 def test_main_verbose(tmp_path, capsys):
     # `-v` adds the detailed messages, for example the time of every cleaning step.
-    code = main(["run", "-v", str(write_run(tmp_path))])
+    code = main(["map", "-v", str(write_map_yaml(tmp_path))])
 
     out, _ = capsys.readouterr()
     assert code == 0
@@ -52,7 +52,7 @@ def test_main_verbose(tmp_path, capsys):
 
 
 def test_main_invalid_configuration(tmp_path, capsys):
-    code = main(["run", str(write_run(tmp_path, ""))])
+    code = main(["map", str(write_map_yaml(tmp_path, ""))])
 
     _, err = capsys.readouterr()
     assert code == 2
@@ -62,7 +62,7 @@ def test_main_invalid_configuration(tmp_path, capsys):
 
 
 def test_main_missing_configuration(tmp_path, capsys):
-    code = main(["run", str(tmp_path / "missing.yaml")])
+    code = main(["map", str(tmp_path / "missing.yaml")])
 
     _, err = capsys.readouterr()
     assert code == 2
@@ -70,7 +70,7 @@ def test_main_missing_configuration(tmp_path, capsys):
 
 
 def test_main_verbose_shows_the_traceback(tmp_path, capsys):
-    code = main(["run", "-v", str(write_run(tmp_path, ""))])
+    code = main(["map", "-v", str(write_map_yaml(tmp_path, ""))])
 
     _, err = capsys.readouterr()
     assert code == 2
@@ -79,11 +79,11 @@ def test_main_verbose_shows_the_traceback(tmp_path, capsys):
 
 
 def test_main_failed_run(tmp_path, capsys):
-    path = write_run(tmp_path)
+    path = write_map_yaml(tmp_path)
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "map.fits").touch()
 
-    code = main(["run", str(path)])
+    code = main(["map", str(path)])
 
     _, err = capsys.readouterr()
     assert code == 1
@@ -95,9 +95,9 @@ def test_main_failed_run(tmp_path, capsys):
 def test_main_prints_warnings_on_one_line(tmp_path, capsys):
     # A filter without a window step warns: the warning is printed as
     # "WARNING: <message>", without the file and the line that issued it.
-    text = RUN_YAML + ("filtering:\n  steps:\n    - type: highpass\n      fc: 1\n")
+    text = MAP_YAML + ("filtering:\n  steps:\n    - type: highpass\n      fc: 1\n")
 
-    code = main(["run", str(write_run(tmp_path, text))])
+    code = main(["map", str(write_map_yaml(tmp_path, text))])
 
     _, err = capsys.readouterr()
     assert code == 0
@@ -107,7 +107,7 @@ def test_main_prints_warnings_on_one_line(tmp_path, capsys):
 
 def test_main_verbose_and_quiet_exclusive(tmp_path):
     with pytest.raises(SystemExit) as exc:
-        main(["run", "-v", "-q", str(tmp_path / "run.yaml")])
+        main(["map", "-v", "-q", str(tmp_path / "map.yaml")])
 
     assert exc.value.code == 2
 
@@ -127,7 +127,7 @@ def test_main_without_a_subcommand_exits(capsys):
 
 def test_main_unknown_subcommand_exits(tmp_path):
     with pytest.raises(SystemExit) as exc:
-        main(["map", str(tmp_path / "run.yaml")])
+        main(["run", str(tmp_path / "map.yaml")])  # the old name of `map`
 
     assert exc.value.code == 2
 
@@ -138,14 +138,14 @@ def test_main_help_lists_the_subcommands(capsys):
 
     out, _ = capsys.readouterr()
     assert exc.value.code == 0
-    assert "run" in out
+    assert "map" in out
     assert "gain" in out
 
 
 def test_main_options_go_after_the_subcommand(tmp_path):
     # -v and -q belong to the subcommands: before the name of one they are unknown.
     with pytest.raises(SystemExit) as exc:
-        main(["-q", "run", str(tmp_path / "run.yaml")])
+        main(["-q", "map", str(tmp_path / "map.yaml")])
 
     assert exc.value.code == 2
 

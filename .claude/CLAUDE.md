@@ -29,7 +29,9 @@ src/tolomeo/
   plotting/        plot_map, plot_psd, and the matplotlib style in resources/
   _signal/         private numerics: detrend, filters and their gain, common mode, splines
   _lib/            private helpers: units (pydantic aliases), messages (_warn), parallel, spectral
-  _cli/            the `tolomeo` command: config.py (RunConfig), runner.py (RunMapmaker), main.py
+  _cli/            the `tolomeo` command: main.py (parser, subcommands); map_config.py (MapConfig) and
+                   map_pipeline.py (MapPipeline) for `tolomeo map`; gain_config.py (GainConfig) and
+                   gain_pipeline.py (GainPipeline) for `tolomeo gain`; _yaml.py (helpers of both)
 tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers in common.py
 .tolomeo/          git-ignored work area: YAML configs, outputs, scratch scripts, notebooks
 ```
@@ -42,8 +44,10 @@ tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers i
 - `spin lint [path] [--fix]` runs `ruff check` and then `ruff format` on the path (default `src/tolomeo`), so it
   rewrites files.
 - `spin smoke` builds a wheel and an sdist and runs `tests/smoke_test.py` against each, in an isolated environment.
-- `tolomeo run run.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/config.py`). Exit code
+- `tolomeo map map.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/map_config.py`). Exit code
   0 if the map was written, 2 if the configuration cannot be read, 1 if the run fails.
+- `tolomeo gain gain.yaml [-v | -q]` measures the antenna gain on the map of a calibrator (keys in
+  `_cli/gain_config.py`), prints it and, with `output.gain`, writes it with `io.write_gain`. Same exit codes.
 - pre-commit runs the file hygiene hooks, zizmor, codespell (`--write-changes`), `ruff check --fix`, `ruff format`,
   mdformat and sp-repo-review. Commit messages follow Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`,
   `docs:`, `style:`, `chore:`.
@@ -56,7 +60,7 @@ out of the fits) → `calibration.antenna_temperature` (optional, with the respo
 `mapmaking.estimate_inverse_noise` (Welch inverse spectrum of every detector, then the filters and the
 marginalization) → `mapmaking.gls_map`: `_pointing_matrix`, the flagged and outside samples sent to a virtual pixel,
 `_normal_equations`, `_conjugate_gradient` → `MapResult` → `io.write_map`. `binned_map` averages the samples of every
-pixel, for checks. The command line runs the same chain in `_cli/runner.py`. Notation: `d = P m + n`,
+pixel, for checks. The command line runs the same chain in `_cli/map_pipeline.py`. Notation: `d = P m + n`,
 `A = Pᵀ N⁻¹ P`, `b = Pᵀ N⁻¹ d`.
 
 ## Conventions that must not drift

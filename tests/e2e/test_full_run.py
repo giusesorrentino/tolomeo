@@ -18,7 +18,7 @@ from tests.common import (
     make_scan,
     pixelized_source,
     with_signal,
-    write_run,
+    write_map_yaml,
     write_skydip,
 )
 from tolomeo._cli import main
@@ -29,7 +29,7 @@ RESPONSIVITY = -2.0  # raw units per kelvin
 T_ATM, TAU_ATM = 267.0, 0.16
 GEOMETRY = MapGeometry(nx=36, ny=30, pixel_size=10.0, center=(RA0, DEC0))
 
-RUN_YAML = f"""\
+MAP_YAML = f"""\
 scan:
   tod_dirs:
     - path: tod
@@ -79,15 +79,15 @@ def _write_observation(folder, text):
     skydip = 3.0 + RESPONSIVITY * t_sky[:, None] * np.ones(len(DETECTOR_IDS))
     write_skydip(cal_dir / "skydip.fits", el, skydip, DETECTOR_IDS)
 
-    return sky, write_run(folder, text, scan)
+    return sky, write_map_yaml(folder, text, scan)
 
 
 def test_full_run(tmp_path):
     # Verify that the command makes the map of the sky, in kelvin, and writes it with
     # the keywords of the run and the YAML file.
-    sky, config = _write_observation(tmp_path, RUN_YAML)
+    sky, config = _write_observation(tmp_path, MAP_YAML)
 
-    code = main(["run", str(config)])
+    code = main(["map", str(config)])
 
     assert code == 0
     with fits.open(tmp_path / "out" / "map.fits") as hdul:
@@ -103,7 +103,7 @@ def test_full_run(tmp_path):
         assert header["NDET"] == len(DETECTOR_IDS)
         assert header["OBJECT"] == "synthetic"
         assert header["TELESCOP"] == "SRT"
-        assert list(hdul["CONFIG"].data["LINE"]) == RUN_YAML.splitlines()
+        assert list(hdul["CONFIG"].data["LINE"]) == MAP_YAML.splitlines()
 
         image, hits = hdul["SCI"].data, hdul["HITS"].data
         observed = hits >= 5
@@ -113,12 +113,12 @@ def test_full_run(tmp_path):
 @pytest.mark.skipif(shutil.which("latex") is None, reason="the plot style needs LaTeX")
 def test_full_run_with_plot(tmp_path):
     # Verify that the image of the map is written when `output.plot` is set.
-    text = RUN_YAML.replace(
+    text = MAP_YAML.replace(
         "  path: out/map.fits\n", "  path: out/map.fits\n  plot: out/map.png\n"
     )
     _, config = _write_observation(tmp_path, text)
 
-    code = main(["run", str(config)])
+    code = main(["map", str(config)])
 
     assert code == 0
     assert (tmp_path / "out" / "map.png").stat().st_size > 0

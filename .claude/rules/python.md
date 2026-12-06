@@ -102,7 +102,7 @@ paths:
     stays the same at every pass, so that Python shows it once, and the numbers go to a `logger.debug` message;
   - progress and timings are `logger.info` on `logger = logging.getLogger(__name__)`, with the tag in the text
     (`[NOISE] ...`); details are `logger.debug`. The `tolomeo` logger shows INFO on stdout by default
-    (`tolomeo/__init__.py`); `tolomeo.debug()` and `tolomeo run -v` show DEBUG too, `tolomeo run -q` only the warnings;
+    (`tolomeo/__init__.py`); `tolomeo.debug()` and `tolomeo map -v` show DEBUG too, `tolomeo map -q` only the warnings;
   - `print` only for the messages of the command line itself (`error: ...`, `warning: ...` in `_cli/main.py`);
   - an error is an exception.
 - `read_scan` and `read_skydip` read the FITS files in a `ProcessPoolExecutor`: the function that runs in a worker must

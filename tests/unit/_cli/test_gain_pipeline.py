@@ -1,15 +1,15 @@
 import pytest
 
 from tests.common import write_calibrator_map
-from tolomeo._cli.config import GainConfig
-from tolomeo._cli.gain import RunGain
+from tolomeo._cli.gain_config import GainConfig
+from tolomeo._cli.gain_pipeline import GainPipeline
 from tolomeo._lib.gain import _gain_info
 from tolomeo.calibration import planet_flux
 from tolomeo.io import read_gain
 
 MJD = 60600.9
 GAIN = 0.03  # K/Jy
-# the keywords of a map of `tolomeo run` with a calibration section
+# the keywords of a map of `tolomeo map` with a calibration section
 CALIBRATED = {"CALIB": True, "TATM": 267.0, "TAUATM": 0.16, "OPACORR": True}
 
 
@@ -24,7 +24,7 @@ def test_run_gain_of_a_planet_with_the_mjd_of_the_map(tmp_path):
     path = _calibrator_fits(tmp_path / "uranus.fits", GAIN * flux, diameter)
     config = GainConfig(map=path, source={"body": "uranus"})
 
-    result = RunGain(config).run()
+    result = GainPipeline(config).run()
 
     assert abs(result.gain - GAIN) < 4 * result.gain_error
     assert result.mjd == MJD
@@ -37,7 +37,7 @@ def test_run_gain_mjd_of_the_yaml_replaces_the_one_of_the_map(tmp_path):
     path = _calibrator_fits(tmp_path / "uranus.fits", GAIN * flux, diameter, mjd=None)
     config = GainConfig(map=path, source={"body": "uranus"}, mjd=MJD)
 
-    result = RunGain(config).run()
+    result = GainPipeline(config).run()
 
     assert result.mjd == MJD
     assert abs(result.gain - GAIN) < 4 * result.gain_error
@@ -49,7 +49,7 @@ def test_run_gain_of_a_planet_without_mjd_raises(tmp_path):
     config = GainConfig(map=path, source={"body": "uranus"})
 
     with pytest.raises(ValueError, match="has no MJD-OBS"):
-        RunGain(config).run()
+        GainPipeline(config).run()
 
 
 @pytest.mark.parametrize("diameter", [None, 6.0])
@@ -65,7 +65,7 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
         source["diameter"] = diameter
     config = GainConfig(map=path, source=source)
 
-    result = RunGain(config).run()
+    result = GainPipeline(config).run()
 
     assert abs(result.gain - GAIN) < 4 * result.gain_error
     assert result.diameter == (0.0 if diameter is None else diameter)
@@ -91,7 +91,7 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     output = tmp_path / "gain.yaml"
     config = _uranus(tmp_path, output={"gain": output})
 
-    result = RunGain(config).run()
+    result = GainPipeline(config).run()
 
     gain, provenance = read_gain(output)
     assert gain == _gain_info(result)
@@ -116,11 +116,11 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
 
 
 def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
-    # A map of `tolomeo run` with the skydips: its calibration goes with the gain.
+    # A map of `tolomeo map` with the skydips: its calibration goes with the gain.
     output = tmp_path / "gain.yaml"
     config = _uranus(tmp_path, header=CALIBRATED, output={"gain": output})
 
-    RunGain(config).run()
+    GainPipeline(config).run()
 
     _, provenance = read_gain(output)
     assert provenance["calibration"] == {
@@ -131,12 +131,12 @@ def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
 
 
 def test_run_gain_without_the_calibration_of_the_map(tmp_path):
-    # A map in K written without `tolomeo run` (from a notebook): its calibration is
+    # A map in K written without `tolomeo map` (from a notebook): its calibration is
     # not known, and there is no block rather than a block of None.
     output = tmp_path / "gain.yaml"
     config = _uranus(tmp_path, output={"gain": output})
 
-    RunGain(config).run()
+    GainPipeline(config).run()
 
     assert "calibration" not in read_gain(output)[1]
 
@@ -144,7 +144,7 @@ def test_run_gain_without_the_calibration_of_the_map(tmp_path):
 def test_run_gain_without_output_writes_nothing(tmp_path):
     config = _uranus(tmp_path)
 
-    RunGain(config).run()
+    GainPipeline(config).run()
 
     assert sorted(path.name for path in tmp_path.iterdir()) == ["uranus.fits"]
 
@@ -161,7 +161,7 @@ def test_run_gain_existing_file_stops_before_reading_the_map(tmp_path):
     )
 
     with pytest.raises(FileExistsError, match="already exists"):
-        RunGain(config).run()
+        GainPipeline(config).run()
 
     assert output.read_text() == "old\n"
 
@@ -171,6 +171,6 @@ def test_run_gain_overwrites_when_asked(tmp_path):
     output.write_text("old\n")
     config = _uranus(tmp_path, output={"gain": output, "overwrite": True})
 
-    result = RunGain(config).run()
+    result = GainPipeline(config).run()
 
     assert read_gain(output)[0] == _gain_info(result)

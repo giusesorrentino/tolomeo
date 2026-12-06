@@ -15,23 +15,23 @@ from ..masks._masks import RadiusMask
 from ..plotting import plot_map
 from ..processing import process_tod
 from ..tod import Scan
-from .config import RunConfig
+from .map_config import MapConfig
 
 logger = logging.getLogger(__name__)
 
 
-class RunMapmaker:
+class MapPipeline:
     """
-    Run the whole pipeline of a ``RunConfig``.
+    Run the whole pipeline of a ``MapConfig``.
 
-    ``RunConfig.from_yaml`` has already read the scan (``read_scan``) and built the
+    ``MapConfig.from_yaml`` has already read the scan (``read_scan``) and built the
     geometry (``MapGeometry``), so they are ``config.scan`` and ``config.geometry``. The
     steps of the run are methods, one per stage of ``process_tod ->
     estimate_inverse_noise -> gls_map -> write_map``, so that each one can be called (and
     tested) alone.
     """
 
-    def __init__(self, config: RunConfig) -> None:
+    def __init__(self, config: MapConfig) -> None:
         self.config = config
 
     def run(self) -> MapResult:
