@@ -42,7 +42,7 @@ tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers i
 - `spin lint [path] [--fix]` runs `ruff check` and then `ruff format` on the path (default `src/tolomeo`), so it
   rewrites files.
 - `spin smoke` builds a wheel and an sdist and runs `tests/smoke_test.py` against each, in an isolated environment.
-- `tolomeo run.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/config.py`). Exit code
+- `tolomeo run run.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/config.py`). Exit code
   0 if the map was written, 2 if the configuration cannot be read, 1 if the run fails.
 - pre-commit runs the file hygiene hooks, zizmor, codespell (`--write-changes`), `ruff check --fix`, `ruff format`,
   mdformat and sp-repo-review. Commit messages follow Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`,

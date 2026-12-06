@@ -1,3 +1,5 @@
+"""Write a map to FITS, and read it back."""
+
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 

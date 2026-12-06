@@ -110,8 +110,16 @@ from numpy import deg2rad
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .._lib.gain import GainInfo, _gain_info
-from .._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
-from .._typing import ResidualNorm, Solver
+from .._lib.units import (
+    Arcsec,
+    GHz,
+    Jansky,
+    Kelvin,
+    _conversion_factor,
+    _is_flux_per_beam,
+    _to_unit,
+)
+from .._typing import ResidualNorm, SolarSystemBody, Solver
 from ..io import read_scan
 from ..io._map import check_fits_suffix
 from ..map import MapGeometry
@@ -593,3 +601,221 @@ class RunConfig(BaseModel):
             output=output,
             yaml_text=yaml_text,
         )
+
+
+# -----------------------------------------------------------------------------
+# tolomeo gain
+# -----------------------------------------------------------------------------
+
+
+class SourceConfig(BaseModel):
+    """
+    The calibrator of ``tolomeo gain``: a planet or a source of known flux density.
+
+    Exactly one of ``body`` and ``flux`` is given.
+
+    Attributes
+    ----------
+    body : str, optional
+        A body of the Solar System (``"mars"``, ``"uranus"``, ...): its flux density
+        and diameter come from its ephemeris and its brightness temperature, as in
+        :func:`~tolomeo.calibration.planet_gain`. Defaults to ``None``.
+    t_b : float, optional
+        Brightness temperature of ``body``: averaged on the disc, absolute and
+        thermodynamic. A number is in kelvin; ``"200 K"`` or an
+        :class:`~astropy.units.Quantity` is converted to kelvin. Defaults to ``None``:
+        the model of :func:`~tolomeo.calibration.brightness_temperature` (for Mars
+        the model of Lellouch & Amri is better, see there).
+    t_b_error : float, optional
+        Error of ``t_b``, in kelvin. Defaults to ``None``: the error of the model.
+    flux : float, optional
+        Total flux density of a source of known flux. A number is in Jy;
+        ``"2100 mJy"`` is converted to Jy. Defaults to ``None``.
+    diameter : float, optional
+        Diameter of the source of ``flux``, modelled as a uniform disc, as in
+        :func:`~tolomeo.calibration.antenna_gain`. A number is in arcsec. Defaults to
+        ``None``: a point source. The disc is a model: for a source as wide as the
+        beam with another profile (a Gaussian, a shell) the gain can be wrong by some
+        percent. For a planet the diameter comes from the ephemeris, so it is not
+        given with ``body``.
+    name : str, optional
+        Name of the source of ``flux``, written as the calibrator of the gain; for a
+        planet the calibrator is ``body``. Defaults to ``None``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: SolarSystemBody | None = None
+    t_b: Kelvin | None = Field(default=None, gt=0)
+    t_b_error: Kelvin | None = Field(default=None, ge=0)
+    flux: Jansky | None = Field(default=None, gt=0)
+    diameter: Arcsec | None = Field(default=None, ge=0)
+    name: str | None = None
+
+    @model_validator(mode="after")
+    def _body_or_flux(self) -> Self:
+        """
+        Refuse a source that is not one of the two kinds.
+
+        * Neither ``body`` nor ``flux``, or both: exactly one is needed.
+        * ``t_b`` or ``t_b_error`` without ``body``: they belong to a planet.
+        * ``name`` with ``body``: the name of a planet is ``body``.
+        * ``diameter`` with ``body``: the diameter of a planet comes from its
+          ephemeris.
+
+        Raises
+        ------
+        ValueError
+            For each of these combinations, with what to change in the YAML file.
+        """
+        if (self.body is None) == (self.flux is None):
+            raise ValueError(
+                "`source` needs exactly one of `body` (a planet) and `flux` (a source "
+                "of known flux density)."
+            )
+        if (
+            (self.t_b is not None) or (self.t_b_error is not None)
+        ) and self.body is None:
+            raise ValueError(
+                "`t_b` and `t_b_error` are the brightness temperature of a planet: "
+                "give them with `body`, not with `flux`."
+            )
+        if self.name is not None and self.body is not None:
+            raise ValueError(
+                "`name` is the name of a source of `flux`: the name of a planet is "
+                "`body`."
+            )
+        if self.diameter is not None and self.body is not None:
+            raise ValueError(
+                "`diameter` is the size of a source of `flux`: the diameter of a "
+                "planet comes from its ephemeris."
+            )
+        return self
+
+
+class FitConfig(BaseModel):
+    """
+    Options of the fit of the map of the calibrator (``fwhm`` and ``fit_radius`` of
+    :func:`~tolomeo.calibration.antenna_gain`).
+
+    Attributes
+    ----------
+    fwhm : float
+        Expected FWHM of the beam, the starting point of the fit; the fitted ones
+        must stay between 0.4 and 2.5 times it. A number is in arcsec;
+        ``"0.3 arcmin"`` is converted to arcsec. Defaults to ``12``.
+    radius : float, optional
+        Half side of the square of the map in the fit. A number is in arcsec.
+        Defaults to ``None``: half the diameter of the source plus three times
+        ``fwhm``, which holds the source and its beam.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fwhm: Arcsec = Field(default=12.0, gt=0)
+    radius: Arcsec | None = Field(default=None, gt=0)
+
+
+class GainOutputConfig(BaseModel):
+    """
+    Where the results of ``tolomeo gain`` go.
+
+    Attributes
+    ----------
+    gain : :class:`~pathlib.Path`, optional
+        YAML file with the gain and where it comes from, which ``tolomeo run`` can
+        read. Defaults to ``None``: the gain is only printed.
+    overwrite : bool
+        Replace ``gain`` if it exists. Defaults to ``False``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gain: Path | None = None
+    overwrite: bool = False
+
+
+class GainConfig(BaseModel):
+    """
+    The whole YAML file of ``tolomeo gain``: the antenna gain from the map of a
+    calibrator.
+
+    Attributes
+    ----------
+    map : :class:`~pathlib.Path`
+        FITS map of the calibrator in a temperature, as written by ``tolomeo run``
+        with a ``calibration`` section.
+    source : SourceConfig
+        The calibrator.
+    frequency : float
+        Frequency of the observation, for the flux density of a planet. A number is
+        in GHz; ``"90 GHz"`` or an :class:`~astropy.units.Quantity` is converted to
+        GHz. Defaults to ``90``.
+    mjd : float, optional
+        Modified Julian date of the observation, for the ephemeris of a planet.
+        Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its
+        header), the MJD of its first sample.
+    fit : FitConfig
+        Options of the fit. Defaults to those of :class:`FitConfig`.
+    output : GainOutputConfig
+        Where the results go. Defaults to those of :class:`GainOutputConfig`: the
+        gain is only printed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    map: Path
+    source: SourceConfig
+    frequency: GHz = Field(default=90.0, gt=0)
+    mjd: float | None = None
+    fit: FitConfig = Field(default_factory=FitConfig)
+    output: GainOutputConfig = Field(default_factory=GainOutputConfig)
+
+    @classmethod
+    def from_yaml(cls: type[GainConfig], path: str | Path) -> GainConfig:
+        """
+        Read the YAML file of ``tolomeo gain``.
+
+        A relative path in the file (``map`` and ``output.gain``) is resolved from the
+        folder of the YAML file, not from the directory where ``tolomeo`` is launched,
+        as in :meth:`RunConfig.from_yaml`. An unknown key is an error, at every level,
+        because every model has ``extra="forbid"``.
+
+        Parameters
+        ----------
+        path : str or :class:`~pathlib.Path`
+            The YAML file.
+
+        Returns
+        -------
+        GainConfig
+            The validated configuration.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``path`` does not exist.
+        ValueError
+            If the file is empty, if ``map`` is missing, or if a key or a value is not
+            valid (a :class:`~pydantic.ValidationError` is a ``ValueError``).
+        yaml.YAMLError
+            If the file is not valid YAML.
+        """
+        YAML_FOLDER = Path(path).expanduser().resolve().parent
+
+        with open(path) as yaml_file:
+            raw = yaml.safe_load(yaml_file)
+        if raw is None:
+            raise ValueError(
+                f"{path} is empty: it needs at least the `map` and `source` sections."
+            )
+
+        raw["map"] = _resolve(_required(raw, "map", "map", path), YAML_FOLDER)
+
+        # `output` is optional, and so is the file of the gain in it
+        if raw.get("output"):
+            raw_output = raw["output"]
+            if raw_output.get("gain"):
+                raw_output["gain"] = _resolve(raw_output["gain"], YAML_FOLDER)
+
+        return cls(**raw)

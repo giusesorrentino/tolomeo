@@ -87,7 +87,7 @@ def test_full_run(tmp_path):
     # the keywords of the run and the YAML file.
     sky, config = _write_observation(tmp_path, RUN_YAML)
 
-    code = main([str(config)])
+    code = main(["run", str(config)])
 
     assert code == 0
     with fits.open(tmp_path / "out" / "map.fits") as hdul:
@@ -118,7 +118,7 @@ def test_full_run_with_plot(tmp_path):
     )
     _, config = _write_observation(tmp_path, text)
 
-    code = main([str(config)])
+    code = main(["run", str(config)])
 
     assert code == 0
     assert (tmp_path / "out" / "map.png").stat().st_size > 0

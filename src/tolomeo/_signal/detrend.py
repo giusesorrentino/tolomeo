@@ -18,12 +18,12 @@ logger = logging.getLogger(__name__)
 _SKIPPED = (
     "Some baseline or spline fits were skipped: in some subscans a detector has "
     "fewer background samples than coefficients, and nothing was subtracted there. "
-    "tolomeo.debug() (or `tolomeo -v`) shows the numbers."
+    "tolomeo.debug() (or `tolomeo run -v`) shows the numbers."
 )
 _DEFICIENT = (
     "Some baseline or spline fits are not fully constrained by the background "
     "samples: the coefficients with no data were set to 0. tolomeo.debug() (or "
-    "`tolomeo -v`) shows the numbers."
+    "`tolomeo run -v`) shows the numbers."
 )
 
 # largest condition number of the normal equations of a fit with one mask per detector:

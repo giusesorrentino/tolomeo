@@ -2,8 +2,10 @@ import logging
 
 import pytest
 
-from tests.common import RUN_YAML, write_run
+from tests.common import RUN_YAML, write_calibrator_map, write_run
 from tolomeo._cli import main
+from tolomeo.calibration import planet_flux
+from tolomeo.io import read_gain
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +25,7 @@ def restore_log_level():
 def test_main_writes_the_map(tmp_path, capsys):
     path = write_run(tmp_path)
 
-    code = main([str(path)])
+    code = main(["run", str(path)])
 
     out, err = capsys.readouterr()
     assert code == 0
@@ -33,7 +35,7 @@ def test_main_writes_the_map(tmp_path, capsys):
 
 
 def test_main_quiet(tmp_path, capsys):
-    code = main(["-q", str(write_run(tmp_path))])
+    code = main(["run", "-q", str(write_run(tmp_path))])
 
     out, _ = capsys.readouterr()
     assert code == 0
@@ -42,7 +44,7 @@ def test_main_quiet(tmp_path, capsys):
 
 def test_main_verbose(tmp_path, capsys):
     # `-v` adds the detailed messages, for example the time of every cleaning step.
-    code = main(["-v", str(write_run(tmp_path))])
+    code = main(["run", "-v", str(write_run(tmp_path))])
 
     out, _ = capsys.readouterr()
     assert code == 0
@@ -50,30 +52,30 @@ def test_main_verbose(tmp_path, capsys):
 
 
 def test_main_invalid_configuration(tmp_path, capsys):
-    code = main([str(write_run(tmp_path, ""))])
+    code = main(["run", str(write_run(tmp_path, ""))])
 
     _, err = capsys.readouterr()
     assert code == 2
-    assert err.startswith("error: ")
+    assert err.startswith("ERROR: ")
     assert "is empty" in err
     assert "Traceback" not in err
 
 
 def test_main_missing_configuration(tmp_path, capsys):
-    code = main([str(tmp_path / "missing.yaml")])
+    code = main(["run", str(tmp_path / "missing.yaml")])
 
     _, err = capsys.readouterr()
     assert code == 2
-    assert err.startswith("error: ")
+    assert err.startswith("ERROR: ")
 
 
 def test_main_verbose_shows_the_traceback(tmp_path, capsys):
-    code = main(["-v", str(write_run(tmp_path, ""))])
+    code = main(["run", "-v", str(write_run(tmp_path, ""))])
 
     _, err = capsys.readouterr()
     assert code == 2
     assert "Traceback" in err
-    assert err.rstrip().splitlines()[-1].startswith("error: ")
+    assert err.rstrip().splitlines()[-1].startswith("ERROR: ")
 
 
 def test_main_failed_run(tmp_path, capsys):
@@ -81,30 +83,124 @@ def test_main_failed_run(tmp_path, capsys):
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "map.fits").touch()
 
-    code = main([str(path)])
+    code = main(["run", str(path)])
 
     _, err = capsys.readouterr()
     assert code == 1
-    assert "error: " in err
+    assert "ERROR: " in err
     assert "already exists" in err
 
 
 @pytest.mark.filterwarnings("always")
 def test_main_prints_warnings_on_one_line(tmp_path, capsys):
     # A filter without a window step warns: the warning is printed as
-    # "warning: <message>", without the file and the line that issued it.
+    # "WARNING: <message>", without the file and the line that issued it.
     text = RUN_YAML + ("filtering:\n  steps:\n    - type: highpass\n      fc: 1\n")
 
-    code = main([str(write_run(tmp_path, text))])
+    code = main(["run", str(write_run(tmp_path, text))])
 
     _, err = capsys.readouterr()
     assert code == 0
-    assert "warning: Filtering without windowing" in err
+    assert "WARNING: Filtering without windowing" in err
     assert ".py" not in err
 
 
 def test_main_verbose_and_quiet_exclusive(tmp_path):
     with pytest.raises(SystemExit) as exc:
-        main(["-v", "-q", str(tmp_path / "run.yaml")])
+        main(["run", "-v", "-q", str(tmp_path / "run.yaml")])
 
     assert exc.value.code == 2
+
+
+# -----------------------------------------------------------------------------
+# subcommands
+# -----------------------------------------------------------------------------
+
+
+def test_main_without_a_subcommand_exits(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main([])
+
+    assert exc.value.code == 2
+    assert "required" in capsys.readouterr().err
+
+
+def test_main_unknown_subcommand_exits(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main(["map", str(tmp_path / "run.yaml")])
+
+    assert exc.value.code == 2
+
+
+def test_main_help_lists_the_subcommands(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["-h"])
+
+    out, _ = capsys.readouterr()
+    assert exc.value.code == 0
+    assert "run" in out
+    assert "gain" in out
+
+
+def test_main_options_go_after_the_subcommand(tmp_path):
+    # -v and -q belong to the subcommands: before the name of one they are unknown.
+    with pytest.raises(SystemExit) as exc:
+        main(["-q", "run", str(tmp_path / "run.yaml")])
+
+    assert exc.value.code == 2
+
+
+def _gain_yaml(folder, output=True):
+    """A calibrator map of Uranus and the YAML file of `tolomeo gain` for it."""
+    flux, diameter = planet_flux("uranus", 60600.9)
+    write_calibrator_map(folder / "uranus.fits", 0.03 * flux, diameter)
+    text = "map: uranus.fits\nsource:\n  body: uranus\n"
+    if output:
+        text += "output:\n  gain: gain.yaml\n"
+    path = folder / "gain_run.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_main_gain_prints_and_writes_the_gain(tmp_path, capsys):
+    code = main(["gain", str(_gain_yaml(tmp_path))])
+
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "Gain:" in out  # the summary of AntennaGain
+    assert err == ""
+    gain, _ = read_gain(tmp_path / "gain.yaml")
+    assert gain.calibrator == "uranus"
+
+
+def test_main_gain_invalid_configuration(tmp_path, capsys):
+    path = tmp_path / "gain_run.yaml"
+    path.write_text("")
+
+    code = main(["gain", str(path)])
+
+    _, err = capsys.readouterr()
+    assert code == 2
+    assert err.startswith("ERROR: ")
+
+
+def test_main_gain_existing_output_fails(tmp_path, capsys):
+    path = _gain_yaml(tmp_path)
+    (tmp_path / "gain.yaml").write_text("old\n")
+
+    code = main(["gain", str(path)])
+
+    _, err = capsys.readouterr()
+    assert code == 1
+    assert "already exists" in err
+
+
+def test_main_gain_missing_map_fails(tmp_path, capsys):
+    path = _gain_yaml(tmp_path, output=False)
+    (tmp_path / "uranus.fits").unlink()
+
+    code = main(["gain", str(path)])
+
+    _, err = capsys.readouterr()
+    assert code == 1
+    assert err.startswith("ERROR: ")

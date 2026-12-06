@@ -3,8 +3,11 @@ from itertools import pairwise
 import numpy as np
 from astropy.io import fits
 
+from tolomeo.calibration._planetary import _model_map
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
+from tolomeo.io import write_map
+from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.tod import Scan, TimeOrderedData
 
@@ -322,4 +325,34 @@ def write_run(folder, text=RUN_YAML, scan=None):
     write_scan_dir(folder, make_scan() if scan is None else scan)
     path = folder / "run.yaml"
     path.write_text(text)
+    return path
+
+
+def write_calibrator_map(
+    path, amplitude, diameter, mjd=60600.9, header=None, pixel=2.0, n=64, noise=0.005
+):
+    """
+    Write the FITS map, in K, of a calibrator: a disc of ``diameter`` arcsec and
+    amplitude ``amplitude`` (before the beam) at the centre, in a round beam of 12
+    arcsec, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with white noise of
+    rms ``noise``. ``header`` holds more keywords, as the ones of ``tolomeo run``.
+    """
+    freqs = np.fft.fftfreq(n, d=pixel)
+    kx, ky = np.meshgrid(freqs, freqs)
+    params = [amplitude, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0]
+    rng = np.random.default_rng(1)
+    image = _model_map(params, kx, ky, diameter, pixel)
+    image = image + noise * rng.standard_normal((n, n))
+    result = MapResult(
+        image=image,
+        hits=np.full((n, n), 100, dtype=np.int64),
+        n_iter=1,
+        residual=0.0,
+        geometry=MapGeometry(nx=n, ny=n, pixel_size=pixel, center=(0.0, 0.0)),
+        solver="cg",
+        weights=np.full((n, n), noise**-2),
+        unit="K",
+        mjd=mjd,
+    )
+    write_map(result, path, extra_header=header)
     return path
