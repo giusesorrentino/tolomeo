@@ -9,11 +9,26 @@ from tolomeo.calibration import (
     planet_flux,
     planet_gain,
 )
-from tolomeo.calibration._planetary import _model_map, _planck
+from tolomeo.calibration._planetary import _FWHM2SIGMA, _model_map, _planck
 from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 
 MJD = 60600.9
+
+
+def _params(
+    amplitude,
+    x0=0.0,
+    y0=0.0,
+    fwhm_x=12.0,
+    fwhm_y=12.0,
+    phi=0.0,
+    offset=0.0,
+    eta=0.0,
+    rho=3.0,
+):
+    """Parameters of _model_map by name: a round beam of 12 arcsec without halo."""
+    return [amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho]
 
 
 def _grid(n, pixel):
@@ -101,7 +116,7 @@ def test_model_map_of_a_point_source_peaks_at_its_amplitude():
     # pixel [n // 2, n // 2].
     kx, ky = _grid(400, 0.25)
 
-    image = _model_map([2.0, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], kx, ky, 0.0, 0.25)
+    image = _model_map(_params(2.0), kx, ky, 0.0, 0.25)
 
     assert image.max() == pytest.approx(2.0, rel=1e-3)
     assert np.unravel_index(image.argmax(), image.shape) == (200, 200)
@@ -114,7 +129,7 @@ def test_model_map_of_a_disc_is_diluted(diameter):
     kx, ky = _grid(400, 0.25)
     x = np.log(2) * (diameter / 12.0) ** 2
 
-    image = _model_map([1.0, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], kx, ky, diameter, 0.25)
+    image = _model_map(_params(1.0), kx, ky, diameter, 0.25)
 
     assert image[200, 200] == pytest.approx((1 - np.exp(-x)) / x, rel=2e-3)
 
@@ -124,9 +139,34 @@ def test_model_map_pixels_lower_the_peak():
     # Gaussian averaged over the pixel, 0.950 of A.
     kx, ky = _grid(64, 4.0)
 
-    image = _model_map([1.0, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], kx, ky, 0.0, 4.0)
+    image = _model_map(_params(1.0), kx, ky, 0.0, 4.0)
 
     assert image[32, 32] == pytest.approx(0.950, abs=0.002)
+
+
+def test_model_map_with_a_halo_peaks_at_its_amplitude():
+    # The core and the halo add to 1 at the centre: the peak of a point source is A
+    # whatever the height of the halo.
+    kx, ky = _grid(400, 0.25)
+
+    image = _model_map(_params(2.0, eta=0.1, rho=4.0), kx, ky, 0.0, 0.25)
+
+    assert image[200, 200] == pytest.approx(2.0, rel=1e-3)
+
+
+def test_model_map_sums_to_the_solid_angle_of_the_beam():
+    # A point source of A = 1 sums to the solid angle of the beam,
+    # 2 pi [(1 - eta) sx sy + eta sh^2] with sh = rho sqrt(sx sy). The halo, 5% of the
+    # peak but four times wider, carries almost half of it.
+    pixel, eta, rho = 1.0, 0.05, 4.0
+    sx, sy = 13.0 * _FWHM2SIGMA, 11.0 * _FWHM2SIGMA
+    solid_angle = 2 * np.pi * ((1 - eta) * sx * sy + eta * rho**2 * sx * sy)
+    kx, ky = _grid(256, pixel)
+
+    params = _params(1.0, fwhm_x=13.0, fwhm_y=11.0, eta=eta, rho=rho)
+    image = _model_map(params, kx, ky, 0.0, pixel)
+
+    assert image.sum() * pixel**2 == pytest.approx(solid_angle, rel=1e-9)
 
 
 # -----------------------------------------------------------------------------
@@ -139,7 +179,7 @@ def test_antenna_gain_recovers_a_synthetic_map():
     # gain, the beam and the position. The origin of the model is the centre of the
     # pixel [32, 32], 1 arcsec from the centre of the map along both axes.
     gain, flux, diameter = 0.03, 50.0, 6.0
-    image = _synthetic([gain * flux, 1.5, -1.0, 13.0, 11.0, 0.3, 0.2], diameter)
+    image = _synthetic(_params(gain * flux, 1.5, -1.0, 13.0, 11.0, 0.3, 0.2), diameter)
 
     result = antenna_gain(_binned_map(image, 2.0, 0.005), flux, diameter)
 
@@ -154,11 +194,12 @@ def test_antenna_gain_recovers_a_synthetic_map():
     assert result.offset == pytest.approx(0.2, abs=0.005)
     assert result.chi2_red == pytest.approx(1.0, abs=0.15)
     assert 0 < result.dilution < 1
+    assert result.halo_height == pytest.approx(0.0, abs=0.01)
 
 
 def test_antenna_gain_names_the_major_axis():
     # The same beam as fitted with the axes swapped: the major one is reported.
-    image = _synthetic([1.0, 0.0, 0.0, 10.0, 14.0, 0.0, 0.0], 0.0)
+    image = _synthetic(_params(1.0, fwhm_x=10.0, fwhm_y=14.0), 0.0)
 
     result = antenna_gain(_binned_map(image, 2.0, 0.005), 30.0)
 
@@ -167,9 +208,44 @@ def test_antenna_gain_names_the_major_axis():
     assert abs(abs(result.angle) - np.pi / 2) < 0.02
 
 
+def test_antenna_gain_recovers_a_halo():
+    # A point source in a core of 13 x 11 arcsec under a halo 8% of the peak and 3.5
+    # times wider: the fit returns the gain, the core and the halo.
+    gain, flux = 0.03, 50.0
+    params = _params(gain * flux, fwhm_x=13.0, fwhm_y=11.0, phi=0.3, eta=0.08, rho=3.5)
+    image = _synthetic(params, 0.0)
+
+    result = antenna_gain(_binned_map(image, 2.0, 0.005), flux)
+
+    assert abs(result.gain - gain) < 4 * result.gain_error
+    assert result.fwhm_major == pytest.approx(13.0, abs=0.2)
+    assert result.fwhm_minor == pytest.approx(11.0, abs=0.2)
+    assert result.halo_height == pytest.approx(0.08, abs=0.005)
+    assert result.halo_fwhm == pytest.approx(3.5 * np.sqrt(13.0 * 11.0), rel=0.03)
+    assert "Halo:" in str(result)
+
+
+def test_antenna_gain_without_room_for_a_halo_raises():
+    # A square of 16 arcsec from the centre holds no halo 1.5 times wider than a
+    # beam of 12 arcsec.
+    image = _synthetic(_params(1.0), 0.0)
+
+    with pytest.raises(ValueError, match="no room for a halo"):
+        antenna_gain(_binned_map(image, 2.0, 0.005), 10.0, fit_radius=16.0)
+
+
+def test_antenna_gain_with_a_halo_wider_than_the_square_raises():
+    # A halo 8 times wider than the core in a square of 40 arcsec, which holds one
+    # at most 3.3 times wider: the fit stops at the edge, where the halo is a level.
+    image = _synthetic(_params(1.0, eta=0.1, rho=8.0), 0.0, n=128)
+
+    with pytest.raises(ValueError, match="as wide as the fit window"):
+        antenna_gain(_binned_map(image, 2.0, 0.005), 10.0, fit_radius=40.0)
+
+
 def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
     gain, flux = 0.03, 20.0
-    image = 1000 * _synthetic([gain * flux, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], 0.0)
+    image = 1000 * _synthetic(_params(gain * flux), 0.0)
     hits = np.full(image.shape, 100, dtype=np.int64)
     sky_map = MapResult(
         image=image,
@@ -188,7 +264,7 @@ def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
 
 
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
-    image = _synthetic([1.0, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], 0.0)
+    image = _synthetic(_params(1.0), 0.0)
     sky_map = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
@@ -215,7 +291,7 @@ def test_planet_gain_of_a_synthetic_uranus():
     # and the 0.83% error of its model.
     gain = 0.03
     flux, diameter = planet_flux("uranus", MJD)
-    image = _synthetic([gain * flux, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0], diameter)
+    image = _synthetic(_params(gain * flux), diameter)
 
     result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD)
 

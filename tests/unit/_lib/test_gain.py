@@ -18,6 +18,8 @@ def _antenna_gain(**kwargs):
         "fwhm_major": 12.5,
         "fwhm_minor": 11.8,
         "angle": 0.0,
+        "halo_height": 0.05,
+        "halo_fwhm": 40.0,
         "x0": 0.0,
         "y0": 0.0,
         "offset": 0.0,

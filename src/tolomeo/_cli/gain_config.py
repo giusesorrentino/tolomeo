@@ -131,13 +131,14 @@ class FitConfig(BaseModel):
     Attributes
     ----------
     fwhm : float
-        Expected FWHM of the beam, the starting point of the fit; the fitted ones
-        must stay between 0.4 and 2.5 times it. A number is in arcsec;
+        Expected FWHM of the core of the beam, the starting point of the fit; the
+        fitted ones must stay between 0.4 and 2.5 times it. A number is in arcsec;
         ``"0.3 arcmin"`` is converted to arcsec. Defaults to ``12``.
     radius : float, optional
         Half side of the square of the map in the fit. A number is in arcsec.
-        Defaults to ``None``: half the diameter of the source plus three times
-        ``fwhm``, which holds the source and its beam.
+        Defaults to ``None``: half the diameter of the source plus five times
+        ``fwhm``, which holds the source, its beam and a halo up to five times wider
+        than ``fwhm``.
     """
 
     model_config = ConfigDict(extra="forbid")

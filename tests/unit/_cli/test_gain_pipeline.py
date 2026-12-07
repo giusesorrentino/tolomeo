@@ -108,6 +108,8 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
         "fwhm_major": result.fwhm_major,
         "fwhm_minor": result.fwhm_minor,
         "angle": result.angle,
+        "halo_height": result.halo_height,
+        "halo_fwhm": result.halo_fwhm,
         "x0": result.x0,
         "y0": result.y0,
         "chi2_red": result.chi2_red,

@@ -125,6 +125,8 @@ class GainPipeline:
                         "fwhm_major",
                         "fwhm_minor",
                         "angle",
+                        "halo_height",
+                        "halo_fwhm",
                         "x0",
                         "y0",
                         "dilution",

@@ -334,12 +334,12 @@ def write_calibrator_map(
     """
     Write the FITS map, in K, of a calibrator: a disc of ``diameter`` arcsec and
     amplitude ``amplitude`` (before the beam) at the centre, in a round beam of 12
-    arcsec, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with white noise of
+    arcsec without halo, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with white noise of
     rms ``noise``. ``header`` holds more keywords, as the ones of ``tolomeo map``.
     """
     freqs = np.fft.fftfreq(n, d=pixel)
     kx, ky = np.meshgrid(freqs, freqs)
-    params = [amplitude, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0]
+    params = [amplitude, 0.0, 0.0, 12.0, 12.0, 0.0, 0.0, 0.0, 3.0]
     rng = np.random.default_rng(1)
     image = _model_map(params, kx, ky, diameter, pixel)
     image = image + noise * rng.standard_normal((n, n))

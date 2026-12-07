@@ -52,6 +52,9 @@ _BRIGHTNESS = {
 
 # limits of the fitted FWHM, relative to the expected one
 _FWHM_RANGE = (0.4, 2.5)
+# smallest FWHM of the halo of the beam over that of its core: closer, the two
+# Gaussians are one
+_HALO_RATIO_MIN = 1.5
 
 
 class AntennaGain(BaseModel):
@@ -78,17 +81,28 @@ class AntennaGain(BaseModel):
     dilution : float
         Peak of the source in the map over the peak of a point source of the same
         flux density: below 1 because the disc of the planet and the pixels spread
-        the flux. For a uniform disc in a Gaussian beam it is the inverse of the
-        source size correction of Baars (1973), :math:`(1 - e^{-x})/x` with
-        :math:`x = \\ln 2\\,(\\theta_p/\\theta_b)^2`, times the window of the pixels.
-        It does not enter the gain, which the model already corrects.
+        the flux. For a uniform disc in a Gaussian beam without halo it is the
+        inverse of the source size correction of Baars (1973), :math:`(1 - e^{-x})/x`
+        with :math:`x = \\ln 2\\,(\\theta_p/\\theta_b)^2`, times the window of the
+        pixels; with a halo it comes from the fitted model. It does not enter the
+        gain, which the model already corrects.
     fwhm_major, fwhm_minor : float
-        FWHM of the beam along its major and minor axis, in arcsec, without the
-        disc and the pixels.
+        FWHM of the core of the beam along its major and minor axis, in arcsec,
+        without the disc and the pixels.
     angle : float
-        Angle of the major axis of the beam from the x axis of the map towards the y
+        Angle of the major axis of the core from the x axis of the map towards the y
         axis, in radians, between :math:`-\\pi/2` and :math:`\\pi/2`. Not determined for
-        a round beam.
+        a round core.
+    halo_height : float
+        Height of the halo of the beam over its peak, between 0 and 1; 0 for a beam
+        without halo. It is not the fraction of the power in the halo, which grows
+        as the square of its width,
+        :math:`\\eta\\sigma_h^2 / [(1 - \\eta)\\sigma_x\\sigma_y + \\eta\\sigma_h^2]`,
+        with :math:`\\eta` the height and :math:`\\sigma` the standard deviations of
+        the core and the halo.
+    halo_fwhm : float
+        FWHM of the halo, a round Gaussian with the centre of the core, in arcsec. Not
+        determined when ``halo_height`` is 0.
     x0, y0 : float
         Position of the source from the centre of the map, along its x and y axes
         (its columns and rows), in arcsec.
@@ -118,6 +132,8 @@ class AntennaGain(BaseModel):
     fwhm_major: float
     fwhm_minor: float
     angle: float
+    halo_height: float
+    halo_fwhm: float
     x0: float
     y0: float
     offset: float
@@ -141,8 +157,12 @@ class AntennaGain(BaseModel):
             f"dilution {self.dilution:.3f}"
         )
         lines.append(
-            f'Beam: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", major axis '
-            f"at {np.rad2deg(self.angle):.1f} deg from x"
+            f'Beam core: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", '
+            f"major axis at {np.rad2deg(self.angle):.1f} deg from x"
+        )
+        lines.append(
+            f"Halo: height {self.halo_height:.3g} of the peak, FWHM "
+            f'{self.halo_fwhm:.1f}"'
         )
         lines.append(
             f'Position: ({self.x0:.2f}", {self.y0:.2f}") from the centre of the map'
@@ -302,33 +322,46 @@ def _model_map(
     pixel: float,
 ) -> NDArray[np.float64]:
     r"""
-    Map of a uniform disc seen by an elliptical Gaussian beam, in pixels.
+    Map of a uniform disc seen by a beam with a core and a halo, in pixels.
 
     The map is :math:`c + A\,[D * b * \Pi](\mathbf x - \mathbf x_0)`: the disc
     :math:`D` (integral 1), the beam :math:`b` (1 at its peak), the pixel :math:`\Pi`,
     a square of side ``pixel`` (integral 1: a pixel is the mean of the samples spread
     over it). A point source gives a peak :math:`A` without pixels, so :math:`A` is
-    the gain times the flux density. The convolutions are products in Fourier space,
-    where the three are known:
+    the gain times the flux density. The beam is an elliptical Gaussian core under a
+    round Gaussian halo with the same centre,
+
+    .. math::
+
+        b(\mathbf x) = (1 - \eta)\,e^{-x'^2/2\sigma_x^2 - y'^2/2\sigma_y^2}
+        + \eta\,e^{-r^2/2\sigma_h^2},
+
+    with :math:`x', y'` along the axes of the core, :math:`\eta` the height of the
+    halo over the peak and :math:`\sigma_h = \rho\sqrt{\sigma_x\sigma_y}`, so that
+    :math:`b(0) = 1` whatever :math:`\eta`. The convolutions are products in Fourier
+    space, where the three are known:
 
     .. math::
 
         \tilde D = \frac{2 J_1(\pi\theta_p k)}{\pi\theta_p k}, \quad
-        \tilde b = 2\pi\sigma_x\sigma_y\,
-        e^{-2\pi^2(\sigma_x^2 k_{x'}^2 + \sigma_y^2 k_{y'}^2)}, \quad
+        \tilde b = (1 - \eta)\,2\pi\sigma_x\sigma_y\,
+        e^{-2\pi^2(\sigma_x^2 k_{x'}^2 + \sigma_y^2 k_{y'}^2)}
+        + \eta\,2\pi\sigma_h^2\,e^{-2\pi^2\sigma_h^2 k^2}, \quad
         \tilde\Pi = \mathrm{sinc}(p k_x)\,\mathrm{sinc}(p k_y),
 
-    with :math:`k_{x'}, k_{y'}` the frequencies turned by the angle of the beam. The
+    with :math:`k_{x'}, k_{y'}` the frequencies turned by the angle of the core. The
     inverse FFT is a sum over the grid of frequencies, of step :math:`1/(np)`, so it is
     divided by :math:`p^2`.
 
     Parameters
     ----------
     params : :class:`~numpy.ndarray` of float
-        ``(A, x0, y0, fwhm_x, fwhm_y, phi, offset)``: the amplitude; the position, in
-        arcsec from the centre of the pixel ``[n // 2, n // 2]``; the FWHM of the beam
-        along its axes, in arcsec; the angle of its x axis from the x axis of the map,
-        in radians; the constant level.
+        ``(A, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho)``: the amplitude; the
+        position, in arcsec from the centre of the pixel ``[n // 2, n // 2]``; the
+        FWHM of the core of the beam along its axes, in arcsec; the angle of its x axis
+        from the x axis of the map, in radians; the constant level; the height of the
+        halo over the peak of the beam; the FWHM of the halo over the geometric mean
+        of those of the core.
     kx, ky : :class:`~numpy.ndarray` of float
         Frequencies of the grid, in cycles per arcsec, as from
         ``np.meshgrid(np.fft.fftfreq(n, pixel), ...)``. Shape ``(ny, nx)``.
@@ -342,7 +375,9 @@ def _model_map(
     :class:`~numpy.ndarray` of float
         The map, shape ``(ny, nx)``.
     """
-    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset = params
+    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho = params
+
+    fwhm_h = rho * np.sqrt(fwhm_x * fwhm_y)
 
     if diameter > 0:
         arg = np.pi * diameter * np.hypot(kx, ky)
@@ -352,15 +387,23 @@ def _model_map(
     else:
         disc = 1.0
 
-    sx, sy = fwhm_x * _FWHM2SIGMA, fwhm_y * _FWHM2SIGMA
+    sx, sy, sh = fwhm_x * _FWHM2SIGMA, fwhm_y * _FWHM2SIGMA, fwhm_h * _FWHM2SIGMA
     kx_beam = kx * np.cos(phi) + ky * np.sin(phi)
     ky_beam = -kx * np.sin(phi) + ky * np.cos(phi)
     beam = (
-        2
+        (1 - eta)
+        * 2
         * np.pi
         * sx
         * sy
         * np.exp(-2 * np.pi**2 * (sx**2 * kx_beam**2 + sy**2 * ky_beam**2))
+    )
+    beam += (
+        eta
+        * 2
+        * np.pi
+        * sh**2
+        * np.exp(-2 * np.pi**2 * sh**2 * (kx_beam**2 + ky_beam**2))
     )
     window = np.sinc(pixel * kx) * np.sinc(pixel * ky)
     shift = np.exp(-2j * np.pi * (kx * x0 + ky * y0))
@@ -423,13 +466,18 @@ def antenna_gain(
     The map, calibrated in temperature and centred on the source (for a planet, made
     from :meth:`~tolomeo.tod.Scan.make_comoving`, best with the ``"azel"`` frame where
     the beam does not turn), is fitted within ``fit_radius`` of its centre with the
-    disc of the source seen by an elliptical Gaussian beam and averaged over the
-    pixels, plus a constant level (see :func:`_model_map`). The amplitude :math:`A` of
-    the fit is the peak of a point source of the same flux density, so the gain is
-    :math:`G = A / S`: the disc and the pixels, which lower the peak, are in the model
-    and need no correction. The free parameters are :math:`A`, the position, the two
-    FWHM and the angle of the beam and the level; the noise of every pixel weights
-    the fit.
+    disc of the source seen by the beam, an elliptical Gaussian core under a round
+    Gaussian halo, and averaged over the pixels, plus a constant level (see
+    :func:`_model_map`). The amplitude :math:`A` of the fit is the peak of a point
+    source of the same flux density, so the gain is :math:`G = A / S`: the disc, the
+    halo and the pixels are in the model and need no correction. The free parameters
+    are :math:`A`, the position, the two FWHM and the angle of the core, the height
+    and the FWHM of the halo and the level; the noise of every pixel weights the fit.
+
+    The halo is told from the level only if it falls within the square of the fit:
+    its FWHM stays below the distance from the edge of the source to the edge of the
+    square, :math:`R - D/2`, taking ``fwhm`` for the core, and above 1.5 times that
+    of the core, closer to which the two Gaussians are one.
 
     Parameters
     ----------
@@ -443,26 +491,28 @@ def antenna_gain(
         Apparent diameter of the source. A number is in arcsec. Defaults to ``0``: a
         point source.
     fwhm : float, str or :class:`~astropy.units.Quantity`, optional
-        Expected FWHM of the beam, the starting point of the fit; the fitted ones
-        must stay between 0.4 and 2.5 times it. A number is in arcsec. Defaults to
-        ``12``.
+        Expected FWHM of the core of the beam, the starting point of the fit; the
+        fitted ones must stay between 0.4 and 2.5 times it. A number is in arcsec.
+        Defaults to ``12``.
     fit_radius : float, str or :class:`~astropy.units.Quantity` or None, optional
-        Half side of the square of the map in the fit. A number is in arcsec. None:
-        ``diameter / 2 + 3 * fwhm``, which holds the source and its beam. Defaults to
-        ``None``.
+        Half side of the square of the map in the fit, cut to the map. A number is in
+        arcsec. None: ``diameter / 2 + 5 * fwhm``, which holds the source, its beam
+        and a halo up to five times wider than ``fwhm``. Defaults to ``None``.
 
     Returns
     -------
     AntennaGain
-        The gain in K/Jy, its error, the fitted beam and position, and the quality of
-        the fit.
+        The gain in K/Jy, its error, the fitted beam (core and halo) and position,
+        and the quality of the fit.
 
     Raises
     ------
     ValueError
         If the map is not in a temperature, if ``flux`` is not positive, if the map
-        has no source above its median, if the fit fails, or if a fitted FWHM is at
-        its limit.
+        has no source above its median, if the square of the fit has no room for a
+        halo, if the fit fails, if a fitted FWHM of the core is at its limit, or if
+        the fit finds a halo (its height above three times its error) with its FWHM at
+        a limit.
     """
     unit = getattr(sky_map, "unit", None)
     if unit is not None and not _is_temperature(unit):
@@ -476,7 +526,7 @@ def antenna_gain(
     diameter = _to_unit(diameter, u.arcsec)
     fwhm = _to_unit(fwhm, u.arcsec)
     if fit_radius is None:
-        radius = diameter / 2 + 3 * fwhm
+        radius = diameter / 2 + 5 * fwhm
     else:
         radius = _to_unit(fit_radius, u.arcsec)
     pixel = sky_map.geometry.pixel_size
@@ -484,7 +534,7 @@ def antenna_gain(
     data, sigma, kx, ky, origin = _cutout(sky_map, radius)
     valid = np.isfinite(data) & np.isfinite(sigma)
     n_pixels = int(valid.sum())
-    if n_pixels <= 7:
+    if n_pixels <= 9:
         raise ValueError(f"Only {n_pixels} valid pixels within {radius:g} arcsec.")
 
     level = float(np.median(data[valid]))
@@ -496,22 +546,26 @@ def antenna_gain(
         model = _model_map(params, kx, ky, diameter, pixel)
         return ((data - model) / sigma)[valid]
 
+    rho_max = (data.shape[0] // 2 * pixel - diameter / 2) / fwhm
+    if rho_max <= _HALO_RATIO_MIN:
+        raise ValueError(
+            f"The fit window leaves no room for a halo: it allows a halo FWHM of at "
+            f"most {rho_max:.2g} times `fwhm`, below the minimum {_HALO_RATIO_MIN}. "
+            "Use a larger `fit_radius` or a larger map."
+        )
+
     low, high = _FWHM_RANGE[0] * fwhm, _FWHM_RANGE[1] * fwhm
-    start = [peak, 0.0, 0.0, fwhm, fwhm, 0.0, level]
+    start = [peak, 0.0, 0.0, fwhm, fwhm, 0.0, level, 0.1, 3]
     lower = [0.0, -radius / 2, -radius / 2, low, low, -np.pi / 2, -np.inf]
     upper = [np.inf, radius / 2, radius / 2, high, high, np.pi / 2, np.inf]
+    # the halo: its height over the peak and its FWHM over that of the core
+    lower += [0.0, _HALO_RATIO_MIN]
+    upper += [1.0, rho_max]
     fit = least_squares(residuals, start, bounds=(lower, upper), x_scale="jac")
     if not fit.success:
         raise ValueError(f"The fit failed: {fit.message}")
 
-    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset = fit.x
-    for value in (fwhm_x, fwhm_y):
-        if np.isclose(value, low, rtol=1e-3) or np.isclose(value, high, rtol=1e-3):
-            raise ValueError(
-                f"A fitted FWHM is at its limit ({value:.3g} arcsec, the range is "
-                f"{low:.3g} to {high:.3g}): is the map centred on the source, and is "
-                "`fwhm` right?"
-            )
+    amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho = fit.x
 
     # the errors from the inverse of J^T J, scaled by the reduced chi2: right also
     # when the noise is known up to a constant. pinv: for a round beam the angle is
@@ -520,8 +574,32 @@ def antenna_gain(
     covariance = np.linalg.pinv(fit.jac.T @ fit.jac) * chi2_red
     errors = np.sqrt(np.diag(covariance))
 
+    for value in (fwhm_x, fwhm_y):
+        if np.isclose(value, low, rtol=1e-3) or np.isclose(value, high, rtol=1e-3):
+            raise ValueError(
+                f"A fitted FWHM is at its limit ({value:.3g} arcsec, the range is "
+                f"{low:.3g} to {high:.3g}): is the map centred on the source, and is "
+                "`fwhm` right?"
+            )
+
+    # a halo with rho at a limit is not measured: at the upper one it is as wide as
+    # the window, a constant for the fit; at the lower one it only widens the core.
+    # Without a halo (eta within 3 sigma of 0, eta is params[7]) rho does not change
+    # the model, and wherever it stops is no error
+    if eta > 3 * errors[7]:
+        if np.isclose(rho, rho_max, rtol=1e-3):
+            raise ValueError(
+                f"The halo is as wide as the fit window allows ({rho:.3g} times the "
+                "FWHM of the core): use a larger `fit_radius` or a larger map."
+            )
+        if np.isclose(rho, _HALO_RATIO_MIN, rtol=1e-3):
+            raise ValueError(
+                f"The halo is as narrow as allowed ({rho:.3g} times the FWHM of the "
+                "core): the beam has no halo distinct from its core."
+            )
+
     # peak of the source over A: the value of the model, with A = 1, at the source
-    unit_source = [1.0, 0.0, 0.0, fwhm_x, fwhm_y, phi, 0.0]
+    unit_source = [1.0, 0.0, 0.0, fwhm_x, fwhm_y, phi, 0.0, eta, rho]
     half = data.shape[0] // 2
     dilution = float(_model_map(unit_source, kx, ky, diameter, pixel)[half, half])
 
@@ -539,6 +617,8 @@ def antenna_gain(
         fwhm_major=float(fwhm_x),
         fwhm_minor=float(fwhm_y),
         angle=float(angle),
+        halo_height=float(eta),
+        halo_fwhm=float(rho * np.sqrt(fwhm_x * fwhm_y)),
         x0=float(x0 + origin[0]),
         y0=float(y0 + origin[1]),
         offset=float(offset),
