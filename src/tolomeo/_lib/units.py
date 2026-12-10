@@ -5,8 +5,9 @@ A parameter that has a physical dimension (a pixel size, a cutoff frequency, ...
 one **implicit unit**, written in its docstring, and its name carries no unit. It accepts:
 
 - a number: it is already in the implicit unit (``4`` for a pixel size means 4 arcsec);
-- a string with a number and a unit, separated by a space (``"4 arcmin"``): the unit is
-  read by :mod:`astropy.units` and the value is converted to the implicit unit;
+- a string with a number and a unit (``"4 arcmin"``, the space is optional): it is read
+  by :class:`~astropy.units.Quantity` and converted to the implicit unit; a string with
+  the number alone (``"4"``) is in the implicit unit;
 - an :class:`~astropy.units.Quantity` (``4 * u.arcmin``): converted the same way.
 
 The fields of the pydantic models are annotated with the aliases below, so the conversion
@@ -38,9 +39,9 @@ def _to_unit(value: Any, unit: u.UnitBase) -> float:
     ----------
     value : float, str or :class:`~astropy.units.Quantity`
         A number is returned as it is, because it is already in ``unit``. A string is
-        split once at the first whitespace: the first part is the number, the second
-        one is a unit read by astropy (``"4 arcmin"``); a string with only the number
-        (``"4"``) is in ``unit``. A scalar quantity is converted to ``unit``.
+        read by :class:`~astropy.units.Quantity`: a number and a unit (``"4 arcmin"``,
+        also ``"4arcmin"``) is converted to ``unit``; a number alone (``"4"``) is in
+        ``unit``. A scalar quantity is converted to ``unit``.
     unit : :class:`~astropy.units.UnitBase`
         The implicit unit of the parameter, and the unit of the result.
 
@@ -52,37 +53,38 @@ def _to_unit(value: Any, unit: u.UnitBase) -> float:
     Raises
     ------
     ValueError
-        If the string is malformed, if the unit is unknown to astropy, if the quantity
-        is not a scalar, or if its unit cannot be converted to ``unit`` (for example
-        ``"3 Hz"`` for an angle).
+        If the string does not start with a number, if the unit is unknown to
+        astropy, if the quantity is not a scalar, or if its unit cannot be converted
+        to ``unit`` (for example ``"3 Hz"`` for an angle).
+    TypeError
+        If ``value`` is not a number, a string or a quantity.
     """
     if isinstance(value, u.Quantity):
         quantity = value
     elif isinstance(value, str):
-        parts = value.split(maxsplit=1)
         try:
-            number = float(parts[0]) if parts else float("")
-        except ValueError:
+            quantity = u.Quantity(value)
+        except TypeError:  # astropy: the string does not start with a number
             raise ValueError(
-                f"{value!r} is not a number, nor a number and a unit separated by a "
-                f"space (for example '4 {unit}')."
+                f"{value!r} is not a number, nor a number with a unit (for example "
+                f"'4 {unit}')."
             ) from None
-        if len(parts) == 1:  # only the number: the implicit unit
-            return number
-        try:
-            quantity = number * u.Unit(parts[1])
         except ValueError as error:  # astropy: the unit does not parse
             raise ValueError(f"{value!r}: {error}") from None
+        # a number alone is in the implicit unit
+        if quantity.unit == u.dimensionless_unscaled:
+            return float(quantity.value)
     elif isinstance(value, numbers.Real):
         return float(value)
     else:
         raise TypeError(
-            "expected a number, a string such as "
-            f"'4 {unit}' or an astropy Quantity, got {type(value).__name__}."
+            f"expected a number, a string such as '4 {unit}' or an astropy Quantity, "
+            f"got {type(value).__name__}."
         )
 
     if not quantity.isscalar:
         raise ValueError(f"expected a scalar quantity, got shape {quantity.shape}.")
+
     try:
         return float(quantity.to_value(unit))
     except u.UnitsError:

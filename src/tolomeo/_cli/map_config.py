@@ -91,8 +91,7 @@ Units: the name of a key never carries a unit. A key with a physical dimension h
 implicit unit (written in the comments above: arcsec for ``pixel_size`` and the offsets,
 arcmin for ``radius``, degrees for ``center``, kelvin for ``T_atm``, Hz for the
 frequencies of the filters). A plain number is in that unit; a string with a number and a
-unit, separated by a space, is converted to it with :mod:`astropy.units`. These lines are
-the same::
+unit is converted to it with :mod:`astropy.units`. These lines are the same::
 
     pixel_size: 4.0
     pixel_size: 4 arcsec

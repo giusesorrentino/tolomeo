@@ -49,10 +49,13 @@ def test_to_unit_number_is_already_in_unit(value):
         ("1 arcmin", 60.0),
         ("0.5 deg", 1800.0),
         ("  2   arcmin ", 120.0),
+        ("2arcmin", 120.0),
+        ("1e-3 deg", 3.6),
     ],
 )
 def test_to_unit_string(value, expected):
-    # Check that a string with a number and a unit is converted to the implicit unit.
+    # Check that a string with a number and a unit is converted to the implicit unit,
+    # also without a space between them.
     assert np.isclose(_to_unit(value, u.arcsec), expected)
 
 
@@ -63,17 +66,21 @@ def test_to_unit_quantity():
 
 @pytest.mark.parametrize("value", ["abc", "", "four arcsec"])
 def test_to_unit_not_a_number_raises(value):
+    # astropy raises a TypeError here: it must leave as a ValueError, which pydantic
+    # turns into a ValidationError.
     with pytest.raises(ValueError, match=r"is not a number"):
         _to_unit(value, u.arcsec)
 
 
 def test_to_unit_unknown_unit_raises():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"'4 parsnip'"):
         _to_unit("4 parsnip", u.arcsec)
 
 
-@pytest.mark.parametrize("value", ["3 Hz", 3 * u.Hz])
+@pytest.mark.parametrize("value", ["3 Hz", 3 * u.Hz, "4 %", 4 * u.one])
 def test_to_unit_incompatible_unit_raises(value):
+    # A unit that is not that of the result, also a dimensionless one: only a number
+    # without a unit takes the implicit unit.
     with pytest.raises(ValueError, match=r"cannot be converted"):
         _to_unit(value, u.arcsec)
 
