@@ -4,6 +4,7 @@ from astropy.coordinates import EarthLocation
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 from scipy.constants import c, h, k
+from scipy.ndimage import gaussian_filter
 from scipy.optimize import least_squares
 from scipy.special import j1
 
@@ -420,22 +421,87 @@ def _model_map(
     return np.fft.fftshift(np.fft.ifft2(spectrum).real) / pixel**2 + offset
 
 
+def _find_peak(sky_map: MapResult | BinnedMapResult, fwhm: float) -> tuple[int, int]:
+    r"""
+    Pixel of the source: the maximum of the map smoothed with the beam.
+
+    The map is smoothed with a Gaussian of FWHM ``fwhm`` by a normalized
+    convolution, which skips the pixels without data (NaN):
+
+    .. math::
+
+        \bar d = \frac{K * (m\,d)}{K * m},
+
+    with :math:`K` the Gaussian, :math:`d` the map with 0 where it is NaN and
+    :math:`m` 1 where the map has data and 0 elsewhere. :math:`K * m` is the fraction
+    of the Gaussian that falls on data: where it is below 1/2, at the ragged edges of
+    the map, the smoothed map is not used, so that their noise cannot win over the
+    source. The smoothing also dilutes a single hot pixel, by about
+    :math:`2\pi\sigma^2` with :math:`\sigma` in pixels.
+
+    Parameters
+    ----------
+    sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
+        Map of the source.
+    fwhm : float
+        FWHM of the Gaussian, the expected one of the beam, in arcsec.
+
+    Returns
+    -------
+    tuple of int
+        ``(iy, ix)``: the row and the column of the maximum.
+
+    Raises
+    ------
+    ValueError
+        If no pixel has data under at least half of the Gaussian.
+    """
+    data = sky_map.image
+    valid = np.isfinite(data)
+    sigma = fwhm * _FWHM2SIGMA / sky_map.geometry.pixel_size
+
+    num = gaussian_filter(np.where(valid, data, 0.0), sigma, mode="constant", cval=0.0)
+    den = gaussian_filter(valid.astype(float), sigma, mode="constant", cval=0.0)
+    ok = den > 0.5
+
+    smooth = np.full(data.shape, np.nan)
+    smooth[ok] = num[ok] / den[ok]
+
+    if not np.any(np.isfinite(smooth)):
+        raise ValueError(
+            f"No pixel of the map has data under half of a beam of {fwhm:g} arcsec: "
+            "there is no source to find."
+        )
+
+    if np.nanmax(smooth) <= np.nanmedian(smooth):
+        raise ValueError("No source above the median of the map.")
+
+    iy, ix = np.unravel_index(np.nanargmax(smooth), smooth.shape)
+    return int(iy), int(ix)
+
+
 def _cutout(
-    sky_map: MapResult | BinnedMapResult, radius: float
+    sky_map: MapResult | BinnedMapResult, radius: float, center: tuple[int, int]
 ) -> tuple[NDArray, NDArray, NDArray, NDArray, tuple[float, float]]:
     """
-    Square of the map around its centre, with the noise and the frequencies of it.
+    Square of the map around ``center``, with the noise and the frequencies of it.
 
-    Returns ``data``, ``sigma`` (NaN where unknown), ``kx``, ``ky`` and the position,
-    in arcsec from the centre of the map, of the centre of the pixel
-    ``[n // 2, n // 2]`` of the square, the origin of :func:`_model_map`.
+    ``center`` is the pixel ``(iy, ix)`` of the source, from :func:`_find_peak`. The
+    square has half side ``radius``, cut where it would leave the map, and
+    ``center`` at its pixel ``[n // 2, n // 2]``, the origin of :func:`_model_map`.
+
+    Returns ``data``, ``sigma`` (NaN where unknown), ``kx``, ``ky`` and the position of
+    ``center`` (the centre of that pixel) in arcsec from the centre of the map.
     """
     pixel = sky_map.geometry.pixel_size
     ny, nx = sky_map.image.shape
-    iy0, ix0 = ny // 2, nx // 2
+    iy0, ix0 = center
     half = min(int(np.ceil(radius / pixel)), iy0, ix0, ny - iy0, nx - ix0)
     if half < 3:
-        raise ValueError(f"The map is too small for a fit within {radius:g} arcsec.")
+        raise ValueError(
+            f"The source, at pixel {center} (row, column) of a map of {ny} x {nx}, "
+            "is too close to the edge of the map for a fit."
+        )
     rows, cols = slice(iy0 - half, iy0 + half), slice(ix0 - half, ix0 + half)
 
     data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
@@ -471,16 +537,19 @@ def antenna_gain(
     r"""
     Gain of the antenna from the map of a source of known flux density.
 
-    The map, calibrated in temperature and centred on the source (for a planet, made
-    from :meth:`~tolomeo.tod.Scan.make_comoving`, best with the ``"azel"`` frame where
-    the beam does not turn), is fitted within ``fit_radius`` of its centre with the
-    disc of the source seen by the beam, an elliptical Gaussian core under a round
-    Gaussian halo, and averaged over the pixels, plus a constant level (see
-    :func:`_model_map`). The amplitude :math:`A` of the fit is the peak of a point
-    source of the same flux density, so the gain is :math:`G = A / S`: the disc, the
-    halo and the pixels are in the model and need no correction. The free parameters
-    are :math:`A`, the position, the two FWHM and the angle of the core, the height
-    and the FWHM of the halo and the level; the noise of every pixel weights the fit.
+    The map, calibrated in temperature (for a planet, made from
+    :meth:`~tolomeo.tod.Scan.make_comoving`, best with the ``"azel"`` frame where the
+    beam does not turn), is fitted within ``fit_radius`` of the source, which needs not
+    be at the centre of the map: it is the maximum of the map smoothed with a Gaussian
+    of FWHM ``fwhm`` (see :func:`_find_peak`), so it must be the brightest thing in the
+    map on the scale of the beam. The fit is of the disc of the source seen by the beam,
+    an elliptical Gaussian core under a round Gaussian halo, and averaged over the
+    pixels, plus a constant level (see :func:`_model_map`). The amplitude :math:`A` of
+    the fit is the peak of a point source of the same flux density, so the gain is
+    :math:`G = A / S`: the disc, the halo and the pixels are in the model and need no
+    correction. The free parameters are :math:`A`, the position, the two FWHM and the
+    angle of the core, the height and the FWHM of the halo and the level; the noise of
+    every pixel weights the fit.
 
     The halo is told from the level only if it falls within the square of the fit:
     its FWHM stays below the distance from the edge of the source to the edge of the
@@ -517,6 +586,7 @@ def antenna_gain(
     ------
     ValueError
         If the map is not in a temperature, if ``flux`` is not positive, if the map
+        has no data, if the source is too close to the edge of the map, if the map
         has no source above its median, if the square of the fit has no room for a
         halo, if the fit fails, if a fitted FWHM of the core is at its limit, or if
         the fit finds a halo (its height above three times its error) with its FWHM at
@@ -539,7 +609,8 @@ def antenna_gain(
         radius = _to_unit(fit_radius, u.arcsec)
     pixel = sky_map.geometry.pixel_size
 
-    data, sigma, kx, ky, origin = _cutout(sky_map, radius)
+    center = _find_peak(sky_map, fwhm)
+    data, sigma, kx, ky, origin = _cutout(sky_map, radius, center)
     valid = np.isfinite(data) & np.isfinite(sigma)
     n_pixels = int(valid.sum())
     if n_pixels <= 9:
@@ -562,8 +633,10 @@ def antenna_gain(
             "Use a larger `fit_radius` or a larger map."
         )
 
+    rho_start = min(3, np.mean([_HALO_RATIO_MIN, rho_max]))
+
     low, high = _FWHM_RANGE[0] * fwhm, _FWHM_RANGE[1] * fwhm
-    start = [peak, 0.0, 0.0, fwhm, fwhm, 0.0, level, 0.1, 3]
+    start = [peak, 0.0, 0.0, fwhm, fwhm, 0.0, level, 0.1, rho_start]
     lower = [0.0, -radius / 2, -radius / 2, low, low, -np.pi / 2, -np.inf]
     upper = [np.inf, radius / 2, radius / 2, high, high, np.pi / 2, np.inf]
     # the halo: its height over the peak and its FWHM over that of the core
@@ -586,8 +659,8 @@ def antenna_gain(
         if np.isclose(value, low, rtol=1e-3) or np.isclose(value, high, rtol=1e-3):
             raise ValueError(
                 f"A fitted FWHM is at its limit ({value:.3g} arcsec, the range is "
-                f"{low:.3g} to {high:.3g}): is the map centred on the source, and is "
-                "`fwhm` right?"
+                f"{low:.3g} to {high:.3g}): is the source the brightest thing in the "
+                "map, and is `fwhm` right?"
             )
 
     # a halo with rho at a limit is not measured: at the upper one it is as wide as
@@ -661,8 +734,9 @@ def planet_gain(
     Parameters
     ----------
     sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
-        Map of the planet, calibrated in temperature and centred on it: made from
-        :meth:`~tolomeo.tod.Scan.make_comoving`, best in the ``"azel"`` frame.
+        Map of the planet, calibrated in temperature, where the planet is the
+        brightest source: made from :meth:`~tolomeo.tod.Scan.make_comoving`, best in
+        the ``"azel"`` frame.
     body : :class:`~tolomeo._typing.SolarSystemBody`
         The planet.
     mjd : float

@@ -9,7 +9,12 @@ from tolomeo.calibration import (
     planet_flux,
     planet_gain,
 )
-from tolomeo.calibration._planetary import _FWHM2SIGMA, _model_map, _planck
+from tolomeo.calibration._planetary import (
+    _FWHM2SIGMA,
+    _find_peak,
+    _model_map,
+    _planck,
+)
 from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 
@@ -170,6 +175,46 @@ def test_model_map_sums_to_the_solid_angle_of_the_beam():
 
 
 # -----------------------------------------------------------------------------
+# the source in the map
+# -----------------------------------------------------------------------------
+
+
+def test_find_peak_of_a_source_off_the_centre():
+    # 30 arcsec right and 20 arcsec down of the origin of the model, the centre of
+    # the pixel [32, 32]: with pixels of 2 arcsec, row 22 and column 47.
+    image = _synthetic(_params(1.0, x0=30.0, y0=-20.0), 0.0)
+
+    assert _find_peak(_binned_map(image, 2.0, 0.005), 12.0) == (22, 47)
+
+
+def test_find_peak_ignores_a_hot_pixel():
+    # A pixel three times as bright as the source: the beam dilutes it by about
+    # 2 pi sigma^2 = 41 pixels, and the source wins.
+    image = _synthetic(_params(1.0), 0.0)
+    image[10, 50] = 3.0
+
+    assert _find_peak(_binned_map(image, 2.0, 0.005), 12.0) == (32, 32)
+
+
+def test_find_peak_skips_the_pixels_without_data():
+    # NaN on a side of the map, as gls_map leaves where there are no hits, with a few
+    # bright isolated pixels in it, as at a ragged edge: they have data under much
+    # less than half of the beam, so they are not used, and the NaN do not spread.
+    image = _synthetic(_params(1.0, x0=10.0, y0=6.0), 0.0)
+    image[:, :10] = np.nan
+    image[5::12, 2] = 5.0
+
+    assert _find_peak(_binned_map(image, 2.0, 0.005), 12.0) == (35, 37)
+
+
+def test_find_peak_of_a_map_without_data_raises():
+    image = np.full((64, 64), np.nan)
+
+    with pytest.raises(ValueError, match="no source to find"):
+        _find_peak(_binned_map(image, 2.0, 0.005), 12.0)
+
+
+# -----------------------------------------------------------------------------
 # fit
 # -----------------------------------------------------------------------------
 
@@ -223,6 +268,29 @@ def test_antenna_gain_recovers_a_halo():
     assert result.halo_height == pytest.approx(0.08, abs=0.005)
     assert result.halo_fwhm == pytest.approx(3.5 * np.sqrt(13.0 * 11.0), rel=0.03)
     assert "Halo:" in str(result)
+
+
+def test_antenna_gain_of_a_source_off_the_centre():
+    # The square of the fit is around the source, not around the centre of the map.
+    # The position is from the centre of the map, 1 arcsec from the origin of the
+    # model along both axes.
+    gain, flux = 0.03, 50.0
+    image = _synthetic(_params(gain * flux, 30.0, -20.0, 13.0, 11.0, 0.3), 0.0)
+
+    result = antenna_gain(_binned_map(image, 2.0, 0.005), flux)
+
+    assert abs(result.gain - gain) < 4 * result.gain_error
+    assert result.fwhm_major == pytest.approx(13.0, abs=0.1)
+    assert result.x0 == pytest.approx(31.0, abs=0.05)
+    assert result.y0 == pytest.approx(-19.0, abs=0.05)
+
+
+def test_antenna_gain_of_a_source_at_the_edge_raises():
+    # Two pixels from the edge: no square of at least 3 pixels around the source.
+    image = _synthetic(_params(1.0, x0=60.0), 0.0)
+
+    with pytest.raises(ValueError, match="too close to the edge"):
+        antenna_gain(_binned_map(image, 2.0, 0.005), 10.0)
 
 
 def test_antenna_gain_without_room_for_a_halo_raises():
