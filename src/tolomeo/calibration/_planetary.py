@@ -1,3 +1,5 @@
+from typing import NamedTuple
+
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import EarthLocation
@@ -29,26 +31,103 @@ _JANSKY = 1e-26
 
 _FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
 
-# brightness temperature at 90 GHz of the bodies with a model, as (T_ref in K, r_ref in
-# au, beta, relative error), for T_B = T_ref (r_ref / r_h)^beta with r_h the distance
-# from the Sun. Mars, heated by the Sun: Ulich 1981 (AJ 86, 1619), with the 5% error of
-# the models of Mars. The giant planets, whose emission comes from the deep atmosphere
-# and does not depend on r_h: the temperatures of Planck HFI (Planck Collaboration LII
-# 2017, A&A 607, A122, Table 4), fitted with a power law in frequency with its pivot at
-# 90 GHz, then turned into absolute temperatures by adding the CMB that the planet
-# blocks, B(T_abs) = B(T) + B(T_CMB). Their errors are those of the fit, with the
-# statistical and systematic errors of Planck in quadrature, as if independent between
-# the bands: slightly optimistic
-_BRIGHTNESS = {
-    "mars": (206.8, 1.524, 0.5, 0.05),
+
+class _BrightnessModel(NamedTuple):
+    """
+    Model of the brightness temperature of a planet, as in :data:`_BRIGHTNESS`.
+
+    ``T_B = t0 (nu / pivot)^alpha (r_ref / r_h)^beta``, with ``r_h`` the distance of the
+    planet from the Sun: absolute (with the CMB that the planet blocks) and
+    thermodynamic, between ``nu_min`` and ``nu_max``.
+
+    Attributes
+    ----------
+    t0, sigma_t0 : float
+        Temperature at ``pivot`` and at ``r_ref``, and its error, in K.
+    pivot : float
+        Frequency of ``t0``, in GHz: where ``t0`` and ``alpha`` are not correlated,
+        so that the relative error at ``nu`` is
+        ``sqrt((sigma_t0 / t0)^2 + ln(nu / pivot)^2 sigma_alpha^2)``.
+    alpha, sigma_alpha : float
+        Spectral index of the temperature, and its error.
+    r_ref : float
+        Distance from the Sun of ``t0``, in au.
+    beta : float
+        Index of the distance from the Sun: 1/2 for a body heated by the Sun, 0 for
+        one whose emission comes from inside.
+    nu_min, nu_max : float
+        Frequencies, in GHz, between which the model holds. Defaults to 90 and 217:
+        the bands of Planck HFI of the fit, extrapolated down to 90 GHz.
+    """
+
+    t0: float
+    sigma_t0: float
+    pivot: float
+    alpha: float
+    sigma_alpha: float
+    r_ref: float
+    beta: float
+    nu_min: float = 90.0
+    nu_max: float = 217.0
+
+
+# brightness temperature of the bodies with a model (see _BrightnessModel).
+# Mars, heated by the Sun: Ulich 1981 (AJ 86, 1619), a measure at about 90 GHz, with
+# the 5% error of the models of Mars, and the spectral index of the fit of Planck
+# below on its three bands (chi2 / dof = 0.17). Its temperature changes with the
+# season, which this model does not hold: for an accurate value take the one of
+# Lellouch & Amri (see brightness_temperature).
+# The giant planets, whose emission comes from the deep atmosphere and does not depend
+# on r_h: the temperatures of Planck HFI at 100, 143 and 217 GHz (Planck Collaboration
+# LII 2017, A&A 607, A122, Table 4), turned band by band into absolute temperatures by
+# adding the CMB that the planet blocks, B(T_abs) = B(T) + B(T_CMB), then fitted with a
+# power law. The error of a band is the statistical and the systematic one of Planck
+# in quadrature, as if independent between the bands: slightly optimistic. Where the
+# power law does not pass through the bands within their errors the errors of the fit
+# are scaled by sqrt(chi2 / dof), the scale factor of the Particle Data Group: 1.86 for
+# Uranus, 1.46 for Neptune. Below 100 GHz the law is extrapolated.
+_BRIGHTNESS: dict[str, _BrightnessModel] = {
+    "mars": _BrightnessModel(
+        t0=206.8,
+        sigma_t0=10.34,
+        pivot=90.0,
+        alpha=0.04493,
+        sigma_alpha=0.01037,
+        r_ref=1.524,
+        beta=0.5,
+    ),
     # the giants: r_ref is their distance from the Sun during the HFI survey of
     # Planck (2009-2012), which changed by less than 2%; with beta = 0 it does not
     # matter, it only says where the value comes from
     # Jupiter, 30 to 50 arcsec across, is much wider than a beam of about 12 arcsec:
     # its peak depends on the model of its disc, so it is a poor calibrator for MISTRAL
-    "jupiter": (173.161, 5.0, 0.0, 0.0064),
-    "uranus": (124.390, 20.1, 0.0, 0.0083),
-    "neptune": (120.758, 30.0, 0.0, 0.0104),
+    "jupiter": _BrightnessModel(
+        t0=173.981,
+        sigma_t0=0.532,
+        pivot=135.12,
+        alpha=0.01231,
+        sigma_alpha=0.01003,
+        r_ref=5.0,
+        beta=0.0,
+    ),
+    "uranus": _BrightnessModel(
+        t0=110.507,
+        sigma_t0=0.667,
+        pivot=140.17,
+        alpha=-0.26870,
+        sigma_alpha=0.01949,
+        r_ref=20.1,
+        beta=0.0,
+    ),
+    "neptune": _BrightnessModel(
+        t0=105.016,
+        sigma_t0=0.600,
+        pivot=158.46,
+        alpha=-0.24192,
+        sigma_alpha=0.02036,
+        r_ref=30.0,
+        beta=0.0,
+    ),
 }
 
 # limits of the fitted FWHM, relative to the expected one
@@ -189,23 +268,32 @@ def _planck(frequency: float, temperature: float) -> float:
     return 2 * h * frequency**3 / c**2 / np.expm1(h * frequency / (k * temperature))
 
 
-def brightness_temperature(body: SolarSystemBody, sun_distance: float) -> float:
+def brightness_temperature(
+    body: SolarSystemBody,
+    sun_distance: float,
+    frequency: float | str | u.Quantity = 90.0,
+) -> float:
     r"""
-    Brightness temperature of a planet at about 90 GHz.
+    Brightness temperature of a planet.
 
     .. math::
 
-        T_B = T_\mathrm{ref} \left(\frac{r_\mathrm{ref}}{r_h}\right)^\beta,
+        T_B = T_0 \left(\frac{\nu}{\nu_0}\right)^\alpha
+        \left(\frac{r_\mathrm{ref}}{r_h}\right)^\beta,
 
-    with :math:`r_h` the distance of the planet from the Sun. Mars is heated by the
-    Sun: :math:`T_\mathrm{ref} = 206.8` K at :math:`r_\mathrm{ref} = 1.524` au and
-    :math:`\beta = 1/2` (Ulich 1981), with an error of about 5%. The emission of
+    with :math:`r_h` the distance of the planet from the Sun and the parameters of the
+    table :data:`_BRIGHTNESS` (see :class:`_BrightnessModel`). Mars is heated by the
+    Sun: :math:`T_0 = 206.8` K at 90 GHz and :math:`r_\mathrm{ref} = 1.524` au, with
+    :math:`\beta = 1/2` (Ulich 1981) and an error of about 5%; its spectral index,
+    :math:`\alpha = 0.045`, comes from the fit of Planck below. The emission of
     Jupiter, Uranus and Neptune comes from their deep atmosphere, so
-    :math:`\beta = 0`; their temperatures are those of Planck (Planck Collaboration
-    LII 2017) brought to 90 GHz by a power law in frequency: 173.2, 124.4 and 120.8 K,
-    with errors of 0.6%, 0.8% and 1.0%. They are absolute temperatures, with the CMB
-    that the planet blocks: subtract it as :func:`planet_flux` does. Jupiter, 30 to 50
-    arcsec across, is a poor calibrator for a beam of about 12 arcsec.
+    :math:`\beta = 0`: their temperatures are those of Planck (Planck Collaboration
+    LII 2017) at 100, 143 and 217 GHz, made absolute band by band and fitted with a
+    power law. Every model holds between 90 and 217 GHz. At 90 GHz they are 173.1, 124.5 and 120.4 K, with errors
+    of 0.5%, 1.0% and 1.3% (see :func:`_brightness_error`). They are absolute
+    temperatures, with the CMB that the planet blocks: subtract it as
+    :func:`planet_flux` does. Jupiter, 30 to 50 arcsec across, is a poor calibrator
+    for a beam of about 12 arcsec.
 
     Parameters
     ----------
@@ -213,6 +301,8 @@ def brightness_temperature(body: SolarSystemBody, sun_distance: float) -> float:
         The planet: ``"mars"``, ``"jupiter"``, ``"uranus"`` or ``"neptune"``.
     sun_distance : float
         Distance of the planet from the Sun, in au.
+    frequency : float, str or :class:`~astropy.units.Quantity`, optional
+        Frequency. A number is in GHz. Defaults to ``90``.
 
     Returns
     -------
@@ -223,7 +313,8 @@ def brightness_temperature(body: SolarSystemBody, sun_distance: float) -> float:
     ------
     ValueError
         If there is no model for ``body`` (Saturn, whose rings add to the disc; the
-        bodies whose temperature changes with the phase).
+        bodies whose temperature changes with the phase), or if ``frequency`` is out
+        of the range of its model.
 
     Notes
     -----
@@ -247,13 +338,56 @@ def brightness_temperature(body: SolarSystemBody, sun_distance: float) -> float:
     the temperature averaged over the disc, not in a beam.
     """
     try:
-        t_ref, r_ref, beta, _ = _BRIGHTNESS[body.lower()]
+        body_brightness = _BRIGHTNESS[body.lower()]
     except KeyError:
         raise ValueError(
             f"No model of the brightness temperature of {body!r} (only of "
             f"{', '.join(_BRIGHTNESS)}): pass `t_b`."
         ) from None
-    return t_ref * (r_ref / sun_distance) ** beta
+
+    frequency = _to_unit(frequency, u.GHz)
+    if frequency < body_brightness.nu_min or frequency > body_brightness.nu_max:
+        raise ValueError(
+            f"The model of the brightness temperature of {body!r} holds between "
+            f"{body_brightness.nu_min:g} and {body_brightness.nu_max:g} GHz, not at "
+            f"{frequency:g} GHz: pass `t_b`."
+        )
+
+    t0 = body_brightness.t0
+    r_ref = body_brightness.r_ref
+    pivot = body_brightness.pivot
+    alpha = body_brightness.alpha
+    beta = body_brightness.beta
+    return t0 * (r_ref / sun_distance) ** beta * (frequency / pivot) ** alpha
+
+
+def _brightness_error(
+    body: SolarSystemBody, frequency: float | str | u.Quantity
+) -> float:
+    r"""
+    Relative error of :func:`brightness_temperature` at ``frequency``.
+
+    At the pivot :math:`\nu_0` of the power law, :math:`T_0` and :math:`\alpha` are
+    not correlated (see :class:`_BrightnessModel`), so
+
+    .. math::
+
+        \frac{\sigma_T}{T} = \sqrt{\left(\frac{\sigma_{T_0}}{T_0}\right)^2
+        + \ln^2\!\left(\frac{\nu}{\nu_0}\right)\sigma_\alpha^2},
+
+    the smallest at the pivot. ``body`` must have a model and ``frequency``, a number
+    in GHz, must be in its range: :func:`brightness_temperature` checks both.
+    """
+    frequency = _to_unit(frequency, u.GHz)
+
+    body_brightness = _BRIGHTNESS[body.lower()]
+    t0 = body_brightness.t0
+    sigma_t0 = body_brightness.sigma_t0
+    pivot = body_brightness.pivot
+    sigma_alpha = body_brightness.sigma_alpha
+
+    log = np.log(frequency / pivot)
+    return float(np.sqrt((sigma_t0 / t0) ** 2 + (log * sigma_alpha) ** 2))
 
 
 def planet_flux(
@@ -312,10 +446,10 @@ def planet_flux(
     ValueError
         If ``t_b`` is None and there is no model for ``body``.
     """
-    nu = _to_unit(frequency, u.GHz) * 1e9
+    nu = _to_unit(frequency, u.GHz) * 1e9  # in Hz
     track = body_ephemeris(body, mjd, location=location, ephemeris=ephemeris)
     if t_b is None:
-        t_b = brightness_temperature(body, float(track.sun_distance))
+        t_b = brightness_temperature(body, float(track.sun_distance), frequency)
 
     diameter = float(track.diameter)  # radians
     solid_angle = np.pi * diameter**2 / 4
@@ -777,7 +911,7 @@ def planet_gain(
     result = antenna_gain(sky_map, flux, diameter, fwhm=fwhm, fit_radius=fit_radius)
 
     if t_b_error is None and t_b is None:
-        t_b_error = _BRIGHTNESS[body.lower()][3]
+        t_b_error = _brightness_error(body, frequency)
     model_error = None if t_b_error is None else t_b_error * result.gain
     return result.model_copy(
         update={

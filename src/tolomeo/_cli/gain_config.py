@@ -179,9 +179,10 @@ class GainConfig(BaseModel):
     source : SourceConfig
         The calibrator.
     frequency : float
-        Frequency of the observation, for the flux density of a planet. A number is
-        in GHz; ``"90 GHz"`` or an :class:`~astropy.units.Quantity` is converted to
-        GHz. Defaults to ``90``.
+        Frequency of the observation, for the brightness temperature and the flux
+        density of a planet: between 90 and 217 GHz (see
+        :func:`~tolomeo.calibration.brightness_temperature`), or any with ``t_b``. A number is in GHz; ``"90 GHz"`` or an
+        :class:`~astropy.units.Quantity` is converted to GHz. Defaults to ``90``.
     mjd : float, optional
         Modified Julian date of the observation, for the ephemeris of a planet.
         Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its

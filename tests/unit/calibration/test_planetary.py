@@ -10,7 +10,9 @@ from tolomeo.calibration import (
     planet_gain,
 )
 from tolomeo.calibration._planetary import (
+    _BRIGHTNESS,
     _FWHM2SIGMA,
+    _brightness_error,
     _find_peak,
     _model_map,
     _planck,
@@ -84,12 +86,68 @@ def test_brightness_temperature():
     assert brightness_temperature("Mars", 1.381) == pytest.approx(
         206.8 * np.sqrt(1.524 / 1.381)
     )
-    assert brightness_temperature("uranus", 19.0) == pytest.approx(124.39)
+    assert brightness_temperature("uranus", 19.0) == pytest.approx(
+        brightness_temperature("uranus", 25.0)
+    )
 
 
 def test_brightness_temperature_without_model_raises():
     with pytest.raises(ValueError, match="pass `t_b`"):
         brightness_temperature("saturn", 9.5)
+
+
+def test_brightness_temperature_at_the_pivot_is_t0():
+    # The power law is written around its pivot: there it gives t0, at any distance
+    # for a giant (beta = 0).
+    for body in ("jupiter", "uranus", "neptune"):
+        model = _BRIGHTNESS[body]
+        assert brightness_temperature(body, 7.0, model.pivot) == pytest.approx(model.t0)
+
+
+def test_brightness_temperature_follows_the_power_law():
+    # Uranus falls with the frequency: the values of the absolute fit of Planck at 90
+    # and 217 GHz, the second also with its unit.
+    assert brightness_temperature("uranus", 19.0) == pytest.approx(124.48, abs=0.01)
+    assert brightness_temperature("uranus", 19.0, 217.0) == pytest.approx(
+        98.26, abs=0.01
+    )
+    assert brightness_temperature("uranus", 19.0, "0.217 THz") == pytest.approx(
+        brightness_temperature("uranus", 19.0, 217.0)
+    )
+
+
+@pytest.mark.parametrize(
+    "body, frequency", [("uranus", 300.0), ("uranus", 50.0), ("mars", 300.0)]
+)
+def test_brightness_temperature_out_of_its_range_raises(body, frequency):
+    # Beyond 217 GHz the fit of Planck says nothing; below 90 GHz it is extrapolated
+    # too far.
+    with pytest.raises(ValueError, match=r"holds between .* pass `t_b`"):
+        brightness_temperature(body, 1.5, frequency)
+
+
+def test_brightness_error_is_smallest_at_the_pivot():
+    # sigma_T / T = sqrt((sigma_t0 / t0)^2 + ln^2(nu / pivot) sigma_alpha^2): the
+    # error of t0 at the pivot, more away from it on both sides.
+    model = _BRIGHTNESS["uranus"]
+    at_pivot = _brightness_error("uranus", model.pivot)
+
+    assert at_pivot == pytest.approx(model.sigma_t0 / model.t0)
+    assert _brightness_error("uranus", 90.0) > at_pivot
+    assert _brightness_error("uranus", 217.0) > at_pivot
+    assert _brightness_error("uranus", 90.0) == pytest.approx(0.0105, abs=1e-4)
+    assert _brightness_error("uranus", "90 GHz") == _brightness_error("uranus", 90.0)
+
+
+def test_brightness_temperature_of_mars_follows_its_spectral_index():
+    # The 206.8 K of Ulich at 90 GHz, times (217 / 90)^0.04493 of the fit of Planck.
+    assert brightness_temperature("mars", 1.524, 217.0) == pytest.approx(
+        215.14, abs=0.01
+    )
+
+
+def test_brightness_error_of_mars_is_its_five_percent():
+    assert _brightness_error("mars", 90.0) == pytest.approx(0.05)
 
 
 def test_planet_flux_of_uranus():
@@ -382,9 +440,22 @@ def test_antenna_gain_without_source_raises():
         antenna_gain(_binned_map(image, 2.0, 0.005), 10.0)
 
 
+def test_planet_flux_takes_the_temperature_at_its_frequency():
+    # At 150 GHz the flux density is that of the temperature of Uranus at 150 GHz,
+    # about 13% below the one at 90 GHz.
+    sun_distance = float(body_ephemeris("uranus", MJD).sun_distance)
+    t_b = brightness_temperature("uranus", sun_distance, 150.0)
+
+    flux, _ = planet_flux("uranus", MJD, frequency=150.0)
+
+    expected, _ = planet_flux("uranus", MJD, frequency=150.0, t_b=t_b)
+    assert flux == pytest.approx(expected)
+    assert t_b < 0.9 * brightness_temperature("uranus", sun_distance, 90.0)
+
+
 def test_planet_gain_of_a_synthetic_uranus():
     # Check the whole chain: the flux density and diameter of Uranus at MJD, the fit,
-    # and the 0.83% error of its model.
+    # and the error of its model at 90 GHz.
     gain = 0.03
     flux, diameter = planet_flux("uranus", MJD)
     image = _synthetic(_params(gain * flux), diameter)
@@ -392,9 +463,27 @@ def test_planet_gain_of_a_synthetic_uranus():
     result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD)
 
     assert abs(result.gain - gain) < 4 * result.gain_error
-    assert result.gain_model_error == pytest.approx(0.0083 * result.gain)
+    assert result.gain_model_error == pytest.approx(
+        _brightness_error("uranus", 90.0) * result.gain
+    )
     assert result.flux == pytest.approx(flux)
     assert result.diameter == pytest.approx(diameter)
     assert result.source_name == "uranus"
     assert result.mjd == MJD
     assert "Gain:" in str(result)
+
+
+def test_planet_gain_at_another_frequency():
+    # A frequency given as a string goes to the model and to its error.
+    gain = 0.03
+    flux, diameter = planet_flux("uranus", MJD, frequency="150 GHz")
+    image = _synthetic(_params(gain * flux), diameter)
+
+    result = planet_gain(
+        _binned_map(image, 2.0, 0.005), "uranus", MJD, frequency="150 GHz"
+    )
+
+    assert abs(result.gain - gain) < 4 * result.gain_error
+    assert result.gain_model_error == pytest.approx(
+        _brightness_error("uranus", 150.0) * result.gain
+    )
