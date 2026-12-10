@@ -20,7 +20,7 @@ def _calibrator_fits(path, amplitude, diameter, mjd=MJD, header=None):
 def test_run_gain_of_a_planet_with_the_mjd_of_the_map(tmp_path):
     # Uranus at MJD: the flux density comes from its ephemeris and model, the MJD
     # from MJD-OBS of the map.
-    flux, diameter = planet_flux("uranus", MJD)
+    flux, diameter, _ = planet_flux("uranus", MJD)
     path = _calibrator_fits(tmp_path / "uranus.fits", GAIN * flux, diameter)
     config = GainConfig(map=path, source={"body": "uranus"})
 
@@ -33,7 +33,7 @@ def test_run_gain_of_a_planet_with_the_mjd_of_the_map(tmp_path):
 
 
 def test_run_gain_mjd_of_the_yaml_replaces_the_one_of_the_map(tmp_path):
-    flux, diameter = planet_flux("uranus", MJD)
+    flux, diameter, _ = planet_flux("uranus", MJD)
     path = _calibrator_fits(tmp_path / "uranus.fits", GAIN * flux, diameter, mjd=None)
     config = GainConfig(map=path, source={"body": "uranus"}, mjd=MJD)
 
@@ -70,6 +70,7 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert abs(result.gain - GAIN) < 4 * result.gain_error
     assert result.diameter == (0.0 if diameter is None else diameter)
     assert result.flux == flux
+    assert result.t_b is None  # no planet, no temperature
     assert result.source_name == "SRC"  # the name of the YAML file, not OBJECT
 
 
@@ -91,7 +92,7 @@ def test_run_gain_of_a_source_of_known_flux_takes_the_mjd_of_the_map(tmp_path):
 
 def _uranus(tmp_path, header=None, **kwargs):
     """The configuration of a synthetic map of Uranus, with the given fields."""
-    flux, diameter = planet_flux("uranus", MJD)
+    flux, diameter, _ = planet_flux("uranus", MJD)
     path = _calibrator_fits(
         tmp_path / "uranus.fits", GAIN * flux, diameter, header=header
     )
@@ -115,6 +116,8 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     assert provenance["mjd"] == MJD
     assert provenance["flux"] == result.flux
     assert provenance["diameter"] == result.diameter
+    assert provenance["t_b"] == result.t_b
+    assert result.t_b is not None
     assert provenance["fit"] == {
         "dilution": result.dilution,
         "fwhm_major": result.fwhm_major,

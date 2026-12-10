@@ -42,7 +42,8 @@ class GainPipeline:
 
         With ``output.gain`` the gain is also written with
         :func:`~tolomeo.io.write_gain`, with its provenance: the map, the source as
-        in the YAML file, the frequency, the MJD, the flux density and the diameter
+        in the YAML file, the frequency, the MJD, the flux density, the diameter and
+        the brightness temperature (``t_b``, None for a source of known flux density)
         used, the results of the fit and, if the map was calibrated on the skydips
         by ``tolomeo map`` (``CALIB`` in its header), its calibration (``T_atm``,
         ``tau_atm``, ``correct_opacity``). An existing file stops the run before the
@@ -120,6 +121,7 @@ class GainPipeline:
                 "mjd": gain.mjd,
                 "flux": gain.flux,
                 "diameter": gain.diameter,
+                "t_b": gain.t_b,
                 "fit": gain.model_dump(
                     include={
                         "fwhm_major",

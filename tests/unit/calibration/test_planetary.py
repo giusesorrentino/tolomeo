@@ -155,7 +155,7 @@ def test_planet_flux_of_uranus():
     # the ephemeris, and that Uranus is a few jansky of about 3.7 arcsec.
     nu, t_b, t_cmb = 90e9, 120.0, 2.7255
 
-    flux, diameter = planet_flux("uranus", MJD, t_b=t_b)
+    flux, diameter, t_b_used = planet_flux("uranus", MJD, t_b=t_b)
 
     theta = body_ephemeris("uranus", MJD).diameter
 
@@ -165,6 +165,7 @@ def test_planet_flux_of_uranus():
     expected = np.pi * theta**2 / 4 * (planck(t_b) - planck(t_cmb)) / 1e-26
     assert flux == pytest.approx(expected, rel=1e-12)
     assert diameter == pytest.approx(theta * _ARCSEC_PER_RAD)
+    assert t_b_used == t_b
     assert 6 < flux < 9
     assert 3.3 < diameter < 4.1
 
@@ -326,6 +327,9 @@ def test_antenna_gain_recovers_a_halo():
     assert result.halo_height == pytest.approx(0.08, abs=0.005)
     assert result.halo_fwhm == pytest.approx(3.5 * np.sqrt(13.0 * 11.0), rel=0.03)
     assert "Halo:" in str(result)
+    # a flux density given, not the one of a planet: no temperature
+    assert result.t_b is None
+    assert "T_B" not in str(result)
 
 
 def test_antenna_gain_of_a_source_off_the_centre():
@@ -392,7 +396,7 @@ def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
 def test_antenna_gain_takes_the_time_and_the_elevation_of_the_map():
     # The MJD and the mean elevation of the map go with the gain; planet_gain then
     # puts the MJD it was given, the one of the ephemeris, and keeps the elevation.
-    flux, diameter = planet_flux("uranus", MJD)
+    flux, diameter, _ = planet_flux("uranus", MJD)
     image = _synthetic(_params(0.03 * flux), diameter)
     sky_map = MapResult(
         image=image,
@@ -446,10 +450,11 @@ def test_planet_flux_takes_the_temperature_at_its_frequency():
     sun_distance = float(body_ephemeris("uranus", MJD).sun_distance)
     t_b = brightness_temperature("uranus", sun_distance, 150.0)
 
-    flux, _ = planet_flux("uranus", MJD, frequency=150.0)
+    flux, _, t_b_used = planet_flux("uranus", MJD, frequency=150.0)
 
-    expected, _ = planet_flux("uranus", MJD, frequency=150.0, t_b=t_b)
+    expected, _, _ = planet_flux("uranus", MJD, frequency=150.0, t_b=t_b)
     assert flux == pytest.approx(expected)
+    assert t_b_used == pytest.approx(t_b)
     assert t_b < 0.9 * brightness_temperature("uranus", sun_distance, 90.0)
 
 
@@ -457,7 +462,7 @@ def test_planet_gain_of_a_synthetic_uranus():
     # Check the whole chain: the flux density and diameter of Uranus at MJD, the fit,
     # and the error of its model at 90 GHz.
     gain = 0.03
-    flux, diameter = planet_flux("uranus", MJD)
+    flux, diameter, t_b = planet_flux("uranus", MJD)
     image = _synthetic(_params(gain * flux), diameter)
 
     result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD)
@@ -468,15 +473,17 @@ def test_planet_gain_of_a_synthetic_uranus():
     )
     assert result.flux == pytest.approx(flux)
     assert result.diameter == pytest.approx(diameter)
+    assert result.t_b == pytest.approx(t_b)
     assert result.source_name == "uranus"
     assert result.mjd == MJD
     assert "Gain:" in str(result)
+    assert f"(T_B {t_b:.2f} K)" in str(result)
 
 
 def test_planet_gain_at_another_frequency():
     # A frequency given as a string goes to the model and to its error.
     gain = 0.03
-    flux, diameter = planet_flux("uranus", MJD, frequency="150 GHz")
+    flux, diameter, _ = planet_flux("uranus", MJD, frequency="150 GHz")
     image = _synthetic(_params(gain * flux), diameter)
 
     result = planet_gain(

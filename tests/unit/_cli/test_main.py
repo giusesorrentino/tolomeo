@@ -152,7 +152,7 @@ def test_main_options_go_after_the_subcommand(tmp_path):
 
 def _gain_yaml(folder, output=True):
     """A calibrator map of Uranus and the YAML file of `tolomeo gain` for it."""
-    flux, diameter = planet_flux("uranus", 60600.9)
+    flux, diameter, _ = planet_flux("uranus", 60600.9)
     write_calibrator_map(folder / "uranus.fits", 0.03 * flux, diameter)
     text = "map: uranus.fits\nsource:\n  body: uranus\n"
     if output:

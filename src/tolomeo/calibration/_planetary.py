@@ -158,6 +158,10 @@ class AntennaGain(BaseModel):
         Flux density of the source, in Jy.
     diameter : float
         Apparent diameter of the source, in arcsec: 0 for a point source.
+    t_b : float or None
+        Brightness temperature of the planet behind ``flux``, in K, from
+        :func:`planet_gain`. None when the flux density was given. Defaults to
+        ``None``.
     dilution : float
         Peak of the source in the map over the peak of a point source of the same
         flux density: below 1 because the disc of the planet and the pixels spread
@@ -212,6 +216,7 @@ class AntennaGain(BaseModel):
     gain_model_error: float | None = None
     flux: float
     diameter: float
+    t_b: float | None = None
     dilution: float
     fwhm_major: float
     fwhm_minor: float
@@ -240,9 +245,11 @@ class AntennaGain(BaseModel):
         if self.gain_model_error is not None:
             gain += f" +/- {self.gain_model_error:.2g} (model)"
         lines.append(gain + " K/Jy")
+        flux = f"Flux density: {self.flux:.4g} Jy"
+        if self.t_b is not None:
+            flux += f" (T_B {self.t_b:.2f} K)"
         lines.append(
-            f'Flux density: {self.flux:.4g} Jy, diameter {self.diameter:.2f}", '
-            f"dilution {self.dilution:.3f}"
+            f'{flux}, diameter {self.diameter:.2f}", dilution {self.dilution:.3f}'
         )
         lines.append(
             f'Beam core: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", '
@@ -398,9 +405,9 @@ def planet_flux(
     t_b: float | None = None,
     location: EarthLocation | None = None,
     ephemeris: EphemeridesType = "builtin",
-) -> tuple[float, float]:
+) -> tuple[float, float, float]:
     r"""
-    Flux density and apparent diameter of a planet.
+    Flux density, apparent diameter and brightness temperature of a planet.
 
     The planet is a uniform disc of apparent diameter :math:`\theta_p`, from
     :func:`~tolomeo.coordinates._ephemeris.body_ephemeris`, at the brightness temperature
@@ -440,6 +447,10 @@ def planet_flux(
         Flux density, in Jy.
     diameter : float
         Apparent diameter, in arcsec.
+    t_b : float
+        Brightness temperature used, in K: ``t_b`` if given, otherwise that of
+        :func:`brightness_temperature` at ``frequency`` and at the distance of the
+        planet from the Sun.
 
     Raises
     ------
@@ -454,7 +465,7 @@ def planet_flux(
     diameter = float(track.diameter)  # radians
     solid_angle = np.pi * diameter**2 / 4
     flux = solid_angle * (_planck(nu, t_b) - _planck(nu, _T_CMB)) / _JANSKY
-    return float(flux), diameter * _ARCSEC_PER_RAD
+    return float(flux), diameter * _ARCSEC_PER_RAD, float(t_b)
 
 
 def _model_map(
@@ -861,9 +872,10 @@ def planet_gain(
     """
     Gain of the antenna from the map of a planet.
 
-    :func:`planet_flux` gives the flux density and the apparent diameter of the planet
-    at ``mjd``, :func:`antenna_gain` fits the map with them. The relative error of the
-    brightness temperature goes into the gain unchanged, as ``gain_model_error``.
+    :func:`planet_flux` gives the flux density, the apparent diameter and the brightness
+    temperature of the planet at ``mjd``, :func:`antenna_gain` fits the map with the
+    first two. The relative error of the brightness temperature goes into the gain
+    unchanged, as ``gain_model_error``.
 
     Parameters
     ----------
@@ -897,15 +909,16 @@ def planet_gain(
     Returns
     -------
     AntennaGain
-        As from :func:`antenna_gain`, with ``gain_model_error``, the name of the
-        planet when the map has none, and ``mjd``.
+        As from :func:`antenna_gain`, with ``gain_model_error``, the brightness
+        temperature ``t_b``, the name of the planet when the map has none, and
+        ``mjd``.
 
     Raises
     ------
     ValueError
         As :func:`planet_flux` and :func:`antenna_gain`.
     """
-    flux, diameter = planet_flux(
+    flux, diameter, t_b_used = planet_flux(
         body, mjd, frequency=frequency, t_b=t_b, location=location, ephemeris=ephemeris
     )
     result = antenna_gain(sky_map, flux, diameter, fwhm=fwhm, fit_radius=fit_radius)
@@ -918,5 +931,6 @@ def planet_gain(
             "gain_model_error": model_error,
             "source_name": result.source_name or body,
             "mjd": float(mjd),
+            "t_b": t_b_used,
         }
     )
