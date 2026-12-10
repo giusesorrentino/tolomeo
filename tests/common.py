@@ -329,13 +329,23 @@ def write_map_yaml(folder, text=MAP_YAML, scan=None):
 
 
 def write_calibrator_map(
-    path, amplitude, diameter, mjd=60600.9, header=None, pixel=2.0, n=64, noise=0.005
+    path,
+    amplitude,
+    diameter,
+    mjd=60600.9,
+    header=None,
+    pixel=2.0,
+    n=64,
+    noise=0.005,
+    mean_elevation=45.0,
 ):
     """
     Write the FITS map, in K, of a calibrator: a disc of ``diameter`` arcsec and
     amplitude ``amplitude`` (before the beam) at the centre, in a round beam of 12
-    arcsec without halo, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with white noise of
-    rms ``noise``. ``header`` holds more keywords, as the ones of ``tolomeo map``.
+    arcsec without halo, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with
+    white noise of rms ``noise``, observed at ``mjd`` and at the mean elevation
+    ``mean_elevation`` (degrees). ``header`` holds more keywords, as the ones of
+    ``tolomeo map``.
     """
     freqs = np.fft.fftfreq(n, d=pixel)
     kx, ky = np.meshgrid(freqs, freqs)
@@ -353,6 +363,7 @@ def write_calibrator_map(
         weights=np.full((n, n), noise**-2),
         unit="K",
         mjd=mjd,
+        mean_elevation=mean_elevation,
     )
     write_map(result, path, extra_header=header)
     return path

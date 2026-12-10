@@ -311,6 +311,9 @@ def gls_map(
     hits = hits.reshape(shape)
     image = np.where(hits > 0, x[:n_pixels].reshape(shape), np.nan)
 
+    el = np.rad2deg(scan.pointing.el)
+    mean_el = np.nanmean(el[valid.any(axis=1)])
+
     return MapResult(
         image=image,
         hits=hits,
@@ -323,6 +326,7 @@ def gls_map(
         solver=solver,
         source_name=scan.pointing.source_name,
         mjd=float(np.nanmin(scan.tod.time)),
+        mean_elevation=float(mean_el),
         gain=scan.tod.gain,
     )
 

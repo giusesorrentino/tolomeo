@@ -38,6 +38,14 @@ class GainInfo(BaseModel):
         90 GHz changes from one session to another, so it tells which session the
         gain belongs to. The ``mjd`` of :class:`~tolomeo.calibration.AntennaGain`.
         Defaults to ``None``: not known.
+    mean_elevation : float, optional
+        Mean elevation of the observation of the calibrator, in degrees: the gain
+        changes with the elevation, so it tells how far it is from that of a map it
+        is applied to. The ``mean_elevation`` of
+        :class:`~tolomeo.calibration.AntennaGain`, the ``MEANEL`` of the map of the
+        calibrator. Not the elevation of the map that carries the gain, which is
+        :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
+        Defaults to ``None``: not known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -47,6 +55,7 @@ class GainInfo(BaseModel):
     model_error: float | None = None
     calibrator: str | None = None
     mjd: float | None = None
+    mean_elevation: float | None = None
 
 
 def _gain_info(gain: Any) -> GainInfo | None:
@@ -58,9 +67,10 @@ def _gain_info(gain: Any) -> GainInfo | None:
     gain : float, str, Quantity, GainInfo, AntennaGain or None
         ``None`` gives ``None``, and a :class:`GainInfo` is returned as it is. An
         object with a ``gain`` attribute, as
-        :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors and its
-        calibrator (``gain``, ``gain_error``, ``gain_model_error`` and
-        ``source_name``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
+        :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, its
+        calibrator and the time and elevation of its observation (``gain``,
+        ``gain_error``, ``gain_model_error``, ``source_name``, ``mjd`` and
+        ``mean_elevation``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
         without errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
 
     Returns
@@ -86,6 +96,7 @@ def _gain_info(gain: Any) -> GainInfo | None:
         model_error = gain.gain_model_error
         calibrator = gain.source_name
         mjd = gain.mjd
+        mean_elevation = gain.mean_elevation
 
         return GainInfo(
             value=value,
@@ -93,6 +104,7 @@ def _gain_info(gain: Any) -> GainInfo | None:
             model_error=model_error,
             calibrator=calibrator,
             mjd=mjd,
+            mean_elevation=mean_elevation,
         )
 
     return GainInfo(value=_to_unit(gain, u.K / u.Jy))

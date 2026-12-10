@@ -36,10 +36,11 @@ def write_map(
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
       ``result.geometry`` and the keywords ``OBJECT`` (``result.source_name``, if
       known), ``MJD-OBS`` and ``DATE-OBS`` (``result.mjd`` and the same time as UTC,
-      if known), these three also in the other image HDUs, ``BUNIT`` (if
-      ``result.unit`` is known), ``GAIN``, ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``
-      and ``GAINMJD`` (``result.gain``: value, statistical error and error from the
-      calibrator model in ``K/Jy``, calibrator and MJD of its observation; each only
+      if known), ``MEANEL`` (``result.mean_elevation``, if known), these four also in
+      the other image HDUs, ``BUNIT`` (if ``result.unit`` is known), ``GAIN``,
+      ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``, ``GAINMJD`` and ``GAINEL``
+      (``result.gain``: value, statistical error and error from the calibrator model
+      in ``K/Jy``, calibrator, MJD and mean elevation of its observation; each only
       if known), ``NITER``, ``RESID``,
       ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the package), those of
       ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
@@ -82,6 +83,11 @@ def write_map(
         mjd = result.mjd
         base["MJD-OBS"] = (mjd, "MJD of the first sample")
         base["DATE-OBS"] = (Time(mjd, format="mjd").isot, "UTC of the first sample")
+    if result.mean_elevation is not None:
+        base["MEANEL"] = (
+            result.mean_elevation,
+            "[deg] mean elevation of the boresight",
+        )
     base.update(extra_header or {})
 
     # what read_map needs to rebuild the geometry: the WCS of an azel map has neither
@@ -114,6 +120,11 @@ def write_map(
             hdr["GAINCAL"] = (gain.calibrator, "Source GAIN was measured on")
         if gain.mjd is not None:
             hdr["GAINMJD"] = (gain.mjd, "MJD of the calibrator of GAIN")
+        if gain.mean_elevation is not None:
+            hdr["GAINEL"] = (
+                gain.mean_elevation,
+                "[deg] mean elevation of the calibrator",
+            )
     hdr["NITER"] = (result.n_iter, "Iterations of the solver")
     hdr["RESID"] = (result.residual, "Final relative residual")
     hdr["CONVERGD"] = (result.converged, "The solver reached the tolerance")
@@ -165,7 +176,8 @@ def read_map(path: str | Path) -> MapResult:
         ``solver``, ``unit`` and ``source_name`` come from the ``"WEIGHTS"`` extension
         and the keywords ``CONVERGD``, ``SOLVER``, ``BUNIT`` and ``OBJECT``; a file
         without them gives None, True, ``"cg"`` (the only solver there was), None and
-        None.
+        None. ``mjd``, ``mean_elevation`` and ``gain`` come from ``MJD-OBS``,
+        ``MEANEL`` and the ``GAIN*`` keywords; a file without them gives None.
 
     Notes
     -----
@@ -224,6 +236,7 @@ def read_map(path: str | Path) -> MapResult:
                 model_error=header.get("GAINMODL"),
                 calibrator=header.get("GAINCAL"),
                 mjd=header.get("GAINMJD"),
+                mean_elevation=header.get("GAINEL"),
             )
 
         return MapResult(
@@ -238,5 +251,6 @@ def read_map(path: str | Path) -> MapResult:
             unit=header.get("BUNIT"),
             source_name=header.get("OBJECT"),
             mjd=header.get("MJD-OBS"),
+            mean_elevation=header.get("MEANEL"),
             gain=gain,
         )

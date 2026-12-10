@@ -187,3 +187,10 @@ def test_resolve_gain_another_value_raises():
 def test_gain_info_of_an_antenna_gain_with_mjd():
     # The date of the calibrator goes with the gain.
     assert _gain_info(_antenna_gain(mjd=60765.9201)).mjd == 60765.9201
+
+
+def test_gain_info_of_an_antenna_gain_with_mean_elevation():
+    # The elevation of the calibrator goes with the gain.
+    info = _gain_info(_antenna_gain(mean_elevation=35.0))
+
+    assert info.mean_elevation == 35.0

@@ -331,3 +331,22 @@ def test_gls_map_mjd_of_the_first_sample():
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
     assert result.mjd == float(np.nanmin(scan.tod.time))
+
+
+def test_gls_map_mean_elevation_of_the_samples_in_the_map():
+    # The mean elevation of the boresight, in degrees, over the samples that enter
+    # the map: a flagged sample, or one with every detector outside the map, does not
+    # count, whatever its elevation.
+    scan = make_scan()
+    narrow = MapGeometry(nx=8, ny=18, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
+    scan.tod.flags[:200] = False
+    _, valid = _pointing_matrix(scan.pointing, scan.offsets, narrow)
+    used = valid.any(axis=1) & scan.tod.flags
+    assert 0 < used.sum() < used.size  # both kinds of samples are there
+    scan.pointing.el[:] = np.where(used, np.linspace(0.6, 0.9, used.size), 1.5)
+
+    result = gls_map(scan, narrow, _white_inverse_noise(scan))
+
+    expected = np.rad2deg(scan.pointing.el[used].mean())
+    assert result.mean_elevation == pytest.approx(expected, rel=1e-12)
+    assert isinstance(result.mean_elevation, float)

@@ -263,6 +263,34 @@ def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
     assert result.gain == pytest.approx(gain, rel=0.01)
 
 
+def test_antenna_gain_takes_the_time_and_the_elevation_of_the_map():
+    # The MJD and the mean elevation of the map go with the gain; planet_gain then
+    # puts the MJD it was given, the one of the ephemeris, and keeps the elevation.
+    flux, diameter = planet_flux("uranus", MJD)
+    image = _synthetic(_params(0.03 * flux), diameter)
+    sky_map = MapResult(
+        image=image,
+        hits=np.full(image.shape, 100, dtype=np.int64),
+        n_iter=1,
+        residual=0.0,
+        geometry=_geometry(64, 2.0),
+        solver="cg",
+        weights=np.ones(image.shape),
+        unit="K",
+        mjd=MJD - 0.01,
+        mean_elevation=52.5,
+    )
+
+    result = antenna_gain(sky_map, 20.0)
+    planet = planet_gain(sky_map, "uranus", MJD)
+
+    assert result.mjd == MJD - 0.01
+    assert result.mean_elevation == 52.5
+    assert planet.mjd == MJD
+    assert planet.mean_elevation == 52.5
+    assert "elevation 52.5 deg" in str(planet)
+
+
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
     image = _synthetic(_params(1.0), 0.0)
     sky_map = MapResult(

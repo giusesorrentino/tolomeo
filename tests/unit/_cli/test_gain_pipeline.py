@@ -73,6 +73,17 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert result.source_name == "SRC"  # the name of the YAML file, not OBJECT
 
 
+def test_run_gain_of_a_source_of_known_flux_takes_the_mjd_of_the_map(tmp_path):
+    # Without an ephemeris the MJD is not needed, but the one of the map goes with the
+    # gain, as for a planet.
+    path = _calibrator_fits(tmp_path / "source.fits", GAIN * 50.0, 0.0)
+    config = GainConfig(map=path, source={"flux": 50.0})
+
+    result = GainPipeline(config).run()
+
+    assert result.mjd == MJD
+
+
 # -----------------------------------------------------------------------------
 # the file of the gain
 # -----------------------------------------------------------------------------
@@ -95,6 +106,7 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
 
     gain, provenance = read_gain(output)
     assert gain == _gain_info(result)
+    assert gain.mean_elevation == 45.0  # MEANEL of the map of the calibrator
     assert provenance["map"] == str(config.map)
     assert provenance["source"] == {"body": "uranus"}
     assert provenance["frequency"] == 90.0

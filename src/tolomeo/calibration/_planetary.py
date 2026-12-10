@@ -118,7 +118,11 @@ class AntennaGain(BaseModel):
     source_name : str or None
         Name of the source. Defaults to ``None``.
     mjd : float or None
-        Time of the map, MJD (UTC), when known. Defaults to ``None``.
+        Time of the map, MJD (UTC), when known: the ``mjd`` of the map, or the time
+        given to :func:`planet_gain`. Defaults to ``None``.
+    mean_elevation : float or None
+        Mean elevation of the map, in degrees, when known: its ``mean_elevation``.
+        Defaults to ``None``.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -141,12 +145,16 @@ class AntennaGain(BaseModel):
     n_pixels: int
     source_name: str | None = None
     mjd: float | None = None
+    mean_elevation: float | None = None
 
     def __str__(self) -> str:
         """Summary of the calibration, one line per fact."""
         lines = []
         if self.source_name is not None:
-            when = "" if self.mjd is None else f" (MJD {self.mjd:.4f})"
+            when = [] if self.mjd is None else [f"MJD {self.mjd:.4f}"]
+            if self.mean_elevation is not None:
+                when.append(f"elevation {self.mean_elevation:.1f} deg")
+            when = f" ({', '.join(when)})" if when else ""
             lines.append(f"Source: {self.source_name}{when}")
         gain = f"Gain: {self.gain:.4g} +/- {self.gain_error:.2g} (stat)"
         if self.gain_model_error is not None:
@@ -625,6 +633,8 @@ def antenna_gain(
         chi2_red=chi2_red,
         n_pixels=n_pixels,
         source_name=getattr(sky_map, "source_name", None),
+        mjd=getattr(sky_map, "mjd", None),
+        mean_elevation=getattr(sky_map, "mean_elevation", None),
     )
 
 

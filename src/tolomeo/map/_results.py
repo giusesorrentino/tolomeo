@@ -63,6 +63,11 @@ class MapResult(BaseModel):
         the date of the observation, for example for the ephemeris of a planet.
         :func:`~tolomeo.io.write_map` writes it as ``MJD-OBS`` and ``DATE-OBS``.
         None if it is not known. Defaults to ``None``.
+    mean_elevation : float, optional
+        Mean elevation of the boresight over the samples that enter the map, in
+        degrees: the elevation of the observation, for example for a gain that
+        depends on it. :func:`~tolomeo.io.write_map` writes it as ``MEANEL``. None if
+        it is not known. Defaults to ``None``.
     gain : :class:`~tolomeo.calibration.GainInfo`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam``:
         the one of the TOD the map was made from, or the one of :meth:`to`. Written by
@@ -84,6 +89,7 @@ class MapResult(BaseModel):
     unit: str | None = None
     source_name: str | None = None
     mjd: float | None = None
+    mean_elevation: float | None = None
     gain: GainInfo | None = None
 
     def model_post_init(self, context: Any, /) -> None:

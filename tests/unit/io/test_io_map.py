@@ -17,7 +17,13 @@ NX, NY = 6, 4
 
 
 def _map_result(
-    frame="radec", projection="sin", weights=True, unit="K", source_name=None, mjd=None
+    frame="radec",
+    projection="sin",
+    weights=True,
+    unit="K",
+    source_name=None,
+    mjd=None,
+    mean_elevation=None,
 ):
     """
     A MapResult with random maps on a small grid. The solver is ``"minres"``, not the
@@ -43,6 +49,7 @@ def _map_result(
         unit=unit,
         source_name=source_name,
         mjd=mjd,
+        mean_elevation=mean_elevation,
     )
 
 
@@ -60,6 +67,7 @@ def _assert_same_map(read, result):
     assert read.unit == result.unit
     assert read.source_name == result.source_name
     assert read.mjd == result.mjd
+    assert read.mean_elevation == result.mean_elevation
     assert read.gain == result.gain
 
     geometry, expected = read.geometry, result.geometry
@@ -296,3 +304,42 @@ def test_map_round_trip_gain_mjd(tmp_path):
 
     assert fits.getheader(path, 0)["GAINMJD"] == 60765.9201
     assert read_map(path).gain == gain
+
+
+def test_map_round_trip_mean_elevation(tmp_path):
+    # MEANEL is written in every image HDU and read back.
+    result = _map_result(mean_elevation=47.25)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    with fits.open(path) as hdul:
+        for hdu in hdul[:3]:
+            assert hdu.header["MEANEL"] == 47.25
+    _assert_same_map(read_map(path), result)
+
+
+def test_write_map_without_mean_elevation(tmp_path):
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result(), path)
+
+    assert "MEANEL" not in fits.getheader(path, 0)
+    assert read_map(path).mean_elevation is None
+
+
+def test_map_round_trip_gain_elevation(tmp_path):
+    # The elevation of the calibrator is written as GAINEL, apart from MEANEL, the
+    # elevation of the map itself, and both are read back where they belong.
+    gain = GainInfo(value=0.028, calibrator="MARS", mjd=60765.9201, mean_elevation=35.0)
+    result = _map_result(mean_elevation=60.0).to("mJy/beam", gain=gain)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    header = fits.getheader(path, 0)
+    assert header["GAINEL"] == 35.0
+    assert header["MEANEL"] == 60.0
+    read = read_map(path)
+    assert read.gain == gain
+    assert read.mean_elevation == 60.0
