@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Self
 
 import astropy.units as u
@@ -124,7 +126,7 @@ class MapResult(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: "float | str | u.Quantity | AntennaGain | GainInfo | None" = None,
+        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
         temperature_type: TemperatureType | None = None,
     ) -> Self:
         r"""
@@ -133,16 +135,17 @@ class MapResult(BaseModel):
         ``image`` is multiplied by the conversion factor :math:`c` and ``weights``,
         an inverse variance, is divided by :math:`c^2`; ``gain`` keeps the gain of
         the conversion and ``temperature_type`` the new temperature scale; the
-        other fields do not change. Between a temperature and a flux density per
-        beam (``"Jy/beam"``), or between two temperature scales, the conversion uses
-        the antenna ``gain`` (see Notes); within one scale only the prefix changes,
-        without the gain.
+        other fields do not change. Between a temperature and a flux density, or
+        between two temperature scales or two areas of a flux density (``Jy/beam``,
+        ``Jy/sr``, ``Jy/pixel``), the conversion uses the antenna ``gain`` and the
+        solid angle of its beam (see Notes); within one scale, or one area, only the
+        prefix changes, without the gain.
 
         Parameters
         ----------
         unit : str or :class:`~astropy.units.UnitBase`
-            The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string is
-            read as a FITS unit string.
+            The new unit, for example ``"mK"``, ``"uK"``, ``"mJy/beam"``,
+            ``"MJy/sr"`` or ``"Jy/pixel"``. A string is read as a FITS unit string.
         gain : float, str, Quantity, AntennaGain or GainInfo, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
             temperature and a flux density per beam. A number is in ``K/Jy``, a
@@ -202,7 +205,11 @@ class MapResult(BaseModel):
         has none: the copy keeps it) and :math:`\Omega_B` the solid angle of the beam
         the gain was measured with (``gain.beam_area``); a map in
         :math:`T_A^*` becomes one in :math:`T_b` through :math:`S_\nu`
-        (see :func:`~tolomeo._lib.units._conversion_factor`).
+        (see :func:`~tolomeo._lib.units._conversion_factor`). A surface brightness is
+        :math:`I_\nu = S_\nu / \Omega_B`, and a flux density per pixel
+        :math:`S_\nu\,\Omega_\mathrm{pix} / \Omega_B`, with
+        :math:`\Omega_\mathrm{pix}` the area of a pixel of the map: its sum over a
+        source is the flux density of the source.
 
         For a smoothed map, ``gain`` is the effective gain at the smoothed
         resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and
@@ -224,6 +231,7 @@ class MapResult(BaseModel):
             temperature_type=self.temperature_type,
             target_type=target_type,
             frequency=frequency,
+            pixel_area=self.geometry.pixel_size**2,
         )
 
         # new arrays: the copy shares with this map the fields that are not updated

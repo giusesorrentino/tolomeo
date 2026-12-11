@@ -3,6 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.common import DEC0, RA0
+from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import GainInfo
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 
@@ -147,6 +148,34 @@ def test_map_result_to_brightness_with_the_frequency_of_the_gain():
 
     np.testing.assert_allclose(converted.image, 7.4806, rtol=1e-4)
     assert converted.frequency == 90.0
+
+
+def test_map_result_to_jy_per_pixel_sums_to_the_flux_density():
+    # A point source of 3 Jy in a Gaussian beam of sigma 6 arcsec, on pixels of 2
+    # arcsec: in Jy/pixel the map sums to 3 Jy; in MJy/sr it is S / Omega_B.
+    sigma, pixel, flux = 6.0, 2.0, 3.0
+    geometry = MapGeometry(nx=64, ny=64, pixel_size=pixel, center=(RA0, DEC0))
+    y, x = (np.mgrid[:64, :64] - 31.5) * pixel
+    image = flux * np.exp(-(x**2 + y**2) / (2 * sigma**2))
+    gain = GainInfo(value=0.03, beam_area=2 * np.pi * sigma**2)
+    result = MapResult(
+        image=image,
+        hits=np.ones((64, 64), dtype=np.int64),
+        n_iter=1,
+        residual=0.0,
+        geometry=geometry,
+        solver="cg",
+        unit="Jy/beam",
+        gain=gain,
+    )
+
+    per_pixel = result.to("Jy/pixel")
+    per_sr = result.to("MJy/sr")
+
+    assert per_pixel.image.sum() == pytest.approx(flux, rel=1e-6)
+    assert per_pixel.unit == "Jy pix-1"
+    beam_sr = 2 * np.pi * sigma**2 / _ARCSEC_PER_RAD**2
+    np.testing.assert_allclose(per_sr.image, image / beam_sr / 1e6, rtol=1e-9)
 
 
 def test_map_result_to_brightness_without_frequency_raises():

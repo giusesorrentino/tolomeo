@@ -250,6 +250,12 @@ def test_tod_to_with_a_gain_of_another_band_raises():
         _tod_in_antenna(frequency=150.0).to("mJy/beam", gain=gain)
 
 
+def test_tod_to_jy_per_pixel_raises():
+    # A TOD has no pixels.
+    with pytest.raises(ValueError, match=r"only a map has pixels"):
+        _tod_in_antenna().to("Jy/pixel", gain=GAIN_15DEC)
+
+
 def test_tod_to_brightness_without_frequency_raises():
     with pytest.raises(ValueError, match=r"frequency of the data"):
         _tod_in_antenna(frequency=None).to(

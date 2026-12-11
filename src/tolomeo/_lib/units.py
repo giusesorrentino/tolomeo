@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import numbers
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import astropy.units as u
 from pydantic import BeforeValidator
@@ -195,18 +195,30 @@ def _target_temperature_type(
     return "antenna"
 
 
+# the flux densities over an area, with the unit of each: what _per_beam_factor
+# multiplies to give Jy/beam
+_FLUX_UNITS = (
+    ("beam", u.Jy / u.beam),
+    ("sr", u.Jy / u.sr),
+    ("pixel", u.Jy / u.pix),
+)
+
+
 def _per_beam_factor(
-    temperature_type: TemperatureType,
+    kind: TemperatureType | Literal["beam", "sr", "pixel"],
     *,
     gain: GainInfo | None,
     frequency: float | None,
+    pixel_area: float | None = None,
 ) -> float:
     r"""
-    Flux density per beam of 1 K on the temperature scale ``temperature_type``.
+    Flux density per beam of one unit of the data of ``kind``.
 
-    The conversions between two temperature scales, or between a temperature and a
-    flux density per beam, go through ``Jy/beam``: from a scale to ``Jy/beam``
-    multiply by this factor, from ``Jy/beam`` to a scale divide by it.
+    The conversions between two kinds of data (two temperature scales, a temperature
+    and a flux density, two flux densities over different areas) go through
+    ``Jy/beam``: from a kind to ``Jy/beam`` multiply by this factor, from ``Jy/beam``
+    to a kind divide by it. One unit is 1 K for a temperature scale, 1 Jy over its
+    area for a flux density.
 
     * ``"antenna"``, :math:`T_A^*`: :math:`1/G`, with :math:`G = T_A^* / S` the
       antenna gain in ``K/Jy``.
@@ -233,59 +245,108 @@ def _per_beam_factor(
       the brightness temperature times :math:`x^2 e^x / (e^x - 1)^2`, 0.815 at 90 GHz
       (Planck Collaboration IX 2014, eq. 8). It is monochromatic: over a wide band
       the conversion depends on the bandpass.
+    * ``"beam"``, a flux density per beam (``Jy/beam``): 1.
+    * ``"sr"``, a surface brightness :math:`I_\nu` (``Jy/sr``):
+      :math:`S = I_\nu\,\Omega_B`, so :math:`\Omega_B` in sr.
+    * ``"pixel"``, a flux density per pixel (``Jy/pixel``):
+      :math:`S = S_\mathrm{pix}\,\Omega_B / \Omega_\mathrm{pix}`, with
+      :math:`\Omega_\mathrm{pix}` the area of a pixel: the sum of a map in
+      ``Jy/pixel`` over a source is its flux density.
 
     Parameters
     ----------
-    temperature_type : {"antenna", "brightness", "cmb"}
-        The temperature scale.
+    kind : {"antenna", "brightness", "cmb", "beam", "sr", "pixel"}
+        A temperature scale, or the area of a flux density.
     gain : GainInfo or None
         The antenna gain: its ``value`` for ``"antenna"``, its ``beam_area`` for
-        ``"brightness"`` and ``"cmb"``.
+        every kind but ``"antenna"`` and ``"beam"``.
     frequency : float or None
         Frequency of the data, in GHz, for ``"brightness"`` and ``"cmb"``.
+    pixel_area : float or None, optional
+        Area of a pixel of the map, in square arcsec, for ``"pixel"``. Defaults to
+        ``None``.
 
     Returns
     -------
     float
-        The factor, in ``Jy/beam`` per K.
+        The factor, in ``Jy/beam`` per K, per ``Jy/sr`` or per ``Jy/pixel``.
 
     Raises
     ------
     ValueError
-        If what the scale needs is missing: ``gain`` for ``"antenna"``; ``gain``
-        with its ``beam_area``, and ``frequency``, for ``"brightness"`` and
-        ``"cmb"``.
+        If what ``kind`` needs is missing: ``gain`` for ``"antenna"``; ``gain``
+        with its ``beam_area`` for the others but ``"beam"``; ``frequency`` for
+        ``"brightness"`` and ``"cmb"``; ``pixel_area`` for ``"pixel"``.
     """
-    if temperature_type == "antenna":
+    if kind == "beam":
+        return 1.0
+    if kind == "antenna":
         if gain is None:
             raise ValueError(
                 "Converting between antenna temperature and flux density per beam "
                 "requires the antenna `gain` (in K/Jy)."
             )
         return 1 / gain.value
-    else:
-        if gain is None or gain.beam_area is None:
-            raise ValueError(
-                f"Converting to or from the {temperature_type!r} temperature "
-                "requires the solid angle of the beam: a `gain` with `beam_area`, as "
-                "the one of antenna_gain or planet_gain."
-            )
-        if frequency is None:
-            raise ValueError(
-                f"Converting to or from the {temperature_type!r} temperature "
-                "requires the frequency of the data (in GHz): the `frequency` of the "
-                "data or of their `gain`."
-            )
-        frequency *= 1e9  # in Hz
-        beam_area = gain.beam_area / _ARCSEC_PER_RAD**2  # in sr
-        factor = 2 * k * frequency**2 * beam_area / c**2 / 1e-26
 
-        if temperature_type == "brightness":
-            return factor
-        else:
-            x = h * frequency / (k * _T_CMB)
-            factor2 = x**2 * math.exp(x) / (math.exp(x) - 1) ** 2
-            return factor * factor2
+    # every other kind needs the solid angle of the beam
+    if gain is None or gain.beam_area is None:
+        raise ValueError(
+            f"Converting to or from {kind!r} requires the solid angle of the beam: a "
+            "`gain` with `beam_area`, as the one of antenna_gain or planet_gain."
+        )
+    beam_area = gain.beam_area / _ARCSEC_PER_RAD**2  # in sr
+
+    if kind == "sr":
+        return beam_area
+    if kind == "pixel":
+        if pixel_area is None:
+            raise ValueError(
+                "Converting to or from Jy/pixel requires the area of the pixels: only "
+                "a map has pixels."
+            )
+        return gain.beam_area / pixel_area  # both in square arcsec
+
+    # the brightness and the CMB temperature: the radiation of the source
+    if frequency is None:
+        raise ValueError(
+            f"Converting to or from the {kind!r} temperature requires the frequency "
+            "of the data (in GHz): the `frequency` of the data or of their `gain`."
+        )
+    nu = frequency * 1e9  # in Hz
+    brightness = 2 * k * nu**2 * beam_area / c**2 / 1e-26  # in Jy per K
+    if kind == "brightness":
+        return brightness
+    x = h * nu / (k * _T_CMB)
+    return brightness * x**2 * math.exp(x) / math.expm1(x) ** 2
+
+
+def _unit_kind(
+    unit: u.UnitBase, temperature_type: TemperatureType | None
+) -> tuple[str, u.UnitBase] | None:
+    """
+    Kind of the data in ``unit``, and the unit that :func:`_per_beam_factor` takes.
+
+    Parameters
+    ----------
+    unit : :class:`~astropy.units.UnitBase`
+        Unit of the data.
+    temperature_type : {"antenna", "brightness", "cmb"} or None
+        Scale of the data when ``unit`` is a temperature; None is ``"antenna"``.
+
+    Returns
+    -------
+    tuple of (str, :class:`~astropy.units.UnitBase`) or None
+        ``(scale, K)`` for a temperature; ``("beam", Jy/beam)``, ``("sr", Jy/sr)``
+        or ``("pixel", Jy/pix)`` for a flux density over one of those areas, with
+        any prefix (``MJy/sr``) or angular unit (``Jy/arcsec2`` is a ``"sr"``);
+        None for any other unit, as an angle or a flux density without an area.
+    """
+    if unit.is_equivalent(u.K):
+        return temperature_type or "antenna", u.K
+    for kind, base in _FLUX_UNITS:
+        if unit.is_equivalent(base):
+            return kind, base
+    return None
 
 
 def _conversion_factor(
@@ -296,31 +357,32 @@ def _conversion_factor(
     temperature_type: TemperatureType | None = None,
     target_type: TemperatureType | None = None,
     frequency: float | None = None,
+    pixel_area: float | None = None,
 ) -> tuple[float, str]:
     r"""
     Factor from ``unit`` to ``target``, and ``target`` as a FITS unit string.
 
     The common part of the ``to`` methods (:meth:`tolomeo.map.MapResult.to`,
     :meth:`tolomeo.tod.TimeOrderedData.to`), which multiply their data by the factor.
-    A temperature is on a scale (``temperature_type``): :math:`T_A^*`, the brightness
-    temperature or the temperature of the CMB.
+    Each unit is of a kind (:func:`_unit_kind`): a temperature on a scale
+    (``temperature_type``: :math:`T_A^*`, the brightness temperature, the
+    temperature of the CMB), or a flux density per beam, per steradian or per
+    pixel.
 
-    * Within one scale, between two flux densities per beam and between two angles,
-      only the prefix changes (``K`` to ``mK``): the factor is the one of astropy,
-      and ``gain`` is not used.
-    * Between a temperature and a flux density per beam, or between two scales, the
-      conversion goes through ``Jy/beam``:
+    * Within one kind only the prefix changes (``K`` to ``mK`` on one scale,
+      ``Jy/beam`` to ``mJy/beam``), as for the units of no kind (``rad`` to
+      ``mrad``): the factor is the one of astropy, and ``gain`` is not used.
+    * Between two kinds the conversion goes through ``Jy/beam``:
 
       .. math::
 
-          f = [u \to \mathrm{K}]\,\frac{F(s)}{F(s')}\,[\mathrm{K} \to u'],
+          f = [u \to b]\,\frac{F(\kappa)}{F(\kappa')}\,[b' \to u'],
 
-      with :math:`u` and :math:`u'` the two units, :math:`s` and :math:`s'` their
-      scales, :math:`F(s)` the flux density per beam of 1 K on the scale :math:`s`
-      (:func:`_per_beam_factor`) and the brackets the factors of the prefixes
-      alone. From a flux density per beam the first two factors are
-      :math:`[u \to \mathrm{Jy/beam}]`, to one the last two are
-      :math:`[\mathrm{Jy/beam} \to u']`.
+      with :math:`u` and :math:`u'` the two units, :math:`\kappa` and
+      :math:`\kappa'` their kinds, :math:`b` and :math:`b'` the units of those
+      kinds (``K``, ``Jy/beam``, ``Jy/sr``, ``Jy/pix``), the brackets the factors
+      of the prefixes alone and :math:`F(\kappa)` the flux density per beam of one
+      :math:`b` (:func:`_per_beam_factor`).
 
     Parameters
     ----------
@@ -338,8 +400,11 @@ def _conversion_factor(
         Scale of ``target`` when it is a temperature. None is the scale of ``unit``.
         Defaults to ``None``.
     frequency : float or None, optional
-        Frequency of the data, in GHz, for the brightness temperature. Defaults to
-        ``None``.
+        Frequency of the data, in GHz, for the brightness and the CMB temperature.
+        Defaults to ``None``.
+    pixel_area : float or None, optional
+        Area of a pixel, in square arcsec, for ``Jy/pixel``: only a map has it.
+        Defaults to ``None``.
 
     Returns
     -------
@@ -353,8 +418,9 @@ def _conversion_factor(
     ValueError
         If ``unit`` is None, if a unit is not a FITS unit, if ``unit`` is an angle
         (the phase of the KIDs) and ``target`` is not, if the two units cannot be
-        converted into each other, or if the conversion goes through ``Jy/beam``
-        without what its scales need (see :func:`_per_beam_factor`).
+        converted into each other (as ``K`` and ``Jy`` without an area), or if the
+        conversion goes through ``Jy/beam`` without what its kinds need (see
+        :func:`_per_beam_factor`).
     """
     if unit is None:
         raise ValueError("The unit is not known (None): it cannot be converted.")
@@ -373,37 +439,24 @@ def _conversion_factor(
     temperature_type = temperature_type or "antenna"
     target_type = target_type or temperature_type
 
-    # the scales enter only between a temperature and a flux density per beam, or
-    # between two scales: "K" to "Jy" (without /beam) is still refused by astropy,
-    # while "K" to "mK" and "Jy/beam" to "mJy/beam" only change the prefix
-    per_beam = u.Jy / u.beam
-    source_is_temperature = source.is_equivalent(u.K)
-    new_is_temperature = new.is_equivalent(u.K)
-    through_per_beam = (
-        (source_is_temperature and new.is_equivalent(per_beam))
-        or (source.is_equivalent(per_beam) and new_is_temperature)
-        or (
-            source_is_temperature
-            and new_is_temperature
-            and temperature_type != target_type
-        )
-    )
-    if not through_per_beam:
+    # within one kind only the prefix changes; astropy converts the units of no kind
+    # and refuses what does not convert ("K" to "Jy", without an area)
+    source_kind = _unit_kind(source, temperature_type)
+    new_kind = _unit_kind(new, target_type)
+    if source_kind is None or new_kind is None or source_kind == new_kind:
         return float(source.to(new)), new.to_string("fits")
 
-    # from the data to Jy/beam...
-    if source_is_temperature:
-        scale = _per_beam_factor(temperature_type, gain=gain, frequency=frequency)
-        to_per_beam = source.to(u.K) * scale
-    else:
-        to_per_beam = source.to(per_beam)
+    def per_beam(kind: str) -> float:
+        return _per_beam_factor(
+            kind, gain=gain, frequency=frequency, pixel_area=pixel_area
+        )
 
+    # between two kinds, through Jy/beam: from the data to Jy/beam...
+    kind, base = source_kind
+    to_per_beam = source.to(base) * per_beam(kind)
     # ...and from Jy/beam to the target
-    if new_is_temperature:
-        scale = _per_beam_factor(target_type, gain=gain, frequency=frequency)
-        from_per_beam = u.K.to(new) / scale
-    else:
-        from_per_beam = per_beam.to(new)
+    kind, base = new_kind
+    from_per_beam = base.to(new) / per_beam(kind)
 
     return float(to_per_beam * from_per_beam), new.to_string("fits")
 

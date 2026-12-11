@@ -64,8 +64,9 @@ def _colorbar_label(
         For a temperature, its scale: "Antenna Temperature" and "Brightness
         Temperature" with the unit in Rayleigh-Jeans (``_RJ``), "Temperature" with
         the unit of the CMB (``_CMB``, a thermodynamic temperature, a difference from
-        that of the CMB). "Surface brightness" for a flux density per beam, "Phase"
-        for an angle and "Signal" for any other unit. The unit follows in LaTeX, for
+        that of the CMB). "Surface brightness" for a flux density over a solid
+        angle (``Jy/beam``, ``Jy/sr``, ``Jy/pixel``), "Phase" for an angle and
+        "Signal" for any other unit. The unit follows in LaTeX, for
         example ``"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"``. Without a unit
         it is ``"Signal [arbitrary units]"``; a unit that astropy cannot read is
         shown as it is.
@@ -89,7 +90,8 @@ def _colorbar_label(
             return rf"Temperature [${symbol}_\mathrm{{CMB}}$]"
     if parsed.physical_type == "angle":
         return rf"Phase [${symbol}$]"
-    if parsed.is_equivalent(u.Jy / u.beam):
+    # a flux density over a solid angle: the beam, a steradian or a pixel
+    if any(parsed.is_equivalent(u.Jy / area) for area in (u.beam, u.sr, u.pix)):
         return rf"Surface brightness [${symbol}$]"
     return rf"Signal [${symbol}$]"
 
@@ -144,9 +146,10 @@ def plot_map(
         Label of the colorbar. Defaults to ``None``: built from the unit of the map,
         for a temperature with its scale (``temperature_type``: "Antenna
         Temperature", "Brightness Temperature", or "Temperature" in ``K_CMB``),
-        "Phase" for an angle, "Surface brightness" for a flux density per beam and
-        "Signal" for any other unit, followed by the unit; "Signal [arbitrary
-        units]" without a unit, always for a :class:`~tolomeo.map.BinnedMapResult`.
+        "Phase" for an angle, "Surface brightness" for ``Jy/beam``, ``Jy/sr`` and
+        ``Jy/pixel`` and "Signal" for any other unit, followed by the unit; "Signal
+        [arbitrary units]" without a unit, always for a
+        :class:`~tolomeo.map.BinnedMapResult`.
     offset : "median", float or None, optional
         Value subtracted from the map, whose zero the GLS does not fix: ``"median"``
         for the median of the pixels shown, a number, or None to plot the map as it

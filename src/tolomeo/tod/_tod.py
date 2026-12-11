@@ -207,7 +207,9 @@ class TimeOrderedData(BaseModel):
         with :math:`\Omega_B` the ``beam_area`` of the gain and :math:`\nu` the
         ``frequency`` of the TOD or, when it is not known, of the gain, which the
         copy keeps (see :func:`~tolomeo._lib.units._conversion_factor`).
-        Within one scale only the prefix changes, without the gain. A TOD in
+        A surface brightness (``Jy/sr``) is :math:`S / \Omega_B`; a TOD has no
+        pixels, so no ``Jy/pixel``. Within one scale only the prefix changes, without
+        the gain. A TOD in
         ``rad``, the phase of the KIDs, becomes a temperature with
         :func:`~tolomeo.calibration.antenna_temperature`, not with this method.
 

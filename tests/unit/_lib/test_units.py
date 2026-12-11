@@ -5,6 +5,7 @@ from pydantic import BaseModel, ValidationError
 
 from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import (
+    _ARCSEC_PER_RAD,
     _T_CMB,
     Arcmin,
     Arcsec,
@@ -407,3 +408,87 @@ def test_conversion_factor_cmb_and_back():
     back, _ = _between("K", "mK", temperature_type="cmb", target_type="antenna")
 
     assert there * back == pytest.approx(1.0, rel=1e-12)
+
+
+# -----------------------------------------------------------------------------
+# flux densities over an area: Jy/beam, Jy/sr, Jy/pixel
+# -----------------------------------------------------------------------------
+
+# the solid angle of the beam of 15 December, in sr, and a pixel of 4 arcsec
+OMEGA_15DEC = 379.0 / _ARCSEC_PER_RAD**2
+PIXEL_AREA = 16.0  # square arcsec
+
+
+@pytest.mark.parametrize(
+    "kind, expected",
+    [("beam", 1.0), ("sr", OMEGA_15DEC), ("pixel", 379.0 / PIXEL_AREA)],
+)
+def test_per_beam_factor_of_a_flux_density(kind, expected):
+    # S = 1 Jy/beam, S = I Omega_B, S = S_pix Omega_B / Omega_pix.
+    factor = _per_beam_factor(
+        kind, gain=GAIN_15DEC, frequency=None, pixel_area=PIXEL_AREA
+    )
+
+    assert factor == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kind, gain, pixel_area, match",
+    [
+        ("sr", None, None, r"solid angle of the beam"),
+        ("pixel", GainInfo(value=0.0603), PIXEL_AREA, r"solid angle of the beam"),
+        ("pixel", GAIN_15DEC, None, r"area of the pixels"),
+    ],
+)
+def test_per_beam_factor_of_a_flux_density_missing_raises(
+    kind, gain, pixel_area, match
+):
+    with pytest.raises(ValueError, match=match):
+        _per_beam_factor(kind, gain=gain, frequency=None, pixel_area=pixel_area)
+
+
+def test_conversion_factor_beam_to_sr_and_pixel():
+    # 1 Jy/beam is 1 / Omega_B Jy/sr, 112.3 MJy/sr, and Omega_pix / Omega_B
+    # Jy/pixel, 0.0422 with pixels of 4 arcsec.
+    to_sr, fits = _between("Jy/beam", "MJy/sr", pixel_area=PIXEL_AREA)
+    to_pixel, fits_pixel = _between("Jy/beam", "Jy/pixel", pixel_area=PIXEL_AREA)
+
+    assert to_sr == pytest.approx(1e-6 / OMEGA_15DEC, rel=1e-12)
+    assert to_sr == pytest.approx(112.3, abs=0.1)
+    assert fits == "MJy sr-1"
+    assert to_pixel == pytest.approx(PIXEL_AREA / 379.0, rel=1e-12)
+    assert to_pixel == pytest.approx(0.0422, abs=1e-4)
+    assert fits_pixel == "Jy pix-1"
+
+
+def test_conversion_factor_brightness_to_sr_as_astropy():
+    # I = 2 k nu^2 T_b / c^2: the beam cancels, as in the brightness_temperature
+    # equivalency of astropy without a beam.
+    equivalency = u.brightness_temperature(90 * u.GHz)
+    expected = (1 * u.K).to_value(u.Jy / u.sr, equivalencies=equivalency)
+
+    factor, _ = _between("K", "Jy/sr", temperature_type="brightness")
+
+    assert factor == pytest.approx(expected, rel=1e-9)
+
+
+def test_conversion_factor_cmb_to_sr_as_astropy():
+    equivalency = u.thermodynamic_temperature(90 * u.GHz, T_cmb=_T_CMB * u.K)
+    expected = (1 * u.uK).to_value(u.MJy / u.sr, equivalencies=equivalency)
+
+    factor, _ = _between("uK", "MJy/sr", temperature_type="cmb")
+
+    assert factor == pytest.approx(expected, rel=1e-9)
+
+
+def test_conversion_factor_within_an_area_needs_no_gain():
+    # Jy/sr to Jy/arcsec2 is the same kind: only the units change.
+    factor, fits = _conversion_factor("Jy/sr", "Jy/arcsec2")
+
+    assert factor == pytest.approx(1 / _ARCSEC_PER_RAD**2, rel=1e-12)
+    assert fits == "Jy arcsec-2"
+
+
+def test_conversion_factor_pixel_without_pixel_area_raises():
+    with pytest.raises(ValueError, match=r"only a map has pixels"):
+        _between("K", "Jy/pixel")
