@@ -236,6 +236,18 @@ def test_target_temperature_type(target, requested, current, expected):
     assert _target_temperature_type(target, requested, current) == expected
 
 
+@pytest.mark.parametrize("requested", ["CMB", "Brightness", "ANTENNA"])
+def test_target_temperature_type_in_any_case(requested):
+    assert _target_temperature_type("K", requested, None) == requested.lower()
+
+
+@pytest.mark.parametrize("target", ["K", "Jy/beam"])
+def test_target_temperature_type_unknown_raises(target):
+    # A typo stops the conversion, instead of giving a map with an unknown scale.
+    with pytest.raises(ValueError, match=r"Unknown `temperature_type` 'brigthness'"):
+        _target_temperature_type(target, "brightness", "antenna")
+
+
 @pytest.mark.parametrize("target", ["Jy/beam", "rad"])
 def test_target_temperature_type_of_a_unit_that_is_not_a_temperature_raises(target):
     with pytest.raises(ValueError, match=r"scale of a temperature, but the new unit"):

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import numbers
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 import astropy.units as u
 from pydantic import BeforeValidator
@@ -160,9 +160,10 @@ def _target_temperature_type(
     ----------
     target : str or :class:`~astropy.units.UnitBase`
         The new unit. A string is read as a FITS unit string.
-    requested : {"antenna", "brightness", "cmb"} or None
-        The scale asked for, the ``temperature_type`` of the ``to`` method. None:
-        the scale the data already have.
+    requested : str or None
+        The scale asked for, the ``temperature_type`` of the ``to`` method:
+        ``"antenna"``, ``"brightness"`` or ``"cmb"``, in any case. None: the scale
+        the data already have.
     current : {"antenna", "brightness", "cmb"} or None
         The scale of the data before the conversion; None when they are not a
         temperature (a flux density per beam, the phase of the KIDs).
@@ -178,8 +179,19 @@ def _target_temperature_type(
     Raises
     ------
     ValueError
-        If ``requested`` is given and ``target`` is not a temperature.
+        If ``requested`` is not a known scale, or if it is given and ``target`` is
+        not a temperature.
     """
+    # the scale in any case ("CMB" is "cmb"), and only one of the known ones
+    if requested is not None:
+        scales = get_args(TemperatureType)
+        if requested.lower() not in scales:
+            raise ValueError(
+                f"Unknown `temperature_type` {requested!r}: it is one of "
+                f"{', '.join(map(repr, scales))}, in any case."
+            )
+        requested = requested.lower()
+
     if not _is_temperature(target):
         if requested is not None:
             raise ValueError(

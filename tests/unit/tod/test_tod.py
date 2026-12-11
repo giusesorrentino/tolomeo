@@ -250,6 +250,17 @@ def test_tod_to_with_a_gain_of_another_band_raises():
         _tod_in_antenna(frequency=150.0).to("mJy/beam", gain=gain)
 
 
+def test_tod_to_cmb_in_upper_case():
+    # "CMB" is "cmb": the same signal, and the scale of the copy in lower case.
+    tod = _tod_in_antenna()
+
+    upper = tod.to("mK", gain=GAIN_15DEC, temperature_type="CMB")
+    lower = tod.to("mK", gain=GAIN_15DEC, temperature_type="cmb")
+
+    np.testing.assert_array_equal(upper.signal, lower.signal)
+    assert upper.temperature_type == "cmb"
+
+
 def test_tod_to_jy_per_pixel_raises():
     # A TOD has no pixels.
     with pytest.raises(ValueError, match=r"only a map has pixels"):

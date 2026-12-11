@@ -227,8 +227,9 @@ class TimeOrderedData(BaseModel):
             other data) is used as it is. The copy stores it in ``gain``. Defaults to
             ``None``: the gain already in ``gain``, if any.
         temperature_type : {"antenna", "brightness", "cmb"} or None, optional
-            Temperature scale of the new unit, only when it is a temperature. None
-            keeps the scale of the TOD, or gives ``"antenna"`` from ``Jy/beam``.
+            Temperature scale of the new unit, only when it is a temperature, in any
+            case (``"CMB"`` is ``"cmb"``). None keeps the scale of the TOD, or gives
+            ``"antenna"`` from a flux density.
             Defaults to ``None``.
 
         Returns
