@@ -70,6 +70,7 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert abs(result.gain - GAIN) < 4 * result.gain_error
     assert result.diameter == (0.0 if diameter is None else diameter)
     assert result.flux == flux
+    assert result.frequency == 90.0  # the frequency of the YAML file, by default
     assert result.t_b is None  # no planet, no temperature
     assert result.source_name == "SRC"  # the name of the YAML file, not OBJECT
 
@@ -110,10 +111,12 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     assert gain.mean_elevation == 45.0  # MEANEL of the map of the calibrator
     assert provenance["map"] == str(config.map)
     assert provenance["source"] == {"body": "uranus"}
-    assert provenance["frequency"] == 90.0
-    # what was used, not what the YAML file says: the MJD of the map, the flux
-    # density and the diameter of the ephemeris, and the results of the fit
-    assert provenance["mjd"] == MJD
+    # the frequency and the MJD of the map go with the gain, only once
+    assert gain.frequency == 90.0
+    assert gain.mjd == MJD
+    assert not {"frequency", "mjd"} & set(provenance)
+    # what was used, not what the YAML file says: the flux density and the
+    # diameter of the ephemeris, and the results of the fit
     assert provenance["flux"] == result.flux
     assert provenance["diameter"] == result.diameter
     assert provenance["t_b"] == result.t_b

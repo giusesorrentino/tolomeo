@@ -42,9 +42,9 @@ class GainPipeline:
 
         With ``output.gain`` the gain is also written with
         :func:`~tolomeo.io.write_gain`, with its provenance: the map, the source as
-        in the YAML file, the frequency, the MJD, the flux density, the diameter and
-        the brightness temperature (``t_b``, None for a source of known flux density)
-        used, the results of the fit and, if the map was calibrated on the skydips
+        in the YAML file, the flux density, the diameter and the brightness
+        temperature (``t_b``, None for a source of known flux density) used, the
+        results of the fit and, if the map was calibrated on the skydips
         by ``tolomeo map`` (``CALIB`` in its header), its calibration (``T_atm``,
         ``tau_atm``, ``correct_opacity``). An existing file stops the run before the
         map is read, unless ``output.overwrite``.
@@ -104,6 +104,7 @@ class GainPipeline:
                 fwhm=config.fit.fwhm,
                 fit_radius=config.fit.radius,
                 diameter=diameter,
+                frequency=config.frequency,
             )
             # antenna_gain names the source from the map (OBJECT): the name in the
             # YAML file, if given, is the calibrator
@@ -117,8 +118,6 @@ class GainPipeline:
             provenance = {
                 "map": str(config.map),
                 "source": config.source.model_dump(exclude_none=True),
-                "frequency": config.frequency,
-                "mjd": gain.mjd,
                 "flux": gain.flux,
                 "diameter": gain.diameter,
                 "t_b": gain.t_b,
