@@ -5,10 +5,10 @@ from importlib.metadata import PackageNotFoundError, version
 
 from astropy.io import fits
 
-from .._lib.gain import _gain_info
-from ..calibration import AntennaGain, antenna_gain, planet_gain
-from ..io import read_map, write_gain
-from .gain_config import GainConfig
+from ..._lib.gain import _gain_info
+from ...calibration import AntennaGain, antenna_gain, planet_gain
+from ...io import read_map, write_gain
+from .config import GainConfig
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +17,14 @@ class GainPipeline:
     """
     Measure the antenna gain on the map of a calibrator, for ``tolomeo gain``.
 
-    The counterpart of :class:`~tolomeo._cli.map_pipeline.MapPipeline` for ``tolomeo gain``:
+    The counterpart of :class:`~tolomeo._cli.map.pipeline.MapPipeline` for ``tolomeo gain``:
     it is built from the configuration and does the work in :meth:`run`.
 
     Parameters
     ----------
-    config : :class:`~tolomeo._cli.gain_config.GainConfig`
+    config : :class:`~tolomeo._cli.gain.config.GainConfig`
         The configuration, from :meth:`GainConfig.from_yaml
-        <tolomeo._cli.gain_config.GainConfig.from_yaml>`.
+        <tolomeo._cli.gain.config.GainConfig.from_yaml>`.
     """
 
     def __init__(self, config: GainConfig) -> None:

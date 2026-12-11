@@ -5,17 +5,17 @@ from pathlib import Path
 import matplotlib
 import matplotlib.pyplot as plt
 
-from .._lib.messages import _warn
-from ..calibration import antenna_temperature, skydip_responsivity
-from ..io import read_skydip, write_map
-from ..map import MapGeometry, MapResult
-from ..mapmaking import InverseNoise, estimate_inverse_noise, gls_map
-from ..mapmaking._noise import LeaveOneOutError
-from ..masks._masks import RadiusMask
-from ..plotting import plot_map
-from ..processing import process_tod
-from ..tod import Scan
-from .map_config import MapConfig
+from ..._lib.messages import _warn
+from ...calibration import antenna_temperature, skydip_responsivity
+from ...io import read_skydip, write_map
+from ...map import MapGeometry, MapResult
+from ...mapmaking import InverseNoise, estimate_inverse_noise, gls_map
+from ...mapmaking._noise import LeaveOneOutError
+from ...masks._masks import RadiusMask
+from ...plotting import plot_map
+from ...processing import process_tod
+from ...tod import Scan
+from .config import MapConfig
 
 logger = logging.getLogger(__name__)
 

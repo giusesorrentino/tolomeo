@@ -33,9 +33,9 @@ from typing import Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .._lib.units import Arcsec, GHz, Jansky, Kelvin
-from .._typing import SolarSystemBody
-from ._yaml import _required, _resolve
+from ..._lib.units import Arcsec, GHz, Jansky, Kelvin
+from ..._typing import SolarSystemBody
+from .._yaml import _required, _resolve
 
 
 class SourceConfig(BaseModel):

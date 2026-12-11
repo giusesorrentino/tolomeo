@@ -11,7 +11,7 @@ from tests.common import (
     write_map_yaml,
     write_scan_dir,
 )
-from tolomeo._cli.map_config import (
+from tolomeo._cli.map.config import (
     CalibrationConfig,
     MapConfig,
     MapMakingConfig,

@@ -15,7 +15,7 @@ from tests.common import (
     make_two_passes,
     write_skydip,
 )
-from tolomeo._cli.map_config import (
+from tolomeo._cli.map.config import (
     CalibrationConfig,
     MapConfig,
     MapMakingConfig,
@@ -23,7 +23,7 @@ from tolomeo._cli.map_config import (
     NoiseConfig,
     PatchConfig,
 )
-from tolomeo._cli.map_pipeline import MapPipeline
+from tolomeo._cli.map.pipeline import MapPipeline
 from tolomeo.calibration import GainInfo
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise

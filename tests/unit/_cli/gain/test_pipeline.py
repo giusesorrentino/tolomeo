@@ -1,8 +1,8 @@
 import pytest
 
 from tests.common import write_calibrator_map
-from tolomeo._cli.gain_config import GainConfig
-from tolomeo._cli.gain_pipeline import GainPipeline
+from tolomeo._cli.gain.config import GainConfig
+from tolomeo._cli.gain.pipeline import GainPipeline
 from tolomeo._lib.gain import _gain_info
 from tolomeo.calibration import planet_flux
 from tolomeo.io import read_gain

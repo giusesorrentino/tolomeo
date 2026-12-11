@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._cli.gain_config import (
+from tolomeo._cli.gain.config import (
     FitConfig,
     GainConfig,
     GainOutputConfig,

@@ -7,10 +7,8 @@ from pathlib import Path
 
 from yaml import YAMLError
 
-from .gain_config import GainConfig
-from .gain_pipeline import GainPipeline
-from .map_config import MapConfig
-from .map_pipeline import MapPipeline
+from .gain import GainConfig, GainPipeline
+from .map import MapConfig, MapPipeline
 
 
 def main(argv: list[str] | None = None) -> int:
