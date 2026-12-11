@@ -9,6 +9,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.colors import Colormap, ListedColormap
 from matplotlib.figure import Figure
+from matplotlib.patches import Ellipse
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from .._typing import PlotCoords, TemperatureType
@@ -110,6 +111,8 @@ def plot_map(
     ylim: tuple[float, float] | None = None,
     crop: bool = True,
     contour: bool = False,
+    beam: float | tuple[float, float, float] | None = None,
+    beam_color: str = "yellow",
 ) -> Figure:
     """
     Plot a map, with its colorbar.
@@ -166,6 +169,21 @@ def plot_map(
     contour : bool, optional
         Draw contours at 10, 30, 50, 70 and 90 percent of the peak of the pixels
         shown; none if the peak is not positive. Defaults to ``False``.
+    beam : float, tuple of 3 float or None, optional
+        Beam to draw, as a hatched ellipse at its half maximum, in the lower left
+        corner of the limits of the figure (it does not follow limits changed
+        afterwards). A number is the FWHM of a round beam, in arcsec; a tuple is
+        ``(fwhm_major, fwhm_minor, angle)``, in arcsec and radians, with the angle of
+        the major axis from the x axis of the map towards the y axis: the
+        ``fwhm_major``, ``fwhm_minor`` and ``angle`` of
+        :class:`~tolomeo.calibration.AntennaGain`, or of the ``fit`` in the
+        provenance of a gain file. With a halo the FWHM of the core is narrower
+        than the half maximum of the whole beam: give the latter for the
+        resolution. Defaults to ``None``: no beam.
+    beam_color : str, optional
+        Colour of the beam, any colour of matplotlib: one that stands out on the
+        colour of zero in ``cmap``, where the beam is drawn. Defaults to
+        ``"yellow"``, for the dark zero of ``"afmhot"``.
 
     Returns
     -------
@@ -335,6 +353,36 @@ def plot_map(
             ax.set_xlim(xlim)
         if ylim is not None:
             ax.set_ylim(ylim)
+
+        if beam is not None:
+            if isinstance(beam, (int, float)):
+                beam = (beam, beam, 0.0)
+
+            factor = 60 if coords == "offset" else geometry.pixel_size
+
+            fwhm_major = beam[0] / factor
+            fwhm_minor = beam[1] / factor
+            angle = np.rad2deg(beam[2])
+
+            # in the lower left corner of the final limits
+            x_lim = ax.get_xlim()
+            y_lim = ax.get_ylim()
+            x0 = x_lim[0] + 0.16 * (x_lim[1] - x_lim[0])
+            y0 = y_lim[0] + 0.16 * (y_lim[1] - y_lim[0])
+
+            ellipse = Ellipse(
+                xy=(x0, y0),
+                width=fwhm_major,
+                height=fwhm_minor,
+                angle=angle,
+                facecolor="none",
+                edgecolor=beam_color,
+                hatch="//////",
+                linewidth=1,
+                zorder=10,
+            )
+
+            ax.add_patch(ellipse)
 
         # without axes_class the colorbar axis would be a WCSAxes too
         cax = make_axes_locatable(ax).append_axes(

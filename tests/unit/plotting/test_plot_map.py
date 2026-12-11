@@ -2,7 +2,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from astropy.visualization.wcsaxes import WCSAxes
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
+from matplotlib.patches import Ellipse
 
 from tests.common import DEC0, RA0
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
@@ -296,3 +298,74 @@ def test_plot_map_invalid_min_hits_frac_raises(min_hits_frac):
 def test_plot_map_nothing_to_show_raises():
     with pytest.raises(ValueError):
         plot_map(_map_result(image=np.full((NY, NX), np.nan)))
+
+
+# -----------------------------------------------------------------------------
+# the beam
+# -----------------------------------------------------------------------------
+
+
+def _beams(fig):
+    """The ellipses drawn on the axes of the map."""
+    return [patch for patch in fig.axes[0].patches if isinstance(patch, Ellipse)]
+
+
+def test_plot_map_without_beam():
+    fig = plot_map(_map_result())
+
+    assert _beams(fig) == []
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("beam", [12, 12.0])
+def test_plot_map_round_beam(beam):
+    # A number, int or float, is the FWHM of a round beam, in arcsec: in arcmin on
+    # the offset axes.
+    fig = plot_map(_map_result(), beam=beam)
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.width == pytest.approx(12 / 60)
+    assert ellipse.height == pytest.approx(12 / 60)
+    assert ellipse.angle == 0.0
+
+    plt.close(fig)
+
+
+def test_plot_map_elliptical_beam_offset_coords():
+    # The FWHM of the fit in arcsec become arcmin, its angle in radians degrees; the
+    # beam is in the lower left corner of the limits.
+    fig = plot_map(_map_result(), beam=(18.0, 10.0, -0.6), beam_color="white")
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.width == pytest.approx(18.0 / 60)
+    assert ellipse.height == pytest.approx(10.0 / 60)
+    assert ellipse.angle == pytest.approx(np.rad2deg(-0.6))
+    assert ellipse.get_edgecolor() == to_rgba("white")
+    x0, y0 = ellipse.center
+    x_lim, y_lim = fig.axes[0].get_xlim(), fig.axes[0].get_ylim()
+    assert x_lim[0] < x0 < (x_lim[0] + x_lim[1]) / 2
+    assert y_lim[0] < y0 < (y_lim[0] + y_lim[1]) / 2
+
+    plt.close(fig)
+
+
+def test_plot_map_beam_world_coords():
+    # On WCSAxes the image is in pixels: the FWHM are divided by the pixel size.
+    fig = plot_map(_map_result(), coords="world", beam=(18.0, 12.0, 0.0))
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.width == pytest.approx(18.0 / 6.0)
+    assert ellipse.height == pytest.approx(12.0 / 6.0)
+
+    plt.close(fig)
+
+
+def test_plot_map_beam_with_given_limits():
+    # With xlim and ylim the beam goes in the corner of those limits.
+    fig = plot_map(_map_result(), beam=12, xlim=(-0.5, 0.5), ylim=(-0.4, 0.4))
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.center == pytest.approx((-0.5 + 0.16, -0.4 + 0.16 * 0.8))
+
+    plt.close(fig)
