@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import astropy.units as u
 from pydantic import BeforeValidator
-from scipy.constants import c, k
+from scipy.constants import c, h, k
 
 from .._typing import TemperatureType
 
@@ -38,6 +38,9 @@ _SECONDS_PER_DAY = 86400.0
 _ARCSEC_PER_DEG = 3600.0
 _ARCMIN_PER_RAD = 180 * 60 / math.pi
 _ARCSEC_PER_RAD = 180 * 3600 / math.pi
+
+# temperature of the CMB, in K (Fixsen 2009, ApJ 707, 916)
+_T_CMB = 2.72548
 
 
 def _to_unit(value: Any, unit: u.UnitBase) -> float:
@@ -216,7 +219,20 @@ def _per_beam_factor(
 
       with :math:`\nu` the frequency and :math:`\Omega_B` the solid angle of the
       beam (``gain.beam_area``).
-    * ``"cmb"``, the thermodynamic temperature of the CMB: not implemented yet.
+    * ``"cmb"``, the thermodynamic temperature of the CMB,
+      :math:`\Delta T_\mathrm{CMB}`: the derivative of the Planck function at
+      :math:`T_0` (``_T_CMB``) over the beam,
+
+      .. math::
+
+          \frac{S}{\Delta T_\mathrm{CMB}}
+          = \frac{\partial B_\nu}{\partial T}\bigg|_{T_0}\Omega_B
+          = \frac{2 k \nu^2\,\Omega_B}{c^2}\,\frac{x^2 e^x}{(e^x - 1)^2},
+          \qquad x = \frac{h\nu}{k T_0},
+
+      the brightness temperature times :math:`x^2 e^x / (e^x - 1)^2`, 0.815 at 90 GHz
+      (Planck Collaboration IX 2014, eq. 8). It is monochromatic: over a wide band
+      the conversion depends on the bandpass.
 
     Parameters
     ----------
@@ -224,9 +240,9 @@ def _per_beam_factor(
         The temperature scale.
     gain : GainInfo or None
         The antenna gain: its ``value`` for ``"antenna"``, its ``beam_area`` for
-        ``"brightness"``.
+        ``"brightness"`` and ``"cmb"``.
     frequency : float or None
-        Frequency of the data, in GHz, for ``"brightness"``.
+        Frequency of the data, in GHz, for ``"brightness"`` and ``"cmb"``.
 
     Returns
     -------
@@ -237,9 +253,8 @@ def _per_beam_factor(
     ------
     ValueError
         If what the scale needs is missing: ``gain`` for ``"antenna"``; ``gain``
-        with its ``beam_area``, and ``frequency``, for ``"brightness"``.
-    NotImplementedError
-        For ``"cmb"``.
+        with its ``beam_area``, and ``frequency``, for ``"brightness"`` and
+        ``"cmb"``.
     """
     if temperature_type == "antenna":
         if gain is None:
@@ -248,27 +263,29 @@ def _per_beam_factor(
                 "requires the antenna `gain` (in K/Jy)."
             )
         return 1 / gain.value
-    if temperature_type == "brightness":
+    else:
         if gain is None or gain.beam_area is None:
             raise ValueError(
-                "Converting to or from a brightness temperature requires the solid "
-                "angle of the beam: a `gain` with `beam_area`, as the one of "
-                "antenna_gain or planet_gain."
+                f"Converting to or from the {temperature_type!r} temperature "
+                "requires the solid angle of the beam: a `gain` with `beam_area`, as "
+                "the one of antenna_gain or planet_gain."
             )
         if frequency is None:
             raise ValueError(
-                "Converting to or from a brightness temperature requires the "
-                "frequency of the data (in GHz): the `frequency` of the data or of "
-                "their `gain`."
+                f"Converting to or from the {temperature_type!r} temperature "
+                "requires the frequency of the data (in GHz): the `frequency` of the "
+                "data or of their `gain`."
             )
         frequency *= 1e9  # in Hz
         beam_area = gain.beam_area / _ARCSEC_PER_RAD**2  # in sr
-        factor = 2 * k * frequency**2 * beam_area / c**2
-        return factor / 1e-26  # in Jy
-    if temperature_type == "cmb":
-        raise NotImplementedError(
-            "The temperature scale of the CMB is not implemented yet."
-        )
+        factor = 2 * k * frequency**2 * beam_area / c**2 / 1e-26
+
+        if temperature_type == "brightness":
+            return factor
+        else:
+            x = h * frequency / (k * _T_CMB)
+            factor2 = x**2 * math.exp(x) / (math.exp(x) - 1) ** 2
+            return factor * factor2
 
 
 def _conversion_factor(
@@ -338,8 +355,6 @@ def _conversion_factor(
         (the phase of the KIDs) and ``target`` is not, if the two units cannot be
         converted into each other, or if the conversion goes through ``Jy/beam``
         without what its scales need (see :func:`_per_beam_factor`).
-    NotImplementedError
-        If the conversion goes through the scale ``"cmb"``.
     """
     if unit is None:
         raise ValueError("The unit is not known (None): it cannot be converted.")

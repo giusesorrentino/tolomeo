@@ -224,7 +224,7 @@ class Scan(BaseModel):
 
         Raises
         ------
-        ValueError, NotImplementedError
+        ValueError
             As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
         """
         tod = self.tod.to(unit, gain=gain, temperature_type=temperature_type)

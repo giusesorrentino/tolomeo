@@ -5,6 +5,7 @@ from pydantic import BaseModel, ValidationError
 
 from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import (
+    _T_CMB,
     Arcmin,
     Arcsec,
     Days,
@@ -303,9 +304,30 @@ def test_per_beam_factor_missing_raises(temperature_type, gain, frequency, match
         _per_beam_factor(temperature_type, gain=gain, frequency=frequency)
 
 
-def test_per_beam_factor_cmb_is_not_implemented():
-    with pytest.raises(NotImplementedError, match=r"CMB"):
-        _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=90.0)
+def test_per_beam_factor_cmb_as_astropy():
+    # dB/dT at T_CMB over the beam, against the thermodynamic_temperature
+    # equivalency of astropy, written independently, with the same T_CMB.
+    equivalency = u.thermodynamic_temperature(90 * u.GHz, T_cmb=_T_CMB * u.K)
+    per_sr = (1 * u.K).to_value(u.Jy / u.sr, equivalencies=equivalency)
+    expected = per_sr * (379 * u.arcsec**2).to_value(u.sr)
+
+    factor = _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=90.0)
+
+    assert factor == pytest.approx(expected, rel=1e-9)
+    assert factor == pytest.approx(1.806, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    "gain, frequency, match",
+    [
+        (None, 90.0, r"solid angle of the beam"),
+        (GainInfo(value=0.0603), 90.0, r"solid angle of the beam"),
+        (GAIN_15DEC, None, r"frequency of the data"),
+    ],
+)
+def test_per_beam_factor_cmb_missing_raises(gain, frequency, match):
+    with pytest.raises(ValueError, match=match):
+        _per_beam_factor("cmb", gain=gain, frequency=frequency)
 
 
 # -----------------------------------------------------------------------------
@@ -368,6 +390,20 @@ def test_conversion_factor_within_a_scale_needs_no_gain():
     assert fits == "mK"
 
 
-def test_conversion_factor_cmb_is_not_implemented():
-    with pytest.raises(NotImplementedError, match=r"CMB"):
-        _between("K", "K", target_type="cmb")
+def test_conversion_factor_brightness_to_cmb():
+    # At 90 GHz, Delta T_CMB = T_RJ (e^x - 1)^2 / (x^2 e^x) = 1.228 T_RJ, with
+    # x = h nu / k T_CMB = 1.585: the beam and the gain cancel.
+    x = 1.5848
+    expected = np.expm1(x) ** 2 / (x**2 * np.exp(x))
+
+    factor, _ = _between("K", "uK", temperature_type="brightness", target_type="cmb")
+
+    assert factor == pytest.approx(1e6 * expected, rel=1e-4)
+    assert factor == pytest.approx(1.228e6, rel=1e-3)
+
+
+def test_conversion_factor_cmb_and_back():
+    there, _ = _between("mK", "K", temperature_type="antenna", target_type="cmb")
+    back, _ = _between("K", "mK", temperature_type="cmb", target_type="antenna")
+
+    assert there * back == pytest.approx(1.0, rel=1e-12)

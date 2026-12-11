@@ -247,8 +247,6 @@ class TimeOrderedData(BaseModel):
             ``beam_area`` or a ``frequency``), if this TOD already has a ``gain``
             and ``gain`` has another value, or if the TOD and the gain have
             different frequencies.
-        NotImplementedError
-            If the conversion goes through the temperature of the CMB.
         """
         gain_info, _ = _resolve_gain(self.gain, gain)
         frequency = _resolve_frequency(self.frequency, gain_info)

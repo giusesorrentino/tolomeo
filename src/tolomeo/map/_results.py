@@ -175,8 +175,6 @@ class MapResult(BaseModel):
             ``frequency``), if this map already has a ``gain`` and ``gain`` has
             another value (see Notes), or if the map and the gain have different
             frequencies.
-        NotImplementedError
-            If the conversion goes through the temperature of the CMB.
 
         Notes
         -----

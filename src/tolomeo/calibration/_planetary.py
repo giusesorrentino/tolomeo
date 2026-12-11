@@ -10,7 +10,7 @@ from scipy.ndimage import gaussian_filter
 from scipy.optimize import least_squares
 from scipy.special import j1
 
-from .._lib.units import _ARCSEC_PER_RAD, _is_temperature, _to_unit
+from .._lib.units import _ARCSEC_PER_RAD, _T_CMB, _is_temperature, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates._ephemeris import body_ephemeris
 from ..map import BinnedMapResult, MapResult
@@ -22,9 +22,6 @@ __all__ = [
     "planet_flux",
     "planet_gain",
 ]
-
-# temperature of the CMB, in K (Fixsen 2009, ApJ 707, 916)
-_T_CMB = 2.7255
 
 # one jansky, in W m-2 Hz-1
 _JANSKY = 1e-26

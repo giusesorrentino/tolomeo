@@ -154,7 +154,7 @@ def test_brightness_error_of_mars_is_its_five_percent():
 def test_planet_flux_of_uranus():
     # Check the flux density against the formula written here, with the diameter of
     # the ephemeris, and that Uranus is a few jansky of about 3.7 arcsec.
-    nu, t_b, t_cmb = 90e9, 120.0, 2.7255
+    nu, t_b, t_cmb = 90e9, 120.0, 2.72548  # T_CMB of Fixsen 2009
 
     flux, diameter, t_b_used = planet_flux("uranus", MJD, t_b=t_b)
 
