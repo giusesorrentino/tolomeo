@@ -323,6 +323,8 @@ def gls_map(
         weights=weights.reshape(shape),
         converged=converged,
         unit=scan.tod.unit,
+        temperature_type=scan.tod.temperature_type,
+        frequency=scan.tod.frequency,
         solver=solver,
         source_name=scan.pointing.source_name,
         mjd=float(np.nanmin(scan.tod.time)),

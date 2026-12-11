@@ -16,6 +16,7 @@ from tests.common import (
     SUBSCAN_LEN,
     make_scan,
 )
+from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
@@ -153,6 +154,20 @@ def test_scan_to_converts_the_tod():
     assert converted.pointing is scan.pointing
     assert converted.channel_ids == scan.channel_ids
     assert scan.tod.unit == "K"
+
+
+def test_scan_to_passes_the_temperature_scale():
+    # The scale goes to TimeOrderedData.to as it is.
+    scan = make_scan()
+    tod = scan.tod.model_copy(update={"unit": "K", "frequency": 90.0})
+    scan = scan.model_copy(update={"tod": tod})
+    gain = GainInfo(value=0.0603, beam_area=379.0)
+
+    converted = scan.to("K", gain=gain, temperature_type="brightness")
+
+    expected = scan.tod.to("K", gain=gain, temperature_type="brightness")
+    np.testing.assert_array_equal(converted.tod.signal, expected.signal)
+    assert converted.tod.temperature_type == "brightness"
 
 
 def test_scan_make_comoving_follows_the_moon():

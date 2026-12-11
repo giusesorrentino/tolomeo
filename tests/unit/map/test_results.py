@@ -121,6 +121,40 @@ def test_map_result_to_jy_per_beam(gain):
     assert converted.unit == "Jy beam-1"
 
 
+def test_map_result_to_brightness_temperature():
+    # T_b = 7.48 T_A* with the gain of 15 December at 90 GHz; the weights, an inverse
+    # variance, scale as the inverse square, and the scale goes with the copy.
+    gain = GainInfo(value=0.0603, beam_area=379.0)
+    result = _map_result(
+        image=np.ones(SHAPE), unit="K", temperature_type="antenna", frequency=90.0
+    )
+
+    converted = result.to("K", gain=gain, temperature_type="brightness")
+
+    np.testing.assert_allclose(converted.image, 7.4806, rtol=1e-4)
+    np.testing.assert_allclose(converted.weights, result.weights / 7.4806**2, rtol=1e-4)
+    assert converted.temperature_type == "brightness"
+    assert converted.to("mJy/beam").temperature_type is None
+
+
+def test_map_result_to_brightness_with_the_frequency_of_the_gain():
+    # A map made before FREQ existed takes the frequency of the gain, and keeps it:
+    # the map written after the conversion has FREQ.
+    gain = GainInfo(value=0.0603, frequency=90.0, beam_area=379.0)
+    result = _map_result(image=np.ones(SHAPE), unit="K")
+
+    converted = result.to("K", gain=gain, temperature_type="brightness")
+
+    np.testing.assert_allclose(converted.image, 7.4806, rtol=1e-4)
+    assert converted.frequency == 90.0
+
+
+def test_map_result_to_brightness_without_frequency_raises():
+    gain = GainInfo(value=0.0603, beam_area=379.0)
+    with pytest.raises(ValueError, match=r"frequency of the data"):
+        _map_result(unit="K").to("K", gain=gain, temperature_type="brightness")
+
+
 def test_map_result_to_jy_per_beam_without_gain_raises():
     with pytest.raises(ValueError, match="requires the antenna `gain`"):
         _map_result(unit="K").to("Jy/beam")

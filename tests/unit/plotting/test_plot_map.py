@@ -14,7 +14,7 @@ NX, NY = 20, 16
 GEOMETRY = MapGeometry(nx=NX, ny=NY, pixel_size=6.0, center=(RA0, DEC0))
 
 
-def _map_result(image=None, hits=None, unit=None):
+def _map_result(image=None, hits=None, unit=None, temperature_type=None):
     """A MapResult with a Gaussian source on noise, every pixel observed 10 times."""
     if image is None:
         y, x = np.mgrid[:NY, :NX]
@@ -28,6 +28,7 @@ def _map_result(image=None, hits=None, unit=None):
         geometry=GEOMETRY,
         solver="cg",
         unit=unit,
+        temperature_type=temperature_type,
     )
 
 
@@ -77,6 +78,25 @@ def test_plot_map_binned_result():
 )
 def test_plot_map_label_from_unit(unit, label):
     fig = plot_map(_map_result(unit=unit))
+
+    assert fig.axes[1].get_ylabel() == label
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("temperature_type", "label"),
+    [
+        (None, r"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"),
+        ("antenna", r"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"),
+        ("brightness", r"Brightness Temperature [$\mathrm{mK}_\mathrm{RJ}$]"),
+        ("cmb", r"Temperature [$\mathrm{mK}_\mathrm{CMB}$]"),
+    ],
+)
+def test_plot_map_label_from_temperature_type(temperature_type, label):
+    # The scale of a map in a temperature names the label and the subscript of its
+    # unit; without a scale it is T_A*.
+    fig = plot_map(_map_result(unit="mK", temperature_type=temperature_type))
 
     assert fig.axes[1].get_ylabel() == label
 

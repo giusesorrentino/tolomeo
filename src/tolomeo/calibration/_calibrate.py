@@ -98,9 +98,10 @@ def antenna_temperature(
     if tau_atm is not None:
         signal /= _transmission(scan.pointing.el, tau_atm)[:, None]
 
-    return scan.model_copy(
-        update={"tod": scan.tod.model_copy(update={"signal": signal, "unit": "K"})}
+    tod = scan.tod.model_copy(
+        update={"signal": signal, "unit": "K", "temperature_type": "antenna"}
     )
+    return scan.model_copy(update={"tod": tod})
 
 
 def _transmission(el: NDArray[np.float64], tau_atm: float) -> NDArray[np.float64]:

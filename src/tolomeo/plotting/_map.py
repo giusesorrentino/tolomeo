@@ -11,7 +11,7 @@ from matplotlib.colors import Colormap, ListedColormap
 from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
-from .._typing import PlotCoords
+from .._typing import PlotCoords, TemperatureType
 from ..map import BinnedMapResult, MapResult
 
 __all__ = ["plot_map"]
@@ -42,7 +42,9 @@ def _get_cmap(name: str) -> Colormap:
     return _cmb_cmap() if name == "cmb" else plt.get_cmap(name)
 
 
-def _colorbar_label(unit: str | None) -> str:
+def _colorbar_label(
+    unit: str | None, temperature_type: TemperatureType | None = None
+) -> str:
     r"""
     Label of the colorbar of a map in ``unit``.
 
@@ -51,16 +53,22 @@ def _colorbar_label(unit: str | None) -> str:
     unit : str or None
         Unit of the map, a FITS unit string as in :class:`~tolomeo.map.MapResult`;
         None if it is not known.
+    temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+        Temperature scale of the map, as in :class:`~tolomeo.map.MapResult`; None is
+        ``"antenna"``, the scale of the calibration on the skydips. Used only for a
+        temperature. Defaults to ``None``.
 
     Returns
     -------
     str
-        "Antenna Temperature" for a temperature (as in
-        :meth:`~tolomeo.map.MapResult.to`), "Surface brightness" for a flux density per
-        beam and "Signal" for any other unit, followed by the unit in LaTeX, for
-        example ``"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"``. Without a unit it is
-        ``"Signal [arbitrary units]"``; a unit that astropy cannot read is shown as it
-        is.
+        For a temperature, its scale: "Antenna Temperature" and "Brightness
+        Temperature" with the unit in Rayleigh-Jeans (``_RJ``), "Temperature" with
+        the unit of the CMB (``_CMB``, a thermodynamic temperature, a difference from
+        that of the CMB). "Surface brightness" for a flux density per beam, "Phase"
+        for an angle and "Signal" for any other unit. The unit follows in LaTeX, for
+        example ``"Antenna Temperature [$\mathrm{mK}_\mathrm{RJ}$]"``. Without a unit
+        it is ``"Signal [arbitrary units]"``; a unit that astropy cannot read is
+        shown as it is.
     """
     if unit is None:
         return "Signal [arbitrary units]"
@@ -73,7 +81,12 @@ def _colorbar_label(unit: str | None) -> str:
     # astropy writes the unit in math mode, for example "$\mathrm{mJy\,beam^{-1}}$"
     symbol = parsed.to_string("latex_inline").strip("$")
     if parsed.physical_type == "temperature":
-        return rf"Antenna Temperature [${symbol}_\mathrm{{RJ}}$]"
+        if temperature_type is None or temperature_type == "antenna":
+            return rf"Antenna Temperature [${symbol}_\mathrm{{RJ}}$]"
+        if temperature_type == "brightness":
+            return rf"Brightness Temperature [${symbol}_\mathrm{{RJ}}$]"
+        if temperature_type == "cmb":
+            return rf"Temperature [${symbol}_\mathrm{{CMB}}$]"
     if parsed.physical_type == "angle":
         return rf"Phase [${symbol}$]"
     if parsed.is_equivalent(u.Jy / u.beam):
@@ -129,10 +142,11 @@ def plot_map(
         colour scale is symmetric around zero. Defaults to ``"afmhot"``.
     label : str, optional
         Label of the colorbar. Defaults to ``None``: built from the unit of the map,
-        "Temperature" (Rayleigh-Jeans) for a temperature, "Phase" for an angle,
-        "Surface brightness" for a flux density per beam and "Signal" for any other
-        unit, followed by the unit; "Signal [arbitrary units]" without a unit, always
-        for a :class:`~tolomeo.map.BinnedMapResult`.
+        for a temperature with its scale (``temperature_type``: "Antenna
+        Temperature", "Brightness Temperature", or "Temperature" in ``K_CMB``),
+        "Phase" for an angle, "Surface brightness" for a flux density per beam and
+        "Signal" for any other unit, followed by the unit; "Signal [arbitrary
+        units]" without a unit, always for a :class:`~tolomeo.map.BinnedMapResult`.
     offset : "median", float or None, optional
         Value subtracted from the map, whose zero the GLS does not fix: ``"median"``
         for the median of the pixels shown, a number, or None to plot the map as it
@@ -177,8 +191,11 @@ def plot_map(
         )
 
     if label is None:
-        # a BinnedMapResult has no unit
-        label = _colorbar_label(result.unit if isinstance(result, MapResult) else None)
+        # a BinnedMapResult has no unit, nor a temperature scale
+        if isinstance(result, MapResult):
+            label = _colorbar_label(result.unit, result.temperature_type)
+        else:
+            label = _colorbar_label(None)
 
     data = result.image
     hits = result.hits

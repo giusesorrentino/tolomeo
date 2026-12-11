@@ -175,3 +175,83 @@ def test_tod_to_another_gain_raises():
     converted.to("K", gain="500 mK/Jy")
     with pytest.raises(ValueError, match="converted with a gain of 0.5 K/Jy"):
         converted.to("K", gain=0.6)
+
+
+# -----------------------------------------------------------------------------
+# to: the temperature scale
+# -----------------------------------------------------------------------------
+
+# the gain of Uranus on 15 December 2024: 60.3 mK/Jy, with a beam of 379 arcsec2
+GAIN_15DEC = GainInfo(value=0.0603, beam_area=379.0)
+
+
+def _tod_in_antenna(frequency=90.0):
+    """A TOD in K on the scale of the skydips, at ``frequency`` GHz."""
+    return _tod().model_copy(
+        update={"unit": "K", "temperature_type": "antenna", "frequency": frequency}
+    )
+
+
+def test_tod_to_brightness_temperature():
+    # T_b = T_A* (1 / G) / (2 k nu^2 Omega_B / c^2): 7.48 times T_A* on 15 December.
+    tod = _tod_in_antenna()
+
+    converted = tod.to("K", gain=GAIN_15DEC, temperature_type="brightness")
+
+    np.testing.assert_allclose(converted.signal, 7.4806 * tod.signal, rtol=1e-4)
+    assert converted.unit == "K"
+    assert converted.temperature_type == "brightness"
+    assert converted.gain == GAIN_15DEC
+    assert converted.frequency == 90.0
+
+
+def test_tod_to_brightness_and_back():
+    # Back to T_A* with the gain stored by the first conversion.
+    tod = _tod_in_antenna()
+
+    back = tod.to("mK", gain=GAIN_15DEC, temperature_type="brightness").to(
+        "K", temperature_type="antenna"
+    )
+
+    np.testing.assert_allclose(back.signal, tod.signal, rtol=1e-12)
+    assert back.temperature_type == "antenna"
+
+
+def test_tod_to_keeps_or_drops_the_scale():
+    # A prefix keeps the scale, a flux density per beam has none, and coming back
+    # from it gives T_A*.
+    tod = _tod_in_antenna().to("K", gain=GAIN_15DEC, temperature_type="brightness")
+
+    assert tod.to("mK").temperature_type == "brightness"
+    flux = tod.to("mJy/beam")
+    assert flux.temperature_type is None
+    assert flux.to("K").temperature_type == "antenna"
+
+
+def test_tod_to_scale_of_a_flux_density_raises():
+    with pytest.raises(ValueError, match=r"scale of a temperature"):
+        _tod_in_antenna().to("mJy/beam", gain=GAIN_15DEC, temperature_type="brightness")
+
+
+def test_tod_to_brightness_with_the_frequency_of_the_gain():
+    # A TOD without a frequency takes the one of the gain, and keeps it.
+    tod = _tod_in_antenna(frequency=None)
+    gain = GAIN_15DEC.model_copy(update={"frequency": 90.0})
+
+    converted = tod.to("K", gain=gain, temperature_type="brightness")
+
+    np.testing.assert_allclose(converted.signal, 7.4806 * tod.signal, rtol=1e-4)
+    assert converted.frequency == 90.0
+
+
+def test_tod_to_with_a_gain_of_another_band_raises():
+    gain = GAIN_15DEC.model_copy(update={"frequency": 90.0})
+    with pytest.raises(ValueError, match=r"gain of the same band"):
+        _tod_in_antenna(frequency=150.0).to("mJy/beam", gain=gain)
+
+
+def test_tod_to_brightness_without_frequency_raises():
+    with pytest.raises(ValueError, match=r"frequency of the data"):
+        _tod_in_antenna(frequency=None).to(
+            "K", gain=GAIN_15DEC, temperature_type="brightness"
+        )

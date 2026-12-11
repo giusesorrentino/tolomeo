@@ -19,3 +19,4 @@ SolarSystemBody = Literal[
     "pluto",
 ]
 EphemeridesType = Literal["builtin", "jpl", "de430", "de432s", "de440", "de440s"]
+TemperatureType = Literal["antenna", "brightness", "cmb"]

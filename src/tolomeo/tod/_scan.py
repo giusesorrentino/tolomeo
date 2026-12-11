@@ -20,7 +20,7 @@ from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
-from .._typing import EphemeridesType, SolarSystemBody
+from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
 from ..coordinates import Pointing
 from ..coordinates._ephemeris import body_ephemeris
 from ..coordinates._transforms import radec2xy, xy2radec
@@ -188,6 +188,7 @@ class Scan(BaseModel):
         unit: str | u.UnitBase,
         *,
         gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
+        temperature_type: TemperatureType | None = None,
     ) -> Scan:
         r"""
         The same scan with its TOD in another unit.
@@ -211,6 +212,10 @@ class Scan(BaseModel):
             :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`; the copy
             stores it in ``tod.gain``. Defaults to ``None``: the gain already in
             ``tod.gain``, if any.
+        temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+            Temperature scale of the new unit, as in
+            :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`. Defaults to
+            ``None``: the scale of ``tod``.
 
         Returns
         -------
@@ -219,10 +224,10 @@ class Scan(BaseModel):
 
         Raises
         ------
-        ValueError
+        ValueError, NotImplementedError
             As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
         """
-        tod = self.tod.to(unit, gain=gain)
+        tod = self.tod.to(unit, gain=gain, temperature_type=temperature_type)
         return self.model_copy(update={"tod": tod})
 
     # TODO(patch):

@@ -8,7 +8,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from .._lib.gain import GainInfo
-from .._lib.units import _ARCSEC_PER_DEG
+from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
 from ..map import MapGeometry, MapResult
 
 __all__ = ["check_fits_suffix", "read_map", "write_map"]
@@ -37,7 +37,9 @@ def write_map(
       ``result.geometry`` and the keywords ``OBJECT`` (``result.source_name``, if
       known), ``MJD-OBS`` and ``DATE-OBS`` (``result.mjd`` and the same time as UTC,
       if known), ``MEANEL`` (``result.mean_elevation``, if known), these four also in
-      the other image HDUs, ``BUNIT`` (if ``result.unit`` is known), ``GAIN``,
+      the other image HDUs, ``BUNIT`` (if ``result.unit`` is known), ``TEMPTYPE``
+      (``result.temperature_type``, if known), ``FREQ`` (``result.frequency``, in
+      GHz, if known), ``GAIN``,
       ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``, ``GAINMJD`` and ``GAINEL``
       (``result.gain``: value, statistical error and error from the calibrator model
       in ``K/Jy``, calibrator, MJD and mean elevation of its observation; each only
@@ -106,6 +108,10 @@ def write_map(
     hdr = base.copy()
     if result.unit is not None:
         hdr["BUNIT"] = (result.unit, "Unit of the map")
+    if result.temperature_type is not None:
+        hdr["TEMPTYPE"] = (result.temperature_type, "Temperature scale of BUNIT")
+    if result.frequency is not None:
+        hdr["FREQ"] = (result.frequency, "[GHz] Frequency of the observation")
     gain = result.gain
     if gain is not None:
         hdr["GAIN"] = (gain.value, "[K/Jy] Gain of the conversion to/from Jy/beam")
@@ -124,6 +130,11 @@ def write_map(
             hdr["GAINEL"] = (
                 gain.mean_elevation,
                 "[deg] mean elevation of the calibrator",
+            )
+        if gain.beam_area is not None:
+            hdr["GAINBEAM"] = (
+                gain.beam_area,
+                "[arcsec2] Beam solid angle of GAIN",
             )
     hdr["NITER"] = (result.n_iter, "Iterations of the solver")
     hdr["RESID"] = (result.residual, "Final relative residual")
@@ -178,6 +189,10 @@ def read_map(path: str | Path) -> MapResult:
         without them gives None, True, ``"cg"`` (the only solver there was), None and
         None. ``mjd``, ``mean_elevation`` and ``gain`` come from ``MJD-OBS``,
         ``MEANEL`` and the ``GAIN*`` keywords; a file without them gives None.
+        ``frequency`` comes from ``FREQ``, None without it. ``temperature_type``
+        comes from ``TEMPTYPE``; a file without it, written
+        before it existed, gives ``"antenna"`` if ``BUNIT`` is a temperature (the
+        :math:`T_A^*` of the calibration on the skydips), None otherwise.
 
     Notes
     -----
@@ -237,7 +252,13 @@ def read_map(path: str | Path) -> MapResult:
                 calibrator=header.get("GAINCAL"),
                 mjd=header.get("GAINMJD"),
                 mean_elevation=header.get("GAINEL"),
+                beam_area=header.get("GAINBEAM"),
             )
+
+        unit = header.get("BUNIT")
+        temperature_type = header.get("TEMPTYPE")
+        if _is_temperature(unit) and temperature_type is None:
+            temperature_type = "antenna"
 
         return MapResult(
             image=image,
@@ -248,7 +269,9 @@ def read_map(path: str | Path) -> MapResult:
             weights=weights,
             converged=bool(header.get("CONVERGD", True)),
             solver=header.get("SOLVER", "cg"),
-            unit=header.get("BUNIT"),
+            unit=unit,
+            temperature_type=temperature_type,
+            frequency=header.get("FREQ"),
             source_name=header.get("OBJECT"),
             mjd=header.get("MJD-OBS"),
             mean_elevation=header.get("MEANEL"),

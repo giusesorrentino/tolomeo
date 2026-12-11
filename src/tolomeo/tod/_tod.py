@@ -7,8 +7,13 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from .._lib.gain import GainInfo, _resolve_gain
-from .._lib.units import _SECONDS_PER_DAY, _conversion_factor
+from .._lib.gain import GainInfo, _resolve_frequency, _resolve_gain
+from .._lib.units import (
+    _SECONDS_PER_DAY,
+    _conversion_factor,
+    _target_temperature_type,
+)
+from .._typing import TemperatureType
 
 if TYPE_CHECKING:
     from ..calibration import AntennaGain
@@ -58,6 +63,17 @@ class TimeOrderedData(BaseModel):
         MISTRAL, the phase shift of the KIDs, and ``"K"`` after
         :func:`~tolomeo.calibration.antenna_temperature`. For another instrument give the unit
         of its signal, or None if it is not known. Defaults to ``"rad"``.
+    temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+        Temperature scale of ``signal`` when ``unit`` is a temperature: ``"antenna"``,
+        :math:`T_A^*` (from :func:`~tolomeo.calibration.antenna_temperature`);
+        ``"brightness"``, the Rayleigh-Jeans brightness temperature of a source that
+        fills the beam; ``"cmb"``, the thermodynamic temperature of the CMB. None
+        when ``unit`` is not a temperature. Defaults to ``None``.
+    frequency : float, optional
+        Frequency of the observation, in GHz: the band of the instrument, not the
+        sampling rate (:attr:`sample_rate`). The brightness temperature needs it (see
+        :meth:`to`, which takes the one of the gain when it is not known). Defaults to
+        ``None``: not known.
     gain : :class:`~tolomeo.calibration.GainInfo`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam`` by
         :meth:`to`, with its errors and its calibrator. Defaults to ``None``: no such
@@ -75,6 +91,8 @@ class TimeOrderedData(BaseModel):
     patched: NDArray[np.bool_] | None = None  # shape (n_samples,)
     passband: tuple[float, float] | None = None
     unit: str | None = "rad"
+    temperature_type: TemperatureType | None = None
+    frequency: float | None = None  # in GHz
     gain: GainInfo | None = None
 
     @model_validator(mode="after")
@@ -174,15 +192,23 @@ class TimeOrderedData(BaseModel):
         unit: str | u.UnitBase,
         *,
         gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
+        temperature_type: TemperatureType | None = None,
     ) -> TimeOrderedData:
         r"""
         The same TOD in another unit.
 
-        ``signal`` is multiplied by the conversion factor and ``gain`` keeps the gain
-        of the conversion; the other fields do not change. Between an antenna temperature and a flux density per beam
-        (``"Jy/beam"``) the conversion uses the antenna ``gain``
-        (:math:`G = T_A / S`, in ``K/Jy``); it is not used for the other units. A
-        TOD in ``rad``, the phase of the KIDs, becomes a temperature with
+        ``signal`` is multiplied by the conversion factor, ``gain`` keeps the gain of
+        the conversion and ``temperature_type`` the new temperature scale; the other
+        fields do not change. Between a temperature and a flux density per beam
+        (``"Jy/beam"``), or between two temperature scales, the conversion goes
+        through ``Jy/beam``: :math:`S = T_A^* / G` for the antenna temperature, with
+        :math:`G` the antenna ``gain`` in ``K/Jy``, and
+        :math:`S = 2 k \nu^2 \Omega_B T_b / c^2` for the brightness temperature,
+        with :math:`\Omega_B` the ``beam_area`` of the gain and :math:`\nu` the
+        ``frequency`` of the TOD or, when it is not known, of the gain, which the
+        copy keeps (see :func:`~tolomeo._lib.units._conversion_factor`).
+        Within one scale only the prefix changes, without the gain. A TOD in
+        ``rad``, the phase of the KIDs, becomes a temperature with
         :func:`~tolomeo.calibration.antenna_temperature`, not with this method.
 
         Parameters
@@ -198,28 +224,52 @@ class TimeOrderedData(BaseModel):
             calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
             other data) is used as it is. The copy stores it in ``gain``. Defaults to
             ``None``: the gain already in ``gain``, if any.
+        temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+            Temperature scale of the new unit, only when it is a temperature. None
+            keeps the scale of the TOD, or gives ``"antenna"`` from ``Jy/beam``.
+            Defaults to ``None``.
 
         Returns
         -------
         :class:`~tolomeo.tod.TimeOrderedData`
-            A copy with the new ``signal``, ``unit`` and ``gain``; the unit is in the
-            FITS syntax (``"Jy beam-1"`` for ``"Jy/beam"``).
+            A copy with the new ``signal``, ``unit``, ``gain`` and
+            ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"`` for
+            ``"Jy/beam"``).
 
         Raises
         ------
         ValueError
             If the unit of this TOD is not known (None), if ``unit`` is not a FITS
             unit, if the two units cannot be converted into each other (as ``rad``
-            and ``K``), if converting between a temperature and ``Jy/beam`` without
-            a positive ``gain``, or if this TOD already has a ``gain`` and ``gain``
-            has another value.
+            and ``K``), if ``temperature_type`` is given for a unit that is not a
+            temperature, if the conversion goes through ``Jy/beam`` without a
+            positive ``gain`` (and, for the brightness temperature, without its
+            ``beam_area`` or a ``frequency``), if this TOD already has a ``gain``
+            and ``gain`` has another value, or if the TOD and the gain have
+            different frequencies.
+        NotImplementedError
+            If the conversion goes through the temperature of the CMB.
         """
-        gain_info, value = _resolve_gain(self.gain, gain)
-        factor, unit = _conversion_factor(self.unit, unit, gain=value)
+        gain_info, _ = _resolve_gain(self.gain, gain)
+        frequency = _resolve_frequency(self.frequency, gain_info)
+        target_type = _target_temperature_type(
+            unit, temperature_type, self.temperature_type
+        )
+        factor, unit = _conversion_factor(
+            self.unit,
+            unit,
+            gain=gain_info,
+            temperature_type=self.temperature_type,
+            target_type=target_type,
+            frequency=frequency,
+        )
+
         return self.model_copy(
             update={
                 "signal": factor * self.signal,
                 "unit": unit,
                 "gain": gain_info,
+                "frequency": frequency,
+                "temperature_type": target_type,
             }
         )

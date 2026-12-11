@@ -15,12 +15,21 @@ happens when the model is built and the attribute is always a plain ``float`` in
 implicit unit. A function that is not a model calls :func:`_to_unit`.
 """
 
+from __future__ import annotations
+
 import math
 import numbers
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import astropy.units as u
 from pydantic import BeforeValidator
+from scipy.constants import c, k
+
+from .._typing import TemperatureType
+
+# GainInfo imports this module: here it is only an annotation
+if TYPE_CHECKING:
+    from .gain import GainInfo
 
 # conversion factors between the units used across the package, defined only here.
 # Multiply by one to go to the unit on its left, divide to come back: the time of a
@@ -133,20 +142,168 @@ def _is_flux_per_beam(unit: str | None) -> bool:
         return False
 
 
+def _target_temperature_type(
+    target: str | u.UnitBase,
+    requested: TemperatureType | None,
+    current: TemperatureType | None,
+) -> TemperatureType | None:
+    """
+    Temperature scale of data converted to ``target``.
+
+    The common part of the ``to`` methods, which store it in the converted data: it
+    says which temperature a ``"K"`` is, since the unit alone does not.
+
+    Parameters
+    ----------
+    target : str or :class:`~astropy.units.UnitBase`
+        The new unit. A string is read as a FITS unit string.
+    requested : {"antenna", "brightness", "cmb"} or None
+        The scale asked for, the ``temperature_type`` of the ``to`` method. None:
+        the scale the data already have.
+    current : {"antenna", "brightness", "cmb"} or None
+        The scale of the data before the conversion; None when they are not a
+        temperature (a flux density per beam, the phase of the KIDs).
+
+    Returns
+    -------
+    {"antenna", "brightness", "cmb"} or None
+        None if ``target`` is not a temperature. Otherwise ``requested`` if given,
+        else ``current``, else ``"antenna"``: data that were not a temperature
+        (``Jy/beam``) come back to :math:`T_A^*`, the scale of the calibration on
+        the skydips.
+
+    Raises
+    ------
+    ValueError
+        If ``requested`` is given and ``target`` is not a temperature.
+    """
+    if not _is_temperature(target):
+        if requested is not None:
+            raise ValueError(
+                f"`temperature_type` {requested!r} is the scale of a temperature, but "
+                f"the new unit is {str(target)!r}: leave it None, or convert to a "
+                "temperature (as 'K')."
+            )
+        return None
+    if requested is not None:
+        return requested
+    if current is not None:
+        return current
+    return "antenna"
+
+
+def _per_beam_factor(
+    temperature_type: TemperatureType,
+    *,
+    gain: GainInfo | None,
+    frequency: float | None,
+) -> float:
+    r"""
+    Flux density per beam of 1 K on the temperature scale ``temperature_type``.
+
+    The conversions between two temperature scales, or between a temperature and a
+    flux density per beam, go through ``Jy/beam``: from a scale to ``Jy/beam``
+    multiply by this factor, from ``Jy/beam`` to a scale divide by it.
+
+    * ``"antenna"``, :math:`T_A^*`: :math:`1/G`, with :math:`G = T_A^* / S` the
+      antenna gain in ``K/Jy``.
+    * ``"brightness"``, the Rayleigh-Jeans brightness temperature :math:`T_b` of a
+      source that fills the beam:
+
+      .. math::
+
+          \frac{S}{T_b} = \frac{2 k \nu^2\,\Omega_B}{c^2},
+
+      with :math:`\nu` the frequency and :math:`\Omega_B` the solid angle of the
+      beam (``gain.beam_area``).
+    * ``"cmb"``, the thermodynamic temperature of the CMB: not implemented yet.
+
+    Parameters
+    ----------
+    temperature_type : {"antenna", "brightness", "cmb"}
+        The temperature scale.
+    gain : GainInfo or None
+        The antenna gain: its ``value`` for ``"antenna"``, its ``beam_area`` for
+        ``"brightness"``.
+    frequency : float or None
+        Frequency of the data, in GHz, for ``"brightness"``.
+
+    Returns
+    -------
+    float
+        The factor, in ``Jy/beam`` per K.
+
+    Raises
+    ------
+    ValueError
+        If what the scale needs is missing: ``gain`` for ``"antenna"``; ``gain``
+        with its ``beam_area``, and ``frequency``, for ``"brightness"``.
+    NotImplementedError
+        For ``"cmb"``.
+    """
+    if temperature_type == "antenna":
+        if gain is None:
+            raise ValueError(
+                "Converting between antenna temperature and flux density per beam "
+                "requires the antenna `gain` (in K/Jy)."
+            )
+        return 1 / gain.value
+    if temperature_type == "brightness":
+        if gain is None or gain.beam_area is None:
+            raise ValueError(
+                "Converting to or from a brightness temperature requires the solid "
+                "angle of the beam: a `gain` with `beam_area`, as the one of "
+                "antenna_gain or planet_gain."
+            )
+        if frequency is None:
+            raise ValueError(
+                "Converting to or from a brightness temperature requires the "
+                "frequency of the data (in GHz): the `frequency` of the data or of "
+                "their `gain`."
+            )
+        frequency *= 1e9  # in Hz
+        beam_area = gain.beam_area / _ARCSEC_PER_RAD**2  # in sr
+        factor = 2 * k * frequency**2 * beam_area / c**2
+        return factor / 1e-26  # in Jy
+    if temperature_type == "cmb":
+        raise NotImplementedError(
+            "The temperature scale of the CMB is not implemented yet."
+        )
+
+
 def _conversion_factor(
     unit: str | None,
     target: str | u.UnitBase,
     *,
-    gain: Any = None,
+    gain: GainInfo | None = None,
+    temperature_type: TemperatureType | None = None,
+    target_type: TemperatureType | None = None,
+    frequency: float | None = None,
 ) -> tuple[float, str]:
     r"""
     Factor from ``unit`` to ``target``, and ``target`` as a FITS unit string.
 
     The common part of the ``to`` methods (:meth:`tolomeo.map.MapResult.to`,
     :meth:`tolomeo.tod.TimeOrderedData.to`), which multiply their data by the factor.
-    Between an antenna temperature and a flux density per beam (``"Jy/beam"``) the
-    conversion uses the antenna gain :math:`G = T_A / S`, in ``K/Jy``; for the other
-    units ``gain`` is not used.
+    A temperature is on a scale (``temperature_type``): :math:`T_A^*`, the brightness
+    temperature or the temperature of the CMB.
+
+    * Within one scale, between two flux densities per beam and between two angles,
+      only the prefix changes (``K`` to ``mK``): the factor is the one of astropy,
+      and ``gain`` is not used.
+    * Between a temperature and a flux density per beam, or between two scales, the
+      conversion goes through ``Jy/beam``:
+
+      .. math::
+
+          f = [u \to \mathrm{K}]\,\frac{F(s)}{F(s')}\,[\mathrm{K} \to u'],
+
+      with :math:`u` and :math:`u'` the two units, :math:`s` and :math:`s'` their
+      scales, :math:`F(s)` the flux density per beam of 1 K on the scale :math:`s`
+      (:func:`_per_beam_factor`) and the brackets the factors of the prefixes
+      alone. From a flux density per beam the first two factors are
+      :math:`[u \to \mathrm{Jy/beam}]`, to one the last two are
+      :math:`[\mathrm{Jy/beam} \to u']`.
 
     Parameters
     ----------
@@ -154,10 +311,18 @@ def _conversion_factor(
         Unit of the data, a FITS unit string; None if it is not known.
     target : str or :class:`~astropy.units.UnitBase`
         The new unit. A string is read as a FITS unit string.
-    gain : float, str or :class:`~astropy.units.Quantity`, optional
-        Antenna gain, :math:`T_A / S`, required when converting between a
-        temperature and a flux density per beam. A number is in ``K/Jy``.
+    gain : GainInfo or None, optional
+        The antenna gain, for :func:`_per_beam_factor`: required when the conversion
+        goes through ``Jy/beam``. Defaults to ``None``.
+    temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+        Scale of ``unit`` when it is a temperature. None is ``"antenna"``, the
+        :math:`T_A^*` of the calibration on the skydips. Defaults to ``None``.
+    target_type : {"antenna", "brightness", "cmb"} or None, optional
+        Scale of ``target`` when it is a temperature. None is the scale of ``unit``.
         Defaults to ``None``.
+    frequency : float or None, optional
+        Frequency of the data, in GHz, for the brightness temperature. Defaults to
+        ``None``.
 
     Returns
     -------
@@ -170,9 +335,11 @@ def _conversion_factor(
     ------
     ValueError
         If ``unit`` is None, if a unit is not a FITS unit, if ``unit`` is an angle
-        (the phase of the KIDs) and ``target`` is not, if converting between a
-        temperature and ``Jy/beam`` without a positive ``gain``, or if the two units
-        cannot be converted into each other.
+        (the phase of the KIDs) and ``target`` is not, if the two units cannot be
+        converted into each other, or if the conversion goes through ``Jy/beam``
+        without what its scales need (see :func:`_per_beam_factor`).
+    NotImplementedError
+        If the conversion goes through the scale ``"cmb"``.
     """
     if unit is None:
         raise ValueError("The unit is not known (None): it cannot be converted.")
@@ -186,33 +353,44 @@ def _conversion_factor(
             "tolomeo.calibration.antenna_temperature converts a TOD to a temperature."
         )
 
-    # the antenna gain enters only when crossing between temperature and flux
-    # density per beam: "K" to "Jy" (without /beam) is still refused, while
-    # "Jy/beam" to "mJy/beam" does not need a gain
-    equivalencies = []
-    per_beam = u.Jy / u.beam
-    if (source.is_equivalent(u.K) and new.is_equivalent(per_beam)) or (
-        source.is_equivalent(per_beam) and new.is_equivalent(u.K)
-    ):
-        if gain is None:
-            raise ValueError(
-                "Converting between antenna temperature and flux density per beam "
-                "requires the antenna `gain` (in K/Jy)."
-            )
-        gain_k_per_jy = _to_unit(gain, u.K / u.Jy)
-        if gain_k_per_jy <= 0:
-            raise ValueError(f"`gain` must be positive, got {gain_k_per_jy} K/Jy.")
-        equivalencies = [
-            (
-                per_beam,
-                u.K,
-                lambda x: x * gain_k_per_jy,  # Jy/beam -> K: T_A = G * S
-                lambda x: x / gain_k_per_jy,  # K -> Jy/beam: S = T_A / G
-            )
-        ]
+    # a temperature without a scale is T_A*, the scale of the calibration on the
+    # skydips; a target without a scale keeps the one of the data
+    temperature_type = temperature_type or "antenna"
+    target_type = target_type or temperature_type
 
-    factor = source.to(new, equivalencies=equivalencies)
-    return float(factor), new.to_string("fits")
+    # the scales enter only between a temperature and a flux density per beam, or
+    # between two scales: "K" to "Jy" (without /beam) is still refused by astropy,
+    # while "K" to "mK" and "Jy/beam" to "mJy/beam" only change the prefix
+    per_beam = u.Jy / u.beam
+    source_is_temperature = source.is_equivalent(u.K)
+    new_is_temperature = new.is_equivalent(u.K)
+    through_per_beam = (
+        (source_is_temperature and new.is_equivalent(per_beam))
+        or (source.is_equivalent(per_beam) and new_is_temperature)
+        or (
+            source_is_temperature
+            and new_is_temperature
+            and temperature_type != target_type
+        )
+    )
+    if not through_per_beam:
+        return float(source.to(new)), new.to_string("fits")
+
+    # from the data to Jy/beam...
+    if source_is_temperature:
+        scale = _per_beam_factor(temperature_type, gain=gain, frequency=frequency)
+        to_per_beam = source.to(u.K) * scale
+    else:
+        to_per_beam = source.to(per_beam)
+
+    # ...and from Jy/beam to the target
+    if new_is_temperature:
+        scale = _per_beam_factor(target_type, gain=gain, frequency=frequency)
+        from_per_beam = u.K.to(new) / scale
+    else:
+        from_per_beam = per_beam.to(new)
+
+    return float(to_per_beam * from_per_beam), new.to_string("fits")
 
 
 def _converter(unit: u.UnitBase) -> BeforeValidator:
@@ -225,7 +403,7 @@ def _converter(unit: u.UnitBase) -> BeforeValidator:
 
 
 # One alias per implicit unit. The field keeps its own constraints, for example
-# ``pixel_size: _Arcsec = Field(default=3.0, gt=0)``, applied after the conversion.
+# ``pixel_size: Arcsec = Field(default=3.0, gt=0)``, applied after the conversion.
 Arcsec = Annotated[float, _converter(u.arcsec)]
 Arcmin = Annotated[float, _converter(u.arcmin)]
 Degrees = Annotated[float, _converter(u.deg)]

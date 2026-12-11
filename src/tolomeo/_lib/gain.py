@@ -46,16 +46,29 @@ class GainInfo(BaseModel):
         calibrator. Not the elevation of the map that carries the gain, which is
         :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
         Defaults to ``None``: not known.
+    frequency : float, optional
+        Frequency at which the gain and ``beam_area`` were measured, in GHz: the
+        ``frequency`` of :class:`~tolomeo.calibration.AntennaGain`. It goes with the
+        gain in its YAML file, but not in the FITS header of a map, which is at the
+        frequency of the gain: the ``to`` methods give it to data without a
+        frequency. Defaults to ``None``: not known.
+    beam_area : float, optional
+        Solid angle of the beam the gain was measured with, core and halo, in square
+        arcsec: the ``beam_area`` of :class:`~tolomeo.calibration.AntennaGain`. With
+        the frequency of the map it converts a flux density per beam to a brightness
+        temperature. Defaults to ``None``: not known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    value: float = Field(gt=0)
-    stat_error: float | None = None
-    model_error: float | None = None
+    value: float = Field(gt=0)  # in K/Jy
+    stat_error: float | None = None  # in K/Jy
+    model_error: float | None = None  # in K/Jy
     calibrator: str | None = None
     mjd: float | None = None
-    mean_elevation: float | None = None
+    mean_elevation: float | None = None  # in deg
+    frequency: float | None = None  # in GHz
+    beam_area: float | None = None  # in arcsec2
 
 
 def _gain_info(gain: Any) -> GainInfo | None:
@@ -67,9 +80,10 @@ def _gain_info(gain: Any) -> GainInfo | None:
     gain : float, str, Quantity, GainInfo, AntennaGain or None
         ``None`` gives ``None``, and a :class:`GainInfo` is returned as it is. An
         object with a ``gain`` attribute, as
-        :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, its
-        calibrator and the time and elevation of its observation (``gain``,
-        ``gain_error``, ``gain_model_error``, ``source_name``, ``mjd`` and
+        :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, the
+        frequency and the solid angle of its beam, its calibrator and the time and
+        elevation of its observation (``gain``, ``gain_error``, ``gain_model_error``,
+        ``frequency``, ``beam_area``, ``source_name``, ``mjd`` and
         ``mean_elevation``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
         without errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
 
@@ -94,6 +108,8 @@ def _gain_info(gain: Any) -> GainInfo | None:
         value = gain.gain
         stat_error = gain.gain_error
         model_error = gain.gain_model_error
+        frequency = gain.frequency
+        beam_area = gain.beam_area
         calibrator = gain.source_name
         mjd = gain.mjd
         mean_elevation = gain.mean_elevation
@@ -102,6 +118,8 @@ def _gain_info(gain: Any) -> GainInfo | None:
             value=value,
             stat_error=stat_error,
             model_error=model_error,
+            frequency=frequency,
+            beam_area=beam_area,
             calibrator=calibrator,
             mjd=mjd,
             mean_elevation=mean_elevation,
@@ -155,3 +173,40 @@ def _resolve_gain(
     value = gain_info.value if gain_info is not None else None
 
     return gain_info, value
+
+
+def _resolve_frequency(current: float | None, gain: GainInfo | None) -> float | None:
+    """
+    Frequency of a conversion, and the one to store on the converted data.
+
+    A gain is used only at the frequency it was measured at, so the frequency of the
+    data and that of their gain are the same: data without a frequency take the one
+    of the gain, and a map in :math:`T_A^*` can be converted to a brightness
+    temperature with the gain alone.
+
+    Parameters
+    ----------
+    current : float or None
+        Frequency of the data, in GHz; None if not known.
+    gain : GainInfo or None
+        The gain of the conversion, from :func:`_resolve_gain`.
+
+    Returns
+    -------
+    float or None
+        ``current`` if known, else the ``frequency`` of ``gain``, else None.
+
+    Raises
+    ------
+    ValueError
+        If both are known and differ: the gain was measured in another band.
+    """
+    other = None if gain is None else gain.frequency
+    if current is None:
+        return other
+    if other is not None and not isclose(current, other):
+        raise ValueError(
+            f"The data are at {current:g} GHz, but the gain was measured at {other:g} "
+            "GHz: use a gain of the same band."
+        )
+    return current

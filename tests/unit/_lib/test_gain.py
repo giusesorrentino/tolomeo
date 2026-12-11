@@ -2,7 +2,7 @@ import astropy.units as u
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._lib.gain import GainInfo, _gain_info, _resolve_gain
+from tolomeo._lib.gain import GainInfo, _gain_info, _resolve_frequency, _resolve_gain
 from tolomeo.calibration import AntennaGain
 
 
@@ -101,10 +101,15 @@ def test_gain_info_of_an_int():
 def test_gain_info_of_an_antenna_gain():
     # The value, the errors and the calibrator come from the fields of AntennaGain:
     # a renamed field shows up here.
-    info = _gain_info(_antenna_gain())
+    antenna = _antenna_gain()
+    info = _gain_info(antenna)
 
     assert info == GainInfo(
-        value=0.028, stat_error=3.5e-4, model_error=1.4e-3, calibrator="MARS"
+        value=0.028,
+        stat_error=3.5e-4,
+        model_error=1.4e-3,
+        calibrator="MARS",
+        beam_area=antenna.beam_area,
     )
 
 
@@ -194,3 +199,39 @@ def test_gain_info_of_an_antenna_gain_with_mean_elevation():
     info = _gain_info(_antenna_gain(mean_elevation=35.0))
 
     assert info.mean_elevation == 35.0
+
+
+def test_gain_info_of_an_antenna_gain_with_frequency():
+    # The frequency of the calibrator goes with the gain, and so does the solid angle
+    # of its beam, a number that a map read from a FITS file can still use.
+    antenna = _antenna_gain(frequency=150.0)
+    info = _gain_info(antenna)
+
+    assert info.frequency == 150.0
+    assert info.beam_area == antenna.beam_area
+    assert isinstance(info.beam_area, float)
+
+
+# -----------------------------------------------------------------------------
+# _resolve_frequency
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "current, gain, expected",
+    [
+        (None, None, None),
+        (90.0, None, 90.0),  # data without a gain keep their frequency
+        (None, GainInfo(value=0.03), None),  # a gain without a frequency
+        (None, GainInfo(value=0.03, frequency=90.0), 90.0),  # that of the gain
+        (90.0, GainInfo(value=0.03, frequency=90.0), 90.0),
+    ],
+)
+def test_resolve_frequency(current, gain, expected):
+    assert _resolve_frequency(current, gain) == expected
+
+
+def test_resolve_frequency_of_another_band_raises():
+    # A gain of another band would give a wrong flux density.
+    with pytest.raises(ValueError, match=r"150 GHz, but the gain was measured at 90"):
+        _resolve_frequency(150.0, GainInfo(value=0.03, frequency=90.0))

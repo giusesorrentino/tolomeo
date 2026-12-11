@@ -4,6 +4,7 @@ from scipy.constants import c, h, k
 
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import (
+    AntennaGain,
     antenna_gain,
     brightness_temperature,
     planet_flux,
@@ -419,6 +420,11 @@ def test_antenna_gain_takes_the_time_and_the_elevation_of_the_map():
     assert planet.mjd == MJD
     assert planet.mean_elevation == 52.5
     assert "elevation 52.5 deg" in str(planet)
+    # the frequency: none for a flux density given without it, the one of the model
+    # for a planet (90 GHz by default), and any unit of frequency
+    assert result.frequency is None
+    assert planet.frequency == 90.0
+    assert antenna_gain(sky_map, 20.0, frequency="0.15 THz").frequency == 150.0
 
 
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
@@ -490,7 +496,52 @@ def test_planet_gain_at_another_frequency():
         _binned_map(image, 2.0, 0.005), "uranus", MJD, frequency="150 GHz"
     )
 
+    assert result.frequency == 150.0
     assert abs(result.gain - gain) < 4 * result.gain_error
     assert result.gain_model_error == pytest.approx(
         _brightness_error("uranus", 150.0) * result.gain
     )
+
+
+def _fitted_beam(**kwargs):
+    """An AntennaGain with made-up fit results and the given beam."""
+    fields = {
+        "gain": 0.03,
+        "gain_error": 1e-4,
+        "flux": 7.7,
+        "diameter": 3.7,
+        "dilution": 0.95,
+        "fwhm_major": 14.0,
+        "fwhm_minor": 12.0,
+        "angle": 0.0,
+        "halo_height": 0.0,
+        "halo_fwhm": 36.0,
+        "x0": 0.0,
+        "y0": 0.0,
+        "offset": 0.0,
+        "chi2_red": 1.0,
+        "n_pixels": 400,
+    }
+    return AntennaGain(**(fields | kwargs))
+
+
+def test_beam_area_without_halo():
+    # One elliptical Gaussian, 1 at its peak: pi FWHM_maj FWHM_min / (4 ln 2), the
+    # beam area of radio astronomy. The FWHM of the halo does not count without it.
+    expected = np.pi * 14.0 * 12.0 / (4 * np.log(2))
+
+    assert _fitted_beam().beam_area == pytest.approx(expected, rel=1e-12)
+    assert _fitted_beam(halo_fwhm=90.0).beam_area == pytest.approx(expected, rel=1e-12)
+
+
+def test_beam_area_with_halo():
+    # The core of height 1 - eta and the halo of height eta, each with its own
+    # Gaussian area: here the halo holds more of the area than the core.
+    eta = 0.2
+    core = np.pi * 14.0 * 12.0 / (4 * np.log(2))
+    halo = np.pi * 36.0**2 / (4 * np.log(2))
+
+    beam = _fitted_beam(halo_height=eta)
+
+    assert beam.beam_area == pytest.approx((1 - eta) * core + eta * halo, rel=1e-12)
+    assert eta * halo > (1 - eta) * core

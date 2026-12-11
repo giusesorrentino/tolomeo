@@ -380,8 +380,7 @@ class MapConfig(BaseModel):
             return self
 
         start = "rad" if self.calibration is None else "K"
-        value = None if gain is None else gain.value
-        _conversion_factor(start, self.output.unit, gain=value)
+        _conversion_factor(start, self.output.unit, gain=gain)
 
         return self
 

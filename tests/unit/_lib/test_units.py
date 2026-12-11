@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import (
     Arcmin,
     Arcsec,
@@ -13,6 +14,8 @@ from tolomeo._lib.units import (
     _conversion_factor,
     _is_flux_per_beam,
     _is_temperature,
+    _per_beam_factor,
+    _target_temperature_type,
     _to_unit,
 )
 
@@ -163,7 +166,7 @@ def test_is_temperature(unit, expected):
     ],
 )
 def test_conversion_factor(unit, target, factor, fits):
-    result = _conversion_factor(unit, target, gain=0.5)
+    result = _conversion_factor(unit, target, gain=GainInfo(value=0.5))
 
     assert result[0] == pytest.approx(factor, rel=1e-3)
     assert result[1] == fits
@@ -178,12 +181,14 @@ def test_conversion_factor(unit, target, factor, fits):
         ("K", "Jy", {}, "not convertible"),  # a flux density is per beam
         ("rad", "K", {}, "antenna_temperature"),
         ("K", "Jy/beam", {"gain": None}, "requires the antenna `gain`"),
-        ("K", "Jy/beam", {"gain": 0.0}, "must be positive"),
-        ("K", "Jy/beam", {"gain": "-0.5 K/Jy"}, "must be positive"),
+        # a brightness temperature without the frequency, or as Jy (without /beam)
+        ("K", "Jy/beam", {"temperature_type": "brightness"}, "frequency of the data"),
+        ("K", "Jy", {"temperature_type": "brightness"}, "not convertible"),
     ],
 )
 def test_conversion_factor_invalid_raises(unit, target, kwargs, match):
-    arguments = {"gain": 0.5} | kwargs
+    # A gain that is not positive is refused by GainInfo, before any conversion.
+    arguments = {"gain": GainInfo(value=0.5, beam_area=379.0)} | kwargs
     with pytest.raises(ValueError, match=match):
         _conversion_factor(unit, target, **arguments)
 
@@ -203,3 +208,166 @@ def test_is_not_flux_per_beam(unit):
     # A flux density without the beam is not one; None and a string astropy cannot
     # read are not either.
     assert not _is_flux_per_beam(unit)
+
+
+# -----------------------------------------------------------------------------
+# _target_temperature_type
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "target, requested, current, expected",
+    [
+        # not a temperature: no scale, whatever the data had
+        ("Jy/beam", None, "antenna", None),
+        ("mJy/beam", None, "brightness", None),
+        ("rad", None, None, None),
+        # a temperature: the scale asked for, else the one of the data, else T_A*
+        ("K", "brightness", "antenna", "brightness"),
+        ("mK", "cmb", None, "cmb"),
+        ("mK", None, "brightness", "brightness"),
+        ("K", None, None, "antenna"),
+        (u.K, None, None, "antenna"),
+    ],
+)
+def test_target_temperature_type(target, requested, current, expected):
+    assert _target_temperature_type(target, requested, current) == expected
+
+
+@pytest.mark.parametrize("target", ["Jy/beam", "rad"])
+def test_target_temperature_type_of_a_unit_that_is_not_a_temperature_raises(target):
+    with pytest.raises(ValueError, match=r"scale of a temperature, but the new unit"):
+        _target_temperature_type(target, "brightness", "antenna")
+
+
+# -----------------------------------------------------------------------------
+# _per_beam_factor
+# -----------------------------------------------------------------------------
+
+# the gain of Uranus on 15 December 2024: 60.3 mK/Jy, with a beam of 379 arcsec2
+GAIN_15DEC = GainInfo(value=0.0603, beam_area=379.0)
+
+
+def test_per_beam_factor_antenna_is_the_inverse_of_the_gain():
+    # 1 K of T_A* is 1 / G Jy/beam.
+    factor = _per_beam_factor("antenna", gain=GAIN_15DEC, frequency=None)
+
+    assert factor == pytest.approx(1 / 0.0603, rel=1e-12)
+    assert factor == pytest.approx(16.58, abs=0.01)
+
+
+def test_per_beam_factor_brightness_as_astropy():
+    # 2 k nu^2 Omega_B / c^2, against the brightness_temperature equivalency of
+    # astropy, written independently, between K and Jy/beam.
+    equivalency = u.brightness_temperature(90 * u.GHz, beam_area=379 * u.arcsec**2)
+    expected = (1 * u.K).to_value(u.Jy / u.beam, equivalencies=equivalency)
+
+    factor = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
+
+    assert factor == pytest.approx(expected, rel=1e-9)
+    assert factor == pytest.approx(2.217, abs=0.001)
+
+
+def test_per_beam_factor_brightness_scales_as_nu2_and_the_beam():
+    # Twice the frequency gives four times the flux density, twice the beam twice.
+    base = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
+    wider = GainInfo(value=0.0603, beam_area=2 * 379.0)
+
+    assert _per_beam_factor(
+        "brightness", gain=GAIN_15DEC, frequency=180.0
+    ) == pytest.approx(4 * base, rel=1e-12)
+    assert _per_beam_factor("brightness", gain=wider, frequency=90.0) == pytest.approx(
+        2 * base, rel=1e-12
+    )
+
+
+def test_per_beam_factor_antenna_and_brightness_of_15_december():
+    # The two together: a map of 15 December in T_A* is 7.48 times larger in T_b.
+    antenna = _per_beam_factor("antenna", gain=GAIN_15DEC, frequency=90.0)
+    brightness = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
+
+    assert antenna / brightness == pytest.approx(7.48, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "temperature_type, gain, frequency, match",
+    [
+        ("antenna", None, 90.0, r"requires the antenna `gain`"),
+        ("brightness", None, 90.0, r"solid angle of the beam"),
+        ("brightness", GainInfo(value=0.0603), 90.0, r"solid angle of the beam"),
+        ("brightness", GAIN_15DEC, None, r"frequency of the data"),
+    ],
+)
+def test_per_beam_factor_missing_raises(temperature_type, gain, frequency, match):
+    with pytest.raises(ValueError, match=match):
+        _per_beam_factor(temperature_type, gain=gain, frequency=frequency)
+
+
+def test_per_beam_factor_cmb_is_not_implemented():
+    with pytest.raises(NotImplementedError, match=r"CMB"):
+        _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=90.0)
+
+
+# -----------------------------------------------------------------------------
+# _conversion_factor between temperature scales
+# -----------------------------------------------------------------------------
+
+
+def _between(unit, target, **kwargs):
+    """_conversion_factor with the gain of 15 December, at 90 GHz."""
+    return _conversion_factor(unit, target, gain=GAIN_15DEC, frequency=90.0, **kwargs)
+
+
+def test_conversion_factor_antenna_to_brightness():
+    # Through Jy/beam: 1 mK of T_A* is 1e-3 * 16.58 Jy/beam, which is
+    # 1e-3 * 16.58 / 2.217 K of brightness temperature.
+    antenna = _per_beam_factor("antenna", gain=GAIN_15DEC, frequency=90.0)
+    brightness = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
+
+    factor, fits = _between("mK", "K", target_type="brightness")
+
+    assert factor == pytest.approx(1e-3 * antenna / brightness, rel=1e-12)
+    assert factor == pytest.approx(7.48e-3, abs=1e-5)
+    assert fits == "K"
+
+
+def test_conversion_factor_without_scale_is_antenna():
+    # A temperature without a scale is T_A*: the same factor as above.
+    explicit, _ = _between(
+        "K", "K", temperature_type="antenna", target_type="brightness"
+    )
+    implicit, _ = _between("K", "K", target_type="brightness")
+
+    assert implicit == explicit
+
+
+def test_conversion_factor_brightness_and_flux_per_beam():
+    # 1 K of brightness temperature is 2.217 Jy/beam, and back.
+    brightness = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
+
+    to_flux, fits = _between("K", "mJy/beam", temperature_type="brightness")
+    back, _ = _between("Jy/beam", "K", target_type="brightness")
+
+    assert to_flux == pytest.approx(1000 * brightness, rel=1e-12)
+    assert fits == "mJy beam-1"
+    assert back == pytest.approx(1 / brightness, rel=1e-12)
+
+
+def test_conversion_factor_there_and_back_is_one():
+    there, _ = _between("K", "uK", target_type="brightness")
+    back, _ = _between("uK", "K", temperature_type="brightness", target_type="antenna")
+
+    assert there * back == pytest.approx(1.0, rel=1e-12)
+
+
+def test_conversion_factor_within_a_scale_needs_no_gain():
+    # Within one scale only the prefix changes: neither the gain nor the frequency.
+    factor, fits = _conversion_factor("K", "mK", temperature_type="brightness")
+
+    assert factor == pytest.approx(1000.0)
+    assert fits == "mK"
+
+
+def test_conversion_factor_cmb_is_not_implemented():
+    with pytest.raises(NotImplementedError, match=r"CMB"):
+        _between("K", "K", target_type="cmb")

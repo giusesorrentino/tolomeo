@@ -21,6 +21,8 @@ def _map_result(
     projection="sin",
     weights=True,
     unit="K",
+    temperature_type="antenna",
+    frequency=None,
     source_name=None,
     mjd=None,
     mean_elevation=None,
@@ -47,6 +49,8 @@ def _map_result(
         weights=rng.random((NY, NX)) if weights else None,
         converged=False,
         unit=unit,
+        temperature_type=temperature_type,
+        frequency=frequency,
         source_name=source_name,
         mjd=mjd,
         mean_elevation=mean_elevation,
@@ -65,6 +69,8 @@ def _assert_same_map(read, result):
     assert read.converged == result.converged
     assert read.solver == result.solver
     assert read.unit == result.unit
+    assert read.temperature_type == result.temperature_type
+    assert read.frequency == result.frequency
     assert read.source_name == result.source_name
     assert read.mjd == result.mjd
     assert read.mean_elevation == result.mean_elevation
@@ -121,7 +127,7 @@ def test_map_round_trip_azel(tmp_path):
 
 
 def test_map_round_trip_without_weights_and_unit(tmp_path):
-    result = _map_result(weights=False, unit=None)
+    result = _map_result(weights=False, unit=None, temperature_type=None)
     path = tmp_path / "map.fits.gz"
 
     write_map(result, path)
@@ -343,3 +349,57 @@ def test_map_round_trip_gain_elevation(tmp_path):
     read = read_map(path)
     assert read.gain == gain
     assert read.mean_elevation == 60.0
+
+
+def test_map_round_trip_temperature_type(tmp_path):
+    # The temperature scale is written as TEMPTYPE and read back.
+    result = _map_result(temperature_type="brightness")
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    assert fits.getheader(path, 0)["TEMPTYPE"] == "brightness"
+    _assert_same_map(read_map(path), result)
+
+
+@pytest.mark.parametrize(
+    "unit, expected", [("K", "antenna"), ("mK", "antenna"), ("rad", None)]
+)
+def test_read_map_without_temptype(tmp_path, unit, expected):
+    # A map written before TEMPTYPE existed: in a temperature it is the T_A* of the
+    # calibration on the skydips, otherwise it has no temperature scale.
+    path = tmp_path / "map.fits"
+    write_map(_map_result(unit=unit, temperature_type=None), path)
+
+    assert "TEMPTYPE" not in fits.getheader(path, 0)
+    assert read_map(path).temperature_type == expected
+
+
+def test_map_round_trip_frequency(tmp_path):
+    # The frequency is written as FREQ, in GHz, and read back; a map without it has
+    # no FREQ.
+    path, none = tmp_path / "map.fits", tmp_path / "none.fits"
+    result = _map_result(frequency=90.0)
+
+    write_map(result, path)
+    write_map(_map_result(), none)
+
+    assert fits.getheader(path, 0)["FREQ"] == 90.0
+    _assert_same_map(read_map(path), result)
+    assert "FREQ" not in fits.getheader(none, 0)
+    assert read_map(none).frequency is None
+
+
+def test_map_round_trip_gain_beam(tmp_path):
+    # The solid angle of the beam of the gain is written as GAINBEAM and read back;
+    # its frequency is not written: the map has its own.
+    gain = GainInfo(value=0.028, frequency=90.0, beam_area=379.0)
+    result = _map_result().to("mJy/beam", gain=gain)
+    path = tmp_path / "map.fits"
+
+    write_map(result, path)
+
+    header = fits.getheader(path, 0)
+    assert header["GAINBEAM"] == 379.0
+    assert "GAINFREQ" not in header
+    assert read_map(path).gain == gain.model_copy(update={"frequency": None})

@@ -196,16 +196,21 @@ def test_gls_map_source_name():
 
 
 def test_gls_map_unit_of_a_raw_scan():
-    # The map takes the unit of the TOD: rad, the default, for a raw scan.
+    # The map takes the unit of the TOD: rad, the default, for a raw scan, which has
+    # no temperature scale.
     scan = make_scan()
 
-    assert gls_map(scan, GEOMETRY, _white_inverse_noise(scan)).unit == "rad"
+    result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
+
+    assert result.unit == "rad"
+    assert result.temperature_type is None
 
 
 def test_gls_map_weights_and_unit():
     # The weight of a pixel is the sum of the zero-lag weights of its samples.
     scan = make_scan()
-    scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": "K"})})
+    tod = scan.tod.model_copy(update={"unit": "K", "temperature_type": "antenna"})
+    scan = scan.model_copy(update={"tod": tod})
     level = np.array([1.0, 2.0, 0.5, 4.0])
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan, level))
@@ -217,6 +222,17 @@ def test_gls_map_weights_and_unit():
     )
     np.testing.assert_allclose(result.weights.ravel(), expected)
     assert result.unit == "K"
+    assert result.temperature_type == "antenna"  # the scale of the TOD
+    assert result.frequency is None  # not given to the TOD
+
+
+def test_gls_map_frequency():
+    # The map takes the frequency of the TOD.
+    scan = make_scan()
+    tod = scan.tod.model_copy(update={"frequency": 90.0})
+    scan = scan.model_copy(update={"tod": tod})
+
+    assert gls_map(scan, GEOMETRY, _white_inverse_noise(scan)).frequency == 90.0
 
 
 def test_gls_map_gain():

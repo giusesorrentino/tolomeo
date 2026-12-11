@@ -25,6 +25,7 @@ from tolomeo._cli.map.config import (
 )
 from tolomeo._cli.map.pipeline import MapPipeline
 from tolomeo.calibration import GainInfo
+from tolomeo.io import read_map
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
 from tolomeo.masks import RadiusMask
@@ -372,6 +373,37 @@ def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     assert header["GAIN"] == 0.5
     assert header["GAINSTAT"] == 0.01
     assert header["GAINCAL"] == "MARS"
+
+
+def test_run_writes_the_frequency(tmp_path):
+    # The frequency of the TOD goes to the map and to FREQ: a map read back can be
+    # converted to a brightness temperature.
+    scan = make_scan()
+    scan = scan.model_copy(
+        update={"tod": scan.tod.model_copy(update={"frequency": 90.0})}
+    )
+
+    result, header = _run_in(tmp_path, scan=scan)
+
+    assert result.frequency == header["FREQ"] == 90.0
+
+
+def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
+    # The whole way, as from a notebook: a calibrated map written by the pipeline,
+    # without a frequency, read back and converted to T_b with the gain of 15
+    # December, which has the solid angle of its beam and its frequency.
+    skydips = CalibrationConfig(skydip_dir=_skydip_dir(tmp_path))
+    _run_in(tmp_path, calibration=skydips)
+    gain = GainInfo(value=0.0603, frequency=90.0, beam_area=379.0)
+
+    read = read_map(tmp_path / "map.fits")
+    brightness = read.to("K", gain=gain, temperature_type="brightness")
+
+    assert read.temperature_type == "antenna"
+    assert read.frequency is None
+    np.testing.assert_allclose(brightness.image, 7.4806 * read.image, rtol=1e-4)
+    assert brightness.temperature_type == "brightness"
+    assert brightness.frequency == 90.0
 
 
 def test_run_writes_the_time_of_the_first_sample(tmp_path):

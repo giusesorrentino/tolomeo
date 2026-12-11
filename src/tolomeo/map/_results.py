@@ -5,9 +5,9 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
-from .._lib.gain import GainInfo, _resolve_gain
-from .._lib.units import _conversion_factor
-from .._typing import Solver
+from .._lib.gain import GainInfo, _resolve_frequency, _resolve_gain
+from .._lib.units import _conversion_factor, _target_temperature_type
+from .._typing import Solver, TemperatureType
 from ._geometry import MapGeometry
 
 if TYPE_CHECKING:
@@ -53,6 +53,19 @@ class MapResult(BaseModel):
     unit : str, optional
         Unit of ``image``, as a FITS unit string (``"K"`` for a calibrated scan). None
         means not known: the raw units of the instrument.
+    temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+        Temperature scale of ``image`` when ``unit`` is a temperature: ``"antenna"``,
+        :math:`T_A^*` (from :func:`~tolomeo.calibration.antenna_temperature`);
+        ``"brightness"``, the Rayleigh-Jeans brightness temperature of a source that
+        fills the beam; ``"cmb"``, the thermodynamic temperature of the CMB. None
+        when ``unit`` is not a temperature. The one of the TOD the map was made from;
+        :func:`~tolomeo.io.write_map` writes it as ``TEMPTYPE``. Defaults to ``None``.
+    frequency : float, optional
+        Frequency of the observation, in GHz: the one of the TOD the map was made
+        from, or of the gain of a conversion (see :meth:`to`). The brightness
+        temperature needs it.
+        :func:`~tolomeo.io.write_map` writes it as ``FREQ``. Defaults to ``None``:
+        not known.
     source_name : str, optional
         Name of the observed source, ``scan.pointing.source_name``: the ``SOURCE``
         keyword of the FITS files without the direction of the scan.
@@ -87,6 +100,8 @@ class MapResult(BaseModel):
     weights: NDArray[np.float64] | None = None
     converged: bool = True
     unit: str | None = None
+    temperature_type: TemperatureType | None = None
+    frequency: float | None = None  # in GHz
     source_name: str | None = None
     mjd: float | None = None
     mean_elevation: float | None = None
@@ -110,16 +125,18 @@ class MapResult(BaseModel):
         unit: str | u.UnitBase,
         *,
         gain: "float | str | u.Quantity | AntennaGain | GainInfo | None" = None,
+        temperature_type: TemperatureType | None = None,
     ) -> Self:
         r"""
         The same map in another unit.
 
         ``image`` is multiplied by the conversion factor :math:`c` and ``weights``,
-        an inverse variance, is divided by :math:`c^2`; the other fields do not
-        change. Between an antenna temperature and a flux density per beam
-        (``"Jy/beam"``) the conversion uses the antenna ``gain``
-        (:math:`G = T_A / S`, in ``K/Jy``; see Notes): it is not used for the other
-        units.
+        an inverse variance, is divided by :math:`c^2`; ``gain`` keeps the gain of
+        the conversion and ``temperature_type`` the new temperature scale; the
+        other fields do not change. Between a temperature and a flux density per
+        beam (``"Jy/beam"``), or between two temperature scales, the conversion uses
+        the antenna ``gain`` (see Notes); within one scale only the prefix changes,
+        without the gain.
 
         Parameters
         ----------
@@ -134,22 +151,32 @@ class MapResult(BaseModel):
             calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
             other data) is used as it is. The copy stores it in ``gain``. Defaults to
             ``None``: the gain already in ``gain``, if any.
+        temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+            Temperature scale of the new unit, only when it is a temperature. None
+            keeps the scale of the map, or gives ``"antenna"`` from ``Jy/beam``.
+            Defaults to ``None``.
 
         Returns
         -------
         :class:`~tolomeo.map.MapResult`
-            A copy with the new ``image``, ``weights``, ``unit`` and ``gain``; the
-            unit is in the FITS syntax (``"Jy beam-1"`` for ``"Jy/beam"``). The other arrays are
-            shared with this map, not copied.
+            A copy with the new ``image``, ``weights``, ``unit``, ``gain`` and
+            ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"``
+            for ``"Jy/beam"``). The other arrays are shared with this map, not
+            copied.
 
         Raises
         ------
         ValueError
             If the unit of this map is not known (None), if ``unit`` is not a FITS
-            unit, if the two units cannot be converted into each other, or if
-            converting between a temperature and ``Jy/beam`` without a positive
-            ``gain``, or if this map already has a ``gain`` and ``gain`` has another
-            value (see Notes).
+            unit, if the two units cannot be converted into each other, if
+            ``temperature_type`` is given for a unit that is not a temperature, if
+            the conversion goes through ``Jy/beam`` without a positive ``gain`` (and,
+            for the brightness temperature, without its ``beam_area`` or a
+            ``frequency``), if this map already has a ``gain`` and ``gain`` has
+            another value (see Notes), or if the map and the gain have different
+            frequencies.
+        NotImplementedError
+            If the conversion goes through the temperature of the CMB.
 
         Notes
         -----
@@ -166,17 +193,40 @@ class MapResult(BaseModel):
         with :math:`\eta_A` the aperture efficiency, :math:`A_\mathrm{geom}` the
         geometric area of the dish and :math:`F_\mathrm{eff}` the forward efficiency
         (without it on the :math:`T_A` scale); it already accounts for the beam size and
-        the efficiencies of the telescope, so neither frequency nor beam FWHM
-        is needed. For a smoothed map, ``gain`` is the effective gain at the
-        smoothed resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and
+        the efficiencies of the telescope. The brightness temperature of a source
+        that fills the beam is, in the Rayleigh-Jeans limit,
+
+        .. math::
+
+            T_b = \frac{c^2}{2 k \nu^2\,\Omega_B}\,S_\nu,
+
+        with :math:`\nu` the ``frequency`` of the map (or of the gain, when the map
+        has none: the copy keeps it) and :math:`\Omega_B` the solid angle of the beam
+        the gain was measured with (``gain.beam_area``); a map in
+        :math:`T_A^*` becomes one in :math:`T_b` through :math:`S_\nu`
+        (see :func:`~tolomeo._lib.units._conversion_factor`).
+
+        For a smoothed map, ``gain`` is the effective gain at the smoothed
+        resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and
         :math:`\Omega_1` the solid angles of the beam before and after the smoothing:
         the smoothing keeps the flux and spreads it over the larger beam. Such a map
         still stores the gain at its original resolution: remove it with
         ``model_copy(update={"gain": None})`` before converting it with the
         effective gain.
         """
-        gain_info, value = _resolve_gain(current=self.gain, gain=gain)
-        factor, unit = _conversion_factor(self.unit, unit, gain=value)
+        gain_info, _ = _resolve_gain(current=self.gain, gain=gain)
+        frequency = _resolve_frequency(self.frequency, gain_info)
+        target_type = _target_temperature_type(
+            unit, temperature_type, self.temperature_type
+        )
+        factor, unit = _conversion_factor(
+            self.unit,
+            unit,
+            gain=gain_info,
+            temperature_type=self.temperature_type,
+            target_type=target_type,
+            frequency=frequency,
+        )
 
         # new arrays: the copy shares with this map the fields that are not updated
         weights = None if self.weights is None else self.weights / factor**2
@@ -186,6 +236,8 @@ class MapResult(BaseModel):
                 "weights": weights,
                 "unit": unit,
                 "gain": gain_info,
+                "frequency": frequency,
+                "temperature_type": target_type,
             }
         )
 

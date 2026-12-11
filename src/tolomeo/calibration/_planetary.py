@@ -154,6 +154,9 @@ class AntennaGain(BaseModel):
     gain_model_error : float or None
         Error of the gain from the model of the flux density (the brightness
         temperature of a planet), in K/Jy. None if not known. Defaults to ``None``.
+    frequency : float or None
+        Frequency of the observation of the calibrator, in GHz, when known: the one
+        given to :func:`antenna_gain` or :func:`planet_gain`. Defaults to ``None``.
     flux : float
         Flux density of the source, in Jy.
     diameter : float
@@ -214,6 +217,7 @@ class AntennaGain(BaseModel):
     gain: float
     gain_error: float
     gain_model_error: float | None = None
+    frequency: float | None = None
     flux: float
     diameter: float
     t_b: float | None = None
@@ -268,6 +272,28 @@ class AntennaGain(BaseModel):
     def info(self) -> None:
         """Print the summary of the calibration, the same text as ``str(result)``."""
         print(self)
+
+    @property
+    def beam_area(self) -> float:
+        r"""
+        Solid angle of the fitted beam, core and halo, in square arcsec.
+
+        The integral of the beam, 1 at its peak:
+
+        .. math::
+
+            \Omega_B = 2\pi\left[(1 - \eta)\,\sigma_x\sigma_y + \eta\,\sigma_h^2\right],
+
+        with :math:`\eta` the ``halo_height`` and :math:`\sigma = \mathrm{FWHM} /
+        \sqrt{8 \ln 2}` the standard deviations of the core (``fwhm_major``,
+        ``fwhm_minor``) and of the halo (``halo_fwhm``). Without a halo it is
+        :math:`\pi\,\mathrm{FWHM}_\mathrm{maj}\mathrm{FWHM}_\mathrm{min} / (4\ln 2)`.
+        """
+        sx = self.fwhm_major * _FWHM2SIGMA
+        sy = self.fwhm_minor * _FWHM2SIGMA
+        sh = self.halo_fwhm * _FWHM2SIGMA
+
+        return 2 * np.pi * ((1 - self.halo_height) * sx * sy + self.halo_height * sh**2)
 
 
 def _planck(frequency: float, temperature: float) -> float:
@@ -678,6 +704,7 @@ def antenna_gain(
     *,
     fwhm: float | str | u.Quantity = 12.0,
     fit_radius: float | str | u.Quantity | None = None,
+    frequency: float | str | u.Quantity | None = None,
 ) -> AntennaGain:
     r"""
     Gain of the antenna from the map of a source of known flux density.
@@ -720,6 +747,10 @@ def antenna_gain(
         Half side of the square of the map in the fit, cut to the map. A number is in
         arcsec. None: ``diameter / 2 + 5 * fwhm``, which holds the source, its beam
         and a halo up to five times wider than ``fwhm``. Defaults to ``None``.
+    frequency : float, str or :class:`~astropy.units.Quantity` or None, optional
+        Frequency of the observation. A number is in GHz. It is only stored in the
+        result, for the conversion of a map to a brightness temperature. Defaults to
+        ``None``.
 
     Returns
     -------
@@ -837,6 +868,7 @@ def antenna_gain(
     return AntennaGain(
         gain=float(amplitude * to_kelvin / flux),
         gain_error=float(errors[0] * to_kelvin / flux),
+        frequency=None if frequency is None else _to_unit(frequency, u.GHz),
         flux=float(flux),
         diameter=float(diameter),
         dilution=dilution,
@@ -932,5 +964,6 @@ def planet_gain(
             "source_name": result.source_name or body,
             "mjd": float(mjd),
             "t_b": t_b_used,
+            "frequency": _to_unit(frequency, u.GHz),
         }
     )

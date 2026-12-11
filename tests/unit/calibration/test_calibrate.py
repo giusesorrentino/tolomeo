@@ -20,6 +20,7 @@ def test_antenna_temperature_divides_by_the_responsivity():
 
     np.testing.assert_allclose(calibrated.tod.signal, scan.tod.signal / RESPONSIVITY)
     assert calibrated.tod.unit == "K"
+    assert calibrated.tod.temperature_type == "antenna"  # the T_A* of the skydips
 
 
 def test_antenna_temperature_does_not_modify_the_input():
@@ -30,6 +31,7 @@ def test_antenna_temperature_does_not_modify_the_input():
 
     np.testing.assert_array_equal(scan.tod.signal, original)
     assert scan.tod.unit == "rad"
+    assert scan.tod.temperature_type is None
 
 
 @pytest.mark.parametrize("unit", ["K", "mK"])
