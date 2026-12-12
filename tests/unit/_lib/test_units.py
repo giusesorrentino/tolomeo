@@ -243,9 +243,11 @@ def test_target_temperature_type_in_any_case(requested):
 
 @pytest.mark.parametrize("target", ["K", "Jy/beam"])
 def test_target_temperature_type_unknown_raises(target):
-    # A typo stops the conversion, instead of giving a map with an unknown scale.
-    with pytest.raises(ValueError, match=r"Unknown `temperature_type` 'brigthness'"):
-        _target_temperature_type(target, "brightness", "antenna")
+    # A typo stops the conversion, instead of giving a map with an unknown scale. The
+    # misspelling is on purpose: the pragma keeps codespell from correcting it.
+    typo = "brigthness"  # codespell:ignore brigthness
+    with pytest.raises(ValueError, match=f"Unknown `temperature_type` '{typo}'"):
+        _target_temperature_type(target, typo, "antenna")
 
 
 @pytest.mark.parametrize("target", ["Jy/beam", "rad"])
