@@ -23,6 +23,8 @@ from tolomeo._cli.map.config import (
     PatchConfig,
 )
 from tolomeo.calibration import GainInfo
+from tolomeo.coordinates._ephemeris import body_ephemeris
+from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.map import MapGeometry
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Bandpass, Lowpass
@@ -202,6 +204,62 @@ def test_from_yaml_several_scans(tmp_path):
     config = MapConfig.from_yaml(path)
 
     assert config.scan.tod.signal.shape[0] == 2 * make_scan().tod.signal.shape[0]
+
+
+_COMOVING = "  beammap: beammap.dat\n"
+
+
+def _scan_on_venus():
+    """
+    ``make_scan()`` with its raster moved onto Venus: the offsets of the boresight
+    from (RA0, DEC0) become offsets from Venus, at every sample, as when the telescope
+    follows it. The source of the headers stays (RA0, DEC0).
+    """
+    scan = make_scan()
+    coords = scan.pointing
+    x, y = radec2xy(coords.ra, coords.dec, RA0, DEC0, projection="sin")
+    track = body_ephemeris("venus", scan.tod.time)
+    ra, dec = xy2radec(x, y, track.ra, track.dec, projection="sin")
+    return scan.model_copy(
+        update={"pointing": coords.model_copy(update={"ra": ra, "dec": dec})}
+    )
+
+
+def test_from_yaml_comoving_centres_the_map_on_the_body(tmp_path):
+    # With `scan.comoving` the scan follows the body (in capitals too): the boresight
+    # is relative to it and the map, with `center: auto`, is centred on its position
+    # at the middle of the scan, as Scan.make_comoving gives them, not on the source
+    # of the headers.
+    text = MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving: Venus\n")
+    scan = _scan_on_venus()
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text, scan=scan))
+
+    expected = scan.make_comoving("venus")
+    np.testing.assert_allclose(config.scan.pointing.ra, expected.pointing.ra)
+    np.testing.assert_allclose(config.scan.pointing.dec, expected.pointing.dec)
+    np.testing.assert_allclose(config.geometry.center, expected.source)
+    assert not np.allclose(config.geometry.center, (RA0, DEC0))
+
+
+def test_from_yaml_empty_comoving_is_ignored(tmp_path):
+    # `comoving:` without a body is the same as no `comoving`.
+    text = MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving:\n")
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    np.testing.assert_allclose(config.scan.pointing.ra, make_scan().pointing.ra)
+    np.testing.assert_allclose(config.geometry.center, (RA0, DEC0))
+
+
+def test_from_yaml_comoving_unknown_body_raises(tmp_path):
+    # The name is checked before the data are read: here there are none, and the
+    # error is still the one of the name.
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving: venere\n"))
+
+    with pytest.raises(ValueError, match=r"`scan.comoving` must be a body .* 'venere'"):
+        MapConfig.from_yaml(path)
 
 
 def test_from_yaml_explicit_geometry(tmp_path):

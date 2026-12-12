@@ -15,6 +15,8 @@ Example::
         # a plain string is also accepted:
         # - ~/Developer/ROMA_DATA/JUPITER/another_scan
       beammap: ~/Developer/ROMA_DATA/JUPITER/chp_offset_rel8_14DEC24_matteo.dat
+      comoving: venus                # optional: a body of the Solar System, kept still
+                                     #   at its position at the middle of the scan
 
     geometry:                        # MapGeometry
       nx: 384
@@ -102,7 +104,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, get_args
 
 import astropy.units as u
 import yaml
@@ -111,7 +113,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..._lib.gain import GainInfo, _gain_info
 from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
-from ..._typing import ResidualNorm, Solver
+from ..._typing import ResidualNorm, SolarSystemBody, Solver
 from ...io import read_scan
 from ...io._map import check_fits_suffix
 from ...map import MapGeometry
@@ -453,7 +455,16 @@ class MapConfig(BaseModel):
                 )
 
         raw_scan = _required(raw, "scan", "scan", name)
-        _check_keys(raw_scan, {"tods", "beammap", "channels"}, "scan", name)
+        _check_keys(raw_scan, {"tods", "beammap", "channels", "comoving"}, "scan", name)
+
+        # a typo in the name of the body shows up before the data are read
+        comoving = raw_scan.get("comoving")
+        bodies = get_args(SolarSystemBody)
+        if comoving is not None and str(comoving).lower() not in bodies:
+            raise ValueError(
+                f"{name}: `scan.comoving` must be a body of the Solar System "
+                f"({', '.join(bodies)}), got {comoving!r}."
+            )
         raw_specs = _required(raw_scan, "tods", "scan.tods", name)
         if not isinstance(raw_specs, list):  # a single entry, without the list
             raw_specs = [raw_specs]
@@ -543,6 +554,11 @@ class MapConfig(BaseModel):
 
         # the slow part (it reads the data) comes after what does not need it
         scan = read_scan(tods=specs, beammap=beammap, channels=raw_scan.get("channels"))
+
+        # the body still at its position at the middle of the scan, which is also the
+        # new `scan.source`: `center: auto` and the masks follow it
+        if comoving is not None:
+            scan = scan.make_comoving(comoving)
 
         # the `geometry` field is optional (uses the default values)
         raw_geometry = raw.get("geometry") or {}
