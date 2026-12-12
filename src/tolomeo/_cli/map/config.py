@@ -100,6 +100,7 @@ unit is converted to it with :mod:`astropy.units`. These lines are the same::
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -385,167 +386,197 @@ class MapConfig(BaseModel):
         return self
 
     @classmethod
-    def from_yaml(cls: type[MapConfig], path: str | Path) -> MapConfig:
-        YAML_FOLDER = Path(path).expanduser().resolve().parent
+    def from_dict(
+        cls: type[MapConfig],
+        raw: dict[str, Any],
+        folder: str | Path,
+        *,
+        name: str = "<dict>",
+        yaml_text: str | None = None,
+    ) -> MapConfig:
+        """
+        Build the configuration from the content of a YAML file, already parsed.
 
-        with open(path) as yaml_file:
-            yaml_text = yaml_file.read()
-            raw = yaml.safe_load(yaml_text)
-            if raw is None:
+        It does what :meth:`from_yaml` does once the file is read, so that a program can
+        change some keys before the scan is read: for example ``scan.tods`` and
+        ``output.path``, to map several scans with the same settings, as the GUI of
+        ichnoof does for the axial offsets of an out-of-focus holography.
+
+        Parameters
+        ----------
+        raw : dict
+            The YAML file as :func:`yaml.safe_load` returns it. It is not modified.
+        folder : str or :class:`~pathlib.Path`
+            Folder from which the relative paths of ``raw`` are resolved: for a YAML
+            file, its folder.
+        name : str
+            What the error messages call the configuration: for a YAML file, its path.
+            Defaults to ``"<dict>"``.
+        yaml_text : str, optional
+            Text stored in ``yaml_text`` and written in the FITS map. Defaults to None:
+            nothing is written.
+
+        Returns
+        -------
+        MapConfig
+            The configuration, with the scan already read (``read_scan``) and the
+            geometry built.
+
+        Raises
+        ------
+        ValueError
+            If a section or a key is missing, unknown or not valid, as in
+            :meth:`from_yaml`.
+        """
+        # the sections are changed in place below (paths resolved, nx and ny taken out
+        # of `geometry`): work on a copy, so that the caller can use `raw` again
+        raw = copy.deepcopy(raw)
+        folder = Path(folder).expanduser().resolve()
+
+        if "cleaning" in raw:
+            raise ValueError(
+                f"{name}: the `cleaning` section is now called `filtering`."
+            )
+        if "gls" in raw:
+            raise ValueError(f"{name}: the `gls` section is now called `mapmaking`.")
+
+        # a section that is not a field would be ignored: a typo in its name must
+        # not go unnoticed
+        _check_keys(raw, set(cls.model_fields) - {"yaml_text"}, None, name)
+
+        # old keys: n_freqs is now nperseg = 2 * (n_freqs - 1), in `noise`
+        for section in ("mapmaking", "noise"):
+            if isinstance(raw.get(section), dict) and "n_freqs" in raw[section]:
                 raise ValueError(
-                    f"{path} is empty: it needs at least the `scan` and `output` sections."
+                    f"{name}: `{section}.n_freqs` is now `noise.nperseg`, "
+                    "with nperseg = 2 * (n_freqs - 1) (4097 -> 8192)."
                 )
 
-            if "cleaning" in raw:
-                raise ValueError(
-                    f"{path}: the `cleaning` section is now called `filtering`."
-                )
-            if "gls" in raw:
-                raise ValueError(
-                    f"{path}: the `gls` section is now called `mapmaking`."
-                )
+        raw_scan = _required(raw, "scan", "scan", name)
+        _check_keys(raw_scan, {"tods", "beammap", "channels"}, "scan", name)
+        raw_specs = _required(raw_scan, "tods", "scan.tods", name)
+        if not isinstance(raw_specs, list):  # a single entry, without the list
+            raw_specs = [raw_specs]
 
-            # a section that is not a field would be ignored: a typo in its name must
-            # not go unnoticed
-            _check_keys(raw, set(cls.model_fields) - {"yaml_text"}, None, path)
+        specs = []
+        for raw_spec in raw_specs:
+            if isinstance(raw_spec, str):
+                raw_spec = {"path": raw_spec}
+            _check_keys(
+                raw_spec,
+                {"path", "ra_offset", "dec_offset"},
+                "scan.tods[]",
+                name,
+            )
+            tod_path = _resolve(
+                _required(raw_spec, "path", "scan.tods[].path", name),
+                folder,
+            )
 
-            # old keys: n_freqs is now nperseg = 2 * (n_freqs - 1), in `noise`
-            for section in ("mapmaking", "noise"):
-                if isinstance(raw.get(section), dict) and "n_freqs" in raw[section]:
-                    raise ValueError(
-                        f"{path}: `{section}.n_freqs` is now `noise.nperseg`, "
-                        "with nperseg = 2 * (n_freqs - 1) (4097 -> 8192)."
+            # an empty `ra_offset` (or `dec_offset`) field is interpreted as zero
+            ra_offset = raw_spec.get("ra_offset") or 0.0
+            dec_offset = raw_spec.get("dec_offset") or 0.0
+
+            spec = ScanSpec(
+                path=tod_path,
+                ra_offset=ra_offset,
+                dec_offset=dec_offset,
+            )
+            specs.append(spec)
+
+        beammap = _resolve(_required(raw_scan, "beammap", "scan.beammap", name), folder)
+
+        # the `calibration` field is optional (without it: no calibration)
+        calibration = None
+        if raw.get("calibration"):
+            raw_calibration = raw["calibration"]
+            raw_skydips = _required(
+                raw_calibration, "skydip", "calibration.skydip", name
+            )
+            # a single entry, without the list
+            if not isinstance(raw_skydips, list):
+                raw_skydips = [raw_skydips]
+            if not raw_skydips:
+                raise ValueError(f"{name}: `calibration.skydip` is empty.")
+
+            skydips = []
+            for raw_skydip in raw_skydips:
+                # an empty entry (`- ` alone) is None in the YAML. A ValueError,
+                # not a TypeError, like every other error of the YAML file
+                if not isinstance(raw_skydip, str):
+                    raise ValueError(  # noqa: TRY004
+                        f"{name}: every entry of `calibration.skydip` must be "
+                        f"a path, got {raw_skydip!r}."
                     )
+                skydips.append(_resolve(raw_skydip, folder))
 
-            raw_scan = _required(raw, "scan", "scan", path)
-            _check_keys(raw_scan, {"tods", "beammap", "channels"}, "scan", path)
-            raw_specs = _required(raw_scan, "tods", "scan.tods", path)
-            if not isinstance(raw_specs, list):  # a single entry, without the list
-                raw_specs = [raw_specs]
+            raw_calibration["skydip"] = skydips
+            calibration = CalibrationConfig(**raw_calibration)
 
-            specs = []
-            for raw_spec in raw_specs:
-                if isinstance(raw_spec, str):
-                    raw_spec = {"path": raw_spec}
-                _check_keys(
-                    raw_spec,
-                    {"path", "ra_offset", "dec_offset"},
-                    "scan.tods[]",
-                    path,
-                )
-                tod_path = _resolve(
-                    _required(raw_spec, "path", "scan.tods[].path", path),
-                    YAML_FOLDER,
-                )
+        # the `filtering` field is optional (uses the default values)
+        raw_filtering = raw.get("filtering") or {}
+        filtering = FilteringConfig(**raw_filtering)
 
-                # an empty `ra_offset` (or `dec_offset`) field is interpreted as zero
-                ra_offset = raw_spec.get("ra_offset") or 0.0
-                dec_offset = raw_spec.get("dec_offset") or 0.0
+        # the `patch` field is optional: without it the scan is not patched, and an
+        # empty section (`patch:` alone) means the default values
+        patch = None
+        if "patch" in raw:
+            patch = PatchConfig(**(raw["patch"] or {}))
 
-                spec = ScanSpec(
-                    path=tod_path,
-                    ra_offset=ra_offset,
-                    dec_offset=dec_offset,
-                )
-                specs.append(spec)
+        # the `noise` field is optional (uses the default values)
+        raw_noise = raw.get("noise") or {}
+        noise = NoiseConfig(**raw_noise)
 
-            beammap = _resolve(
-                _required(raw_scan, "beammap", "scan.beammap", path), YAML_FOLDER
-            )
+        # the `mapmaking` field is optional (uses the default values)
+        raw_mapmaking = raw.get("mapmaking") or {}
+        mapmaking = MapMakingConfig(**raw_mapmaking)
 
-            # the `calibration` field is optional (without it: no calibration)
-            calibration = None
-            if raw.get("calibration"):
-                raw_calibration = raw["calibration"]
-                raw_skydips = _required(
-                    raw_calibration, "skydip", "calibration.skydip", path
-                )
-                # a single entry, without the list
-                if not isinstance(raw_skydips, list):
-                    raw_skydips = [raw_skydips]
-                if not raw_skydips:
-                    raise ValueError(f"{path}: `calibration.skydip` is empty.")
+        raw_output = _required(raw, "output", "output", name)
 
-                skydips = []
-                for raw_skydip in raw_skydips:
-                    # an empty entry (`- ` alone) is None in the YAML. A ValueError,
-                    # not a TypeError, like every other error of the YAML file
-                    if not isinstance(raw_skydip, str):
-                        raise ValueError(  # noqa: TRY004
-                            f"{path}: every entry of `calibration.skydip` must be "
-                            f"a path, got {raw_skydip!r}."
-                        )
-                    skydips.append(_resolve(raw_skydip, YAML_FOLDER))
+        raw_output["path"] = _resolve(
+            _required(raw_output, "path", "output.path", name), folder
+        )
+        if raw_output.get("plot"):
+            raw_output["plot"] = _resolve(raw_output["plot"], folder)
 
-                raw_calibration["skydip"] = skydips
-                calibration = CalibrationConfig(**raw_calibration)
+        output = MapOutputConfig(**raw_output)
 
-            # the `filtering` field is optional (uses the default values)
-            raw_filtering = raw.get("filtering") or {}
-            filtering = FilteringConfig(**raw_filtering)
+        # the slow part (it reads the data) comes after what does not need it
+        scan = read_scan(tods=specs, beammap=beammap, channels=raw_scan.get("channels"))
 
-            # the `patch` field is optional: without it the scan is not patched, and an
-            # empty section (`patch:` alone) means the default values
-            patch = None
-            if "patch" in raw:
-                patch = PatchConfig(**(raw["patch"] or {}))
+        # the `geometry` field is optional (uses the default values)
+        raw_geometry = raw.get("geometry") or {}
 
-            # the `noise` field is optional (uses the default values)
-            raw_noise = raw.get("noise") or {}
-            noise = NoiseConfig(**raw_noise)
-
-            # the `mapmaking` field is optional (uses the default values)
-            raw_mapmaking = raw.get("mapmaking") or {}
-            mapmaking = MapMakingConfig(**raw_mapmaking)
-
-            raw_output = _required(raw, "output", "output", path)
-
-            raw_output["path"] = _resolve(
-                _required(raw_output, "path", "output.path", path), YAML_FOLDER
-            )
-            if raw_output.get("plot"):
-                raw_output["plot"] = _resolve(raw_output["plot"], YAML_FOLDER)
-
-            output = MapOutputConfig(**raw_output)
-
-            # the slow part (it reads the data) comes after what does not need it
-            scan = read_scan(
-                tods=specs, beammap=beammap, channels=raw_scan.get("channels")
-            )
-
-            # the `geometry` field is optional (uses the default values)
-            raw_geometry = raw.get("geometry") or {}
-
-            center = raw_geometry.get("center") or "auto"
-            if isinstance(center, str) and center.lower() == "auto":
-                center = scan.source
-            else:
-                if not isinstance(center, (list, tuple)) or len(center) != 2:
-                    raise ValueError(
-                        f"{path}: `geometry.center` must be `auto` or [ra, dec], "
-                        f"got {center!r}."
-                    )
-                # numbers are degrees; "83.6 deg", "5.57 hourangle", ... are converted
-                center = tuple(deg2rad(_to_unit(c, u.deg)) for c in center)
-
-            raw_geometry["center"] = center
-
-            # nx and ny: both numbers, or both missing / `auto` (fitted to the scan)
-            nx = raw_geometry.pop("nx", None)
-            ny = raw_geometry.pop("ny", None)
-            nx_auto, ny_auto = (v is None or str(v).lower() == "auto" for v in (nx, ny))
-
-            if nx_auto != ny_auto:
+        center = raw_geometry.get("center") or "auto"
+        if isinstance(center, str) and center.lower() == "auto":
+            center = scan.source
+        else:
+            if not isinstance(center, (list, tuple)) or len(center) != 2:
                 raise ValueError(
-                    f"{path}: `geometry.nx` and `geometry.ny` must be both numbers "
-                    "or both `auto`."
+                    f"{name}: `geometry.center` must be `auto` or [ra, dec], "
+                    f"got {center!r}."
                 )
+            # numbers are degrees; "83.6 deg", "5.57 hourangle", ... are converted
+            center = tuple(deg2rad(_to_unit(c, u.deg)) for c in center)
 
-            if nx_auto:
-                geometry = MapGeometry.from_scan(scan, **raw_geometry)
-            else:
-                raw_geometry.pop("margin", None)  # used only when nx and ny are auto
-                geometry = MapGeometry(nx=nx, ny=ny, **raw_geometry)
+        raw_geometry["center"] = center
+
+        # nx and ny: both numbers, or both missing / `auto` (fitted to the scan)
+        nx = raw_geometry.pop("nx", None)
+        ny = raw_geometry.pop("ny", None)
+        nx_auto, ny_auto = (v is None or str(v).lower() == "auto" for v in (nx, ny))
+
+        if nx_auto != ny_auto:
+            raise ValueError(
+                f"{name}: `geometry.nx` and `geometry.ny` must be both numbers "
+                "or both `auto`."
+            )
+
+        if nx_auto:
+            geometry = MapGeometry.from_scan(scan, **raw_geometry)
+        else:
+            raw_geometry.pop("margin", None)  # used only when nx and ny are auto
+            geometry = MapGeometry(nx=nx, ny=ny, **raw_geometry)
 
         return cls(
             scan=scan,
@@ -556,5 +587,45 @@ class MapConfig(BaseModel):
             noise=noise,
             mapmaking=mapmaking,
             output=output,
+            yaml_text=yaml_text,
+        )
+
+    @classmethod
+    def from_yaml(cls: type[MapConfig], path: str | Path) -> MapConfig:
+        """
+        Read the configuration from a YAML file.
+
+        Relative paths in the file are resolved from its folder; the text of the file is
+        kept in ``yaml_text``, to be written in the FITS map. See :meth:`from_dict`.
+
+        Parameters
+        ----------
+        path : str or :class:`~pathlib.Path`
+            The YAML file.
+
+        Returns
+        -------
+        MapConfig
+            The configuration, with the scan already read and the geometry built.
+
+        Raises
+        ------
+        ValueError
+            If the file is empty, or if a section or a key is missing, unknown or not
+            valid.
+        """
+        with open(path) as yaml_file:
+            yaml_text = yaml_file.read()
+
+        raw = yaml.safe_load(yaml_text)
+        if raw is None:
+            raise ValueError(
+                f"{path} is empty: it needs at least the `scan` and `output` sections."
+            )
+
+        return cls.from_dict(
+            raw,
+            Path(path).expanduser().resolve().parent,
+            name=str(path),
             yaml_text=yaml_text,
         )

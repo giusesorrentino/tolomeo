@@ -1,5 +1,8 @@
+import copy
+
 import numpy as np
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from tests.common import (
@@ -378,6 +381,63 @@ def test_from_yaml_missing_data_raises(tmp_path):
 
     with pytest.raises(NotADirectoryError):
         MapConfig.from_yaml(path)
+
+
+# -----------------------------------------------------------------------------
+# MapConfig.from_dict
+# -----------------------------------------------------------------------------
+
+
+def test_from_dict_same_as_from_yaml(tmp_path):
+    # Check that the parsed file gives the same configuration as the file, with the
+    # relative paths resolved from `folder`.
+    path = write_map_yaml(tmp_path)
+
+    config = MapConfig.from_dict(yaml.safe_load(MAP_YAML), tmp_path)
+    expected = MapConfig.from_yaml(path)
+
+    np.testing.assert_array_equal(config.scan.tod.signal, expected.scan.tod.signal)
+    assert config.geometry == expected.geometry
+    assert config.output == expected.output
+    assert config.noise == expected.noise
+    assert config.yaml_text is None
+
+
+def test_from_dict_changed_keys(tmp_path):
+    # Check that the keys changed after the file is read are the ones used, as the GUI
+    # of ichnoof does for each axial offset: another scan and another output file.
+    write_map_yaml(tmp_path)
+    write_scan_dir(tmp_path / "second", make_scan(seed=1))
+    raw = yaml.safe_load(MAP_YAML)
+    raw["scan"]["tods"] = "second/tod"  # write_scan_dir writes in folder/tod
+    raw["output"]["path"] = "out/second.fits"
+
+    config = MapConfig.from_dict(raw, tmp_path, yaml_text="text")
+
+    np.testing.assert_array_equal(config.scan.tod.signal, make_scan(seed=1).tod.signal)
+    assert config.output.path == (tmp_path / "out" / "second.fits").resolve()
+    assert config.yaml_text == "text"
+
+
+def test_from_dict_does_not_modify_raw(tmp_path):
+    # The same dictionary is used for several maps: its paths must not be resolved,
+    # nor nx and ny removed from `geometry`, in place.
+    text = MAP_YAML + "calibration:\n  skydip: cal\ngeometry:\n  nx: 40\n  ny: 40\n"
+    write_map_yaml(tmp_path, text)
+    raw = yaml.safe_load(text)
+    before = copy.deepcopy(raw)
+
+    MapConfig.from_dict(raw, tmp_path)
+
+    assert raw == before
+
+
+def test_from_dict_name_in_errors(tmp_path):
+    raw = yaml.safe_load(MAP_YAML)
+    del raw["output"]
+
+    with pytest.raises(ValueError, match=r"^oof\.yaml: `output` is missing"):
+        MapConfig.from_dict(raw, tmp_path, name="oof.yaml")
 
 
 # -----------------------------------------------------------------------------
