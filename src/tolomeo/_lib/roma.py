@@ -109,7 +109,7 @@ def write_roma_fits(
         # beammap are read
         scan = read_scan(
             ["path/to/scan_1/", "path/to/scan_2/"],
-            beammap_path="path/to/beammap.dat",
+            beammap="path/to/beammap.dat",
         )
 
         # baseline and common mode of every subscan; for a bright source, give

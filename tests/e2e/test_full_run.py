@@ -31,7 +31,7 @@ GEOMETRY = MapGeometry(nx=36, ny=30, pixel_size=10.0, center=(RA0, DEC0))
 
 MAP_YAML = f"""\
 scan:
-  tod_dirs:
+  tods:
     - path: tod
   beammap: beammap.dat
 geometry:
@@ -40,7 +40,7 @@ geometry:
   pixel_size: {GEOMETRY.pixel_size} arcsec
   center: [{np.rad2deg(RA0)}, {np.rad2deg(DEC0)}]
 calibration:
-  skydip_dir: cal
+  skydip: cal
   T_atm: {T_ATM}
   tau_atm: {TAU_ATM}
   correct_opacity: false

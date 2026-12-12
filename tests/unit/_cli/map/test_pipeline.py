@@ -148,7 +148,7 @@ def test_header_with_patch(tmp_path):
 
 
 def test_header_with_calibration(tmp_path):
-    calibration = CalibrationConfig(skydip_dir=tmp_path, T_atm=270, tau_atm=0.1)
+    calibration = CalibrationConfig(skydip=tmp_path, T_atm=270, tau_atm=0.1)
     config = _config(tmp_path, calibration=calibration)
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
@@ -266,9 +266,7 @@ def test_calibrate_without_calibration_returns_the_scan(tmp_path):
 
 def test_calibrate_with_skydips(tmp_path):
     # The skydips give a responsivity of -2 per kelvin for every detector.
-    calibration = CalibrationConfig(
-        skydip_dir=_skydip_dir(tmp_path), correct_opacity=False
-    )
+    calibration = CalibrationConfig(skydip=_skydip_dir(tmp_path), correct_opacity=False)
     config = _config(tmp_path, calibration=calibration)
 
     scan = MapPipeline(config)._calibrate(config.scan)
@@ -359,11 +357,11 @@ def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     gain = GainInfo(value=0.5, stat_error=0.01, calibrator="MARS")
     skydips = _skydip_dir(tmp_path)
     in_kelvin, _ = _run_in(
-        tmp_path / "k", calibration=CalibrationConfig(skydip_dir=skydips)
+        tmp_path / "k", calibration=CalibrationConfig(skydip=skydips)
     )
     in_jy, header = _run_in(
         tmp_path / "jy",
-        calibration=CalibrationConfig(skydip_dir=skydips, gain=gain),
+        calibration=CalibrationConfig(skydip=skydips, gain=gain),
         output={"unit": "Jy/beam"},
     )
 
@@ -392,7 +390,7 @@ def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
     # The whole way, as from a notebook: a calibrated map written by the pipeline,
     # without a frequency, read back and converted to T_b with the gain of 15
     # December, which has the solid angle of its beam and its frequency.
-    skydips = CalibrationConfig(skydip_dir=_skydip_dir(tmp_path))
+    skydips = CalibrationConfig(skydip=_skydip_dir(tmp_path))
     _run_in(tmp_path, calibration=skydips)
     gain = GainInfo(value=0.0603, frequency=90.0, beam_area=379.0)
 

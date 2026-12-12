@@ -8,7 +8,7 @@ of one of those functions. Only ``scan`` and ``output`` are required.
 Example::
 
     scan:
-      tod_dirs:                      # one or more scans, mapped together
+      tods:                          # one or more scans, mapped together
         - path: ~/Developer/ROMA_DATA/JUPITER/20241214-204624-MISTRAL-JUPITER_TY-2.5_TZ-7
           ra_offset: 0.0             # arcsec, added to the boresight (optional)
           dec_offset: 0.0
@@ -24,7 +24,7 @@ Example::
       center: auto                   # auto = the FITS headers, or [ra, dec] in degrees
 
     calibration:                     # optional, applied before `filtering`
-      skydip_dir:                    # GAIN_CAL directories, single FITS files or both,
+      skydip:                        # GAIN_CAL directories, single FITS files or both,
         - ~/Developer/ROMA_DATA/JUPITER/CAL  # of the same night; one path without the
                                      #   list is also accepted
       T_atm: 267.0                   # K
@@ -201,7 +201,7 @@ class CalibrationConfig(BaseModel):
 
     Attributes
     ----------
-    skydip_dir : list of :class:`~pathlib.Path`
+    skydip : list of :class:`~pathlib.Path`
         Directories with the ``GAIN_CAL`` FITS files, single FITS files, or both (see
         ``read_skydip``); a single path becomes a list of one. They should come from
         the same night: the responsivity is the median over all their skydips, and it
@@ -228,17 +228,17 @@ class CalibrationConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    skydip_dir: list[Path] = Field(min_length=1)
+    skydip: list[Path] = Field(min_length=1)
     T_atm: Kelvin = Field(default=267.0, gt=0)  # implicit unit: kelvin
     tau_atm: float = Field(default=0.16, ge=0)
     correct_opacity: bool = True
     gain: GainInfo | None = None
 
-    @field_validator("skydip_dir", mode="before")
+    @field_validator("skydip", mode="before")
     @classmethod
-    def _one_or_more(cls, skydip_dir: Any) -> Any:
+    def _one_or_more(cls, skydip: Any) -> Any:
         """Turn a single path into a list of one."""
-        return skydip_dir if isinstance(skydip_dir, list | tuple) else [skydip_dir]
+        return skydip if isinstance(skydip, list | tuple) else [skydip]
 
     @field_validator("gain", mode="before")
     @classmethod
@@ -418,8 +418,8 @@ class MapConfig(BaseModel):
                     )
 
             raw_scan = _required(raw, "scan", "scan", path)
-            _check_keys(raw_scan, {"tod_dirs", "beammap", "channels"}, "scan", path)
-            raw_specs = _required(raw_scan, "tod_dirs", "scan.tod_dirs", path)
+            _check_keys(raw_scan, {"tods", "beammap", "channels"}, "scan", path)
+            raw_specs = _required(raw_scan, "tods", "scan.tods", path)
             if not isinstance(raw_specs, list):  # a single entry, without the list
                 raw_specs = [raw_specs]
 
@@ -430,11 +430,11 @@ class MapConfig(BaseModel):
                 _check_keys(
                     raw_spec,
                     {"path", "ra_offset", "dec_offset"},
-                    "scan.tod_dirs[]",
+                    "scan.tods[]",
                     path,
                 )
                 tod_path = _resolve(
-                    _required(raw_spec, "path", "scan.tod_dirs[].path", path),
+                    _required(raw_spec, "path", "scan.tods[].path", path),
                     YAML_FOLDER,
                 )
 
@@ -457,27 +457,27 @@ class MapConfig(BaseModel):
             calibration = None
             if raw.get("calibration"):
                 raw_calibration = raw["calibration"]
-                raw_skydip_dirs = _required(
-                    raw_calibration, "skydip_dir", "calibration.skydip_dir", path
+                raw_skydips = _required(
+                    raw_calibration, "skydip", "calibration.skydip", path
                 )
                 # a single entry, without the list
-                if not isinstance(raw_skydip_dirs, list):
-                    raw_skydip_dirs = [raw_skydip_dirs]
-                if not raw_skydip_dirs:
-                    raise ValueError(f"{path}: `calibration.skydip_dir` is empty.")
+                if not isinstance(raw_skydips, list):
+                    raw_skydips = [raw_skydips]
+                if not raw_skydips:
+                    raise ValueError(f"{path}: `calibration.skydip` is empty.")
 
-                skydip_dirs = []
-                for raw_skydip_dir in raw_skydip_dirs:
+                skydips = []
+                for raw_skydip in raw_skydips:
                     # an empty entry (`- ` alone) is None in the YAML. A ValueError,
                     # not a TypeError, like every other error of the YAML file
-                    if not isinstance(raw_skydip_dir, str):
+                    if not isinstance(raw_skydip, str):
                         raise ValueError(  # noqa: TRY004
-                            f"{path}: every entry of `calibration.skydip_dir` must be "
-                            f"a path, got {raw_skydip_dir!r}."
+                            f"{path}: every entry of `calibration.skydip` must be "
+                            f"a path, got {raw_skydip!r}."
                         )
-                    skydip_dirs.append(_resolve(raw_skydip_dir, YAML_FOLDER))
+                    skydips.append(_resolve(raw_skydip, YAML_FOLDER))
 
-                raw_calibration["skydip_dir"] = skydip_dirs
+                raw_calibration["skydip"] = skydips
                 calibration = CalibrationConfig(**raw_calibration)
 
             # the `filtering` field is optional (uses the default values)
@@ -510,7 +510,7 @@ class MapConfig(BaseModel):
 
             # the slow part (it reads the data) comes after what does not need it
             scan = read_scan(
-                tod_dirs=specs, beammap_path=beammap, channels=raw_scan.get("channels")
+                tods=specs, beammap=beammap, channels=raw_scan.get("channels")
             )
 
             # the `geometry` field is optional (uses the default values)

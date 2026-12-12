@@ -44,7 +44,7 @@ class TimeOrderedData(BaseModel):
         First row of every chunk, followed by ``n_samples``: chunk ``k`` is
         ``signal[chunks[k]:chunks[k + 1]]``, made of whole subscans. A chunk is a part
         of the TOD with its own noise, independent of the others, as one directory of
-        the ``tod_dirs`` of :func:`~tolomeo.io.read_scan`: nothing is filled across
+        the ``tods`` of :func:`~tolomeo.io.read_scan`: nothing is filled across
         its boundaries. Shape ``(n_chunks + 1,)``. Defaults to ``[0, n_samples]``:
         the whole TOD is one chunk.
     patched : :class:`~numpy.ndarray` of bool, optional

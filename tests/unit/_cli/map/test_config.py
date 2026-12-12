@@ -137,9 +137,9 @@ def test_mapmaking_config_invalid_value_raises(kwargs):
 
 
 def test_calibration_config_temperature_in_kelvin(tmp_path):
-    config = CalibrationConfig(skydip_dir=tmp_path, T_atm="300 K")
+    config = CalibrationConfig(skydip=tmp_path, T_atm="300 K")
 
-    assert config.skydip_dir == [tmp_path]  # a single path becomes a list of one
+    assert config.skydip == [tmp_path]  # a single path becomes a list of one
     assert config.T_atm == 300.0
     assert config.tau_atm == 0.16
     assert config.correct_opacity
@@ -175,11 +175,11 @@ def test_from_yaml_minimal(tmp_path, monkeypatch):
 
 
 def test_from_yaml_scan_offsets(tmp_path):
-    # Check that the offsets of an entry of tod_dirs are applied to the boresight, and
+    # Check that the offsets of an entry of tods are applied to the boresight, and
     # that an empty one is zero.
     text = MAP_YAML.replace(
-        "  tod_dirs: tod\n",
-        "  tod_dirs:\n    - path: tod\n      ra_offset:\n      dec_offset: 0.1 arcmin\n",
+        "  tods: tod\n",
+        "  tods:\n    - path: tod\n      ra_offset:\n      dec_offset: 0.1 arcmin\n",
     )
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
@@ -192,7 +192,7 @@ def test_from_yaml_scan_offsets(tmp_path):
 
 
 def test_from_yaml_several_scans(tmp_path):
-    text = MAP_YAML.replace("  tod_dirs: tod\n", "  tod_dirs: [tod, second/tod]\n")
+    text = MAP_YAML.replace("  tods: tod\n", "  tods: [tod, second/tod]\n")
     path = write_map_yaml(tmp_path, text)
     write_scan_dir(tmp_path / "second", make_scan(seed=1))
 
@@ -234,14 +234,14 @@ def test_from_yaml_automatic_size_with_center(tmp_path):
     assert config.geometry == expected
 
 
-def test_from_yaml_several_skydip_dirs(tmp_path):
+def test_from_yaml_several_skydips(tmp_path):
     # Check that a list of skydip directories and files is resolved against the folder
     # of the YAML file.
-    text = MAP_YAML + "calibration:\n  skydip_dir:\n    - cal\n    - more/skydip.fits\n"
+    text = MAP_YAML + "calibration:\n  skydip:\n    - cal\n    - more/skydip.fits\n"
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
-    assert config.calibration.skydip_dir == [
+    assert config.calibration.skydip == [
         (tmp_path / "cal").resolve(),
         (tmp_path / "more" / "skydip.fits").resolve(),
     ]
@@ -250,8 +250,8 @@ def test_from_yaml_several_skydip_dirs(tmp_path):
 @pytest.mark.parametrize(
     ("value", "match"), [("[]", "is empty"), ("\n    - cal\n    -", "must be a path")]
 )
-def test_from_yaml_invalid_skydip_dir_raises(tmp_path, value, match):
-    text = MAP_YAML + f"calibration:\n  skydip_dir: {value}\n"
+def test_from_yaml_invalid_skydip_raises(tmp_path, value, match):
+    text = MAP_YAML + f"calibration:\n  skydip: {value}\n"
 
     with pytest.raises(ValueError, match=match):
         MapConfig.from_yaml(write_map_yaml(tmp_path, text))
@@ -260,10 +260,10 @@ def test_from_yaml_invalid_skydip_dir_raises(tmp_path, value, match):
 def test_from_yaml_sections(tmp_path):
     text = (
         "scan:\n"
-        "  tod_dirs: tod\n"
+        "  tods: tod\n"
         "  beammap: beammap.dat\n"
         "calibration:\n"
-        "  skydip_dir: cal\n"
+        "  skydip: cal\n"
         "  T_atm: 270\n"
         "filtering:\n"
         "  steps:\n"
@@ -282,7 +282,7 @@ def test_from_yaml_sections(tmp_path):
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
-    assert config.calibration.skydip_dir == [(tmp_path / "cal").resolve()]
+    assert config.calibration.skydip == [(tmp_path / "cal").resolve()]
     assert config.calibration.T_atm == 270.0
     assert config.filtering.steps[0].deg == 2
     assert config.mapmaking.tol == 1e-5
@@ -299,15 +299,15 @@ def test_from_yaml_sections(tmp_path):
         ("output:\n  path: map.fits\n", r"`scan` is missing or empty"),
         (
             "scan:\n  beammap: beammap.dat\noutput:\n  path: map.fits\n",
-            r"`scan.tod_dirs` is missing or empty",
+            r"`scan.tods` is missing or empty",
         ),
         (
-            "scan:\n  tod_dirs: tod\noutput:\n  path: map.fits\n",
+            "scan:\n  tods: tod\noutput:\n  path: map.fits\n",
             r"`scan.beammap` is missing or empty",
         ),
         (
-            "scan:\n  tod_dirs: [{ra_offset: 1}]\n  beammap: beammap.dat\n",
-            r"`scan.tod_dirs\[\].path` is missing or empty",
+            "scan:\n  tods: [{ra_offset: 1}]\n  beammap: beammap.dat\n",
+            r"`scan.tods\[\].path` is missing or empty",
         ),
         (
             MAP_YAML.replace("  path: out/map.fits\n", "  overwrite: true\n"),
@@ -354,10 +354,8 @@ def test_from_yaml_invalid_file_raises(tmp_path, text, match):
             r"unknown keys in `scan`: `typo`",
         ),
         (
-            MAP_YAML.replace(
-                "  tod_dirs: tod\n", "  tod_dirs:\n    - {path: tod, ra: 1}\n"
-            ),
-            r"unknown keys in `scan.tod_dirs\[\]`: `ra`",
+            MAP_YAML.replace("  tods: tod\n", "  tods:\n    - {path: tod, ra: 1}\n"),
+            r"unknown keys in `scan.tods\[\]`: `ra`",
         ),
     ],
     ids=["section", "scan_key", "tod_dirs_key"],
@@ -386,7 +384,7 @@ def test_from_yaml_missing_data_raises(tmp_path):
 # calibration.gain and output.unit
 # -----------------------------------------------------------------------------
 
-_CALIBRATION = "calibration:\n  skydip_dir: cal\n"
+_CALIBRATION = "calibration:\n  skydip: cal\n"
 
 
 def _map_yaml(unit=None, calibration=""):

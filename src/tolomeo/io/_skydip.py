@@ -29,14 +29,14 @@ class SkyDip(NamedTuple):
 
 
 def read_skydip(
-    gain_dir: str | Path | Sequence[str | Path], channel_ids: Sequence[int]
+    skydip: str | Path | Sequence[str | Path], channel_ids: Sequence[int]
 ) -> list[SkyDip]:
     """
     Read the skydip FITS files of one or more directories, or single files.
 
     Parameters
     ----------
-    gain_dir : str, :class:`~pathlib.Path` or sequence of them
+    skydip : str, :class:`~pathlib.Path` or sequence of them
         Directories with the ``GAIN_CAL`` FITS files, paths of single FITS files, or a
         mix of the two. A directory gives all its FITS files; a file named explicitly
         is read whatever its extension. For one calibration they should all come from
@@ -49,7 +49,7 @@ def read_skydip(
     Returns
     -------
     list of :class:`SkyDip`
-        One per usable file, in the order of ``gain_dir`` and, inside a directory, of
+        One per usable file, in the order of ``skydip`` and, inside a directory, of
         the file names; a file reached twice (a directory and one of its files) is read
         once. Only the samples with
         a valid elevation and ``flag_track`` set are kept. A file is skipped, with a
@@ -61,11 +61,11 @@ def read_skydip(
     Raises
     ------
     NotADirectoryError
-        If an entry of ``gain_dir`` is neither a directory nor a file.
+        If an entry of ``skydip`` is neither a directory nor a file.
     FileNotFoundError
         If there is no usable file.
     """
-    entries = [gain_dir] if isinstance(gain_dir, (str, Path)) else list(gain_dir)
+    entries = [skydip] if isinstance(skydip, (str, Path)) else list(skydip)
     entries = [Path(entry).resolve() for entry in entries]
 
     files = []

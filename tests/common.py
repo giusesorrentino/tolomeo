@@ -302,7 +302,7 @@ def write_skydip(path, el, signal, channel_ids, flags=None):
 # so the tolerance is loose: these tests check the command line, not the solution
 MAP_YAML = """\
 scan:
-  tod_dirs: tod
+  tods: tod
   beammap: beammap.dat
 noise:
   nperseg: 128

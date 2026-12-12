@@ -53,8 +53,8 @@ class SubScan(NamedTuple):
 
 
 def read_scan(
-    tod_dirs: str | Path | ScanSpec | Sequence[str | Path | ScanSpec],
-    beammap_path: str | Path | BeamMap | None = None,
+    tods: str | Path | ScanSpec | Sequence[str | Path | ScanSpec],
+    beammap: str | Path | BeamMap | None = None,
     channels: int | Sequence[int] | None = None,
 ) -> Scan:
     """
@@ -62,9 +62,9 @@ def read_scan(
 
     Parameters
     ----------
-    tod_dirs : str, :class:`~pathlib.Path`, :class:`~tolomeo.tod.ScanSpec` or a sequence of them
+    tods : str, :class:`~pathlib.Path`, :class:`~tolomeo.tod.ScanSpec` or a sequence of them
         Directory or list of directories with the FITS subscans of each scan.
-    beammap_path : str, :class:`~pathlib.Path`, :class:`~tolomeo.beammap.BeamMap` or None, optional
+    beammap : str, :class:`~pathlib.Path`, :class:`~tolomeo.beammap.BeamMap` or None, optional
         Beammap: a text file (see :func:`~tolomeo.io.read_beammap`) or a
         :class:`~tolomeo.beammap.BeamMap`. Only its good channels (flag 0) are
         read. None (default) reads every ``chp_XXX`` column of the FITS files,
@@ -85,14 +85,14 @@ def read_scan(
     Raises
     ------
     NotADirectoryError
-        If an entry of `tod_dirs` is not a directory.
+        If an entry of `tods` is not a directory.
     FileNotFoundError
         If no FITS file is found.
     ValueError
         If the beammap has no good detector, `channels` is not valid, or a
         subscan is inconsistent or has no position of the source in its header.
     """
-    dirs = [tod_dirs] if isinstance(tod_dirs, (str, Path, ScanSpec)) else tod_dirs
+    dirs = [tods] if isinstance(tods, (str, Path, ScanSpec)) else tods
     dirs = [ScanSpec(path=d) if not isinstance(d, ScanSpec) else d for d in dirs]
 
     fits_files = []
@@ -116,17 +116,13 @@ def read_scan(
     if not fits_files:
         raise FileNotFoundError("No FITS subscans found in the given directories.")
 
-    if beammap_path is None:
+    if beammap is None:
         # a scan made to measure the beammap: every detector, at the boresight
         channel_ids = _read_channel_ids(fits_files[0][0])
         lon_offset = np.zeros(channel_ids.size)
         lat_offset = np.zeros(channel_ids.size)
     else:
-        beammap = (
-            beammap_path
-            if isinstance(beammap_path, BeamMap)
-            else read_beammap(beammap_path)
-        )
+        beammap = beammap if isinstance(beammap, BeamMap) else read_beammap(beammap)
         channel_ids, lon_offset, lat_offset = _good_channels(beammap)
     keep = _select_detectors(channel_ids, channels)
 
