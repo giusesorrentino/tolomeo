@@ -83,7 +83,28 @@ class _BrightnessModel(NamedTuple):
 # power law does not pass through the bands within their errors the errors of the fit
 # are scaled by sqrt(chi2 / dof), the scale factor of the Particle Data Group: 1.86 for
 # Uranus, 1.46 for Neptune. Below 100 GHz the law is extrapolated.
+# Venus, whose emission at mm wavelengths also comes from its atmosphere (beta = 0) and
+# does not change with its phase: the absolute Rayleigh-Jeans temperatures of CLASS at
+# 38.8, 93.7, 147.9 and 217.5 GHz (Dahal et al. 2021, PSJ; Dahal et al. 2023, PSJ 4,
+# 154), calibrated on the Jupiter of WMAP9 (the first two) and of Planck LII (the
+# others). They are turned band by band into thermodynamic temperatures,
+# T = x / ln(1 + x / T_RJ) with x = h nu / k, and fitted with a power law
+# (chi2 / dof = 1.60, errors scaled by 1.27). They hold for a disc of radius 6120 km,
+# the one of _RADII_KM in coordinates._ephemeris. The bands share the calibration on
+# Jupiter, so their errors are partly correlated: the errors of the fit are slightly
+# optimistic.
 _BRIGHTNESS: dict[str, _BrightnessModel] = {
+    "venus": _BrightnessModel(
+        t0=349.770,
+        sigma_t0=1.106,
+        pivot=103.650,
+        alpha=-0.21675,
+        sigma_alpha=0.00617,
+        r_ref=0.723,
+        beta=0.0,
+        nu_min=38.8,
+        nu_max=217.5,
+    ),
     "mars": _BrightnessModel(
         t0=206.8,
         sigma_t0=10.34,
@@ -319,16 +340,23 @@ def brightness_temperature(
     Jupiter, Uranus and Neptune comes from their deep atmosphere, so
     :math:`\beta = 0`: their temperatures are those of Planck (Planck Collaboration
     LII 2017) at 100, 143 and 217 GHz, made absolute band by band and fitted with a
-    power law. Every model holds between 90 and 217 GHz. At 90 GHz they are 173.1, 124.5 and 120.4 K, with errors
-    of 0.5%, 1.0% and 1.3% (see :func:`_brightness_error`). They are absolute
-    temperatures, with the CMB that the planet blocks: subtract it as
-    :func:`planet_flux` does. Jupiter, 30 to 50 arcsec across, is a poor calibrator
-    for a beam of about 12 arcsec.
+    power law. The models of Mars and of the giants hold between 90 and 217 GHz. At
+    90 GHz Jupiter, Uranus and Neptune are 173.1, 124.5 and 120.4 K, with errors of
+    0.5%, 1.0% and 1.3% (see :func:`_brightness_error`). The emission of Venus also
+    comes from its atmosphere, :math:`\beta = 0`: its temperatures are those of CLASS
+    (Dahal et al. 2021, 2023) at 38.8, 93.7, 147.9 and 217.5 GHz, made thermodynamic
+    band by band and fitted with a power law that holds between 38.8 and 217.5 GHz,
+    for a disc of radius 6120 km. At 90 GHz it is 360.6 K, with an error of 0.3%.
+    They are absolute temperatures, with the CMB that the planet blocks: subtract it
+    as :func:`planet_flux` does. Jupiter, 30 to 50 arcsec across, is a poor
+    calibrator for a beam of about 12 arcsec, and so is Venus when it is large: it
+    goes from about 10 to about 60 arcsec.
 
     Parameters
     ----------
     body : :class:`~tolomeo._typing.SolarSystemBody`
-        The planet: ``"mars"``, ``"jupiter"``, ``"uranus"`` or ``"neptune"``.
+        The planet: ``"venus"``, ``"mars"``, ``"jupiter"``, ``"uranus"`` or
+        ``"neptune"``.
     sun_distance : float
         Distance of the planet from the Sun, in au.
     frequency : float, str or :class:`~astropy.units.Quantity`, optional

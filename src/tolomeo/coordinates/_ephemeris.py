@@ -26,12 +26,16 @@ _SRT_LOCATION = EarthLocation.from_geodetic(
 _EPHEMERIS_STEP = 10.0
 
 # equatorial and polar radius of every body, in km: IAU WGCCRE 2015 (Archinal et al.
-# 2018, Celest. Mech. Dyn. Astr. 130, 22), where the Sun, Venus, the Moon and Pluto are
-# spheres
+# 2018, Celest. Mech. Dyn. Astr. 130, 22), where the Sun, the Moon and Pluto are
+# spheres. Venus is the exception: at mm wavelengths its surface is hidden and the disc
+# that emits is its atmosphere, so it has the radius of 6120 km (the surface, 6051.8 km,
+# plus the atmosphere) with which Dahal et al. 2021 and 2023 (PSJ 4, 154) define the
+# brightness temperature of calibration._planetary. The flux is Omega(R) B(T_B): R and
+# T_B must come from the same source
 _RADII_KM = {
     "sun": (695700.0, 695700.0),
     "mercury": (2440.53, 2438.26),
-    "venus": (6051.8, 6051.8),
+    "venus": (6120.0, 6120.0),
     "moon": (1737.4, 1737.4),
     "mars": (3396.19, 3376.20),
     "jupiter": (71492.0, 66854.0),

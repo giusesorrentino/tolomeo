@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from scipy.constants import c, h, k
+from scipy.constants import au, c, h, k
 
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import (
@@ -99,8 +99,8 @@ def test_brightness_temperature_without_model_raises():
 
 def test_brightness_temperature_at_the_pivot_is_t0():
     # The power law is written around its pivot: there it gives t0, at any distance
-    # for a giant (beta = 0).
-    for body in ("jupiter", "uranus", "neptune"):
+    # for a body with beta = 0.
+    for body in ("venus", "jupiter", "uranus", "neptune"):
         model = _BRIGHTNESS[body]
         assert brightness_temperature(body, 7.0, model.pivot) == pytest.approx(model.t0)
 
@@ -118,11 +118,18 @@ def test_brightness_temperature_follows_the_power_law():
 
 
 @pytest.mark.parametrize(
-    "body, frequency", [("uranus", 300.0), ("uranus", 50.0), ("mars", 300.0)]
+    "body, frequency",
+    [
+        ("uranus", 300.0),
+        ("uranus", 50.0),
+        ("mars", 300.0),
+        ("venus", 30.0),
+        ("venus", 230.0),
+    ],
 )
 def test_brightness_temperature_out_of_its_range_raises(body, frequency):
     # Beyond 217 GHz the fit of Planck says nothing; below 90 GHz it is extrapolated
-    # too far.
+    # too far. The fit of Venus says nothing out of the bands of CLASS.
     with pytest.raises(ValueError, match=r"holds between .* pass `t_b`"):
         brightness_temperature(body, 1.5, frequency)
 
@@ -151,6 +158,37 @@ def test_brightness_error_of_mars_is_its_five_percent():
     assert _brightness_error("mars", 90.0) == pytest.approx(0.05)
 
 
+# absolute Rayleigh-Jeans temperatures of Venus of CLASS (Dahal et al. 2021, 2023):
+# frequency in GHz, temperature and its error in K
+_VENUS_CLASS = [
+    (38.8, 432.3, 2.8),
+    (93.7, 355.6, 1.3),
+    (147.9, 317.9, 1.7),
+    (217.5, 294.7, 1.9),
+]
+
+
+@pytest.mark.parametrize("frequency, t_rj, sigma_rj", _VENUS_CLASS)
+def test_brightness_temperature_of_venus_passes_through_class(
+    frequency, t_rj, sigma_rj
+):
+    # The power law passes within 2 sigma through each band of CLASS, made
+    # thermodynamic: T = x / ln(1 + x / T_RJ), with x = h nu / k. The largest pull is
+    # about 1.4 sigma, at 147.9 GHz.
+    x = h * frequency * 1e9 / k
+    t = x / np.log1p(x / t_rj)
+
+    assert brightness_temperature("venus", 0.72, frequency) == pytest.approx(
+        t, abs=2 * sigma_rj
+    )
+
+
+def test_brightness_temperature_of_venus_at_90_ghz():
+    # The value of the docstring, with the 0.3% error of the fit at 90 GHz.
+    assert brightness_temperature("venus", 0.72) == pytest.approx(360.64, abs=0.01)
+    assert _brightness_error("venus", 90.0) == pytest.approx(0.0033, abs=1e-4)
+
+
 def test_planet_flux_of_uranus():
     # Check the flux density against the formula written here, with the diameter of
     # the ephemeris, and that Uranus is a few jansky of about 3.7 arcsec.
@@ -169,6 +207,15 @@ def test_planet_flux_of_uranus():
     assert t_b_used == t_b
     assert 6 < flux < 9
     assert 3.3 < diameter < 4.1
+
+
+def test_venus_has_the_radius_of_class():
+    # The disc of Venus is the one of the temperatures of CLASS, 6120 km in radius
+    # (surface and atmosphere), not the 6051.8 km of its surface.
+    track = body_ephemeris("venus", MJD)
+    radius = 6120.0 / (float(track.distance) * au / 1e3)
+
+    assert float(track.diameter) == pytest.approx(2 * np.arcsin(radius), rel=1e-12)
 
 
 # -----------------------------------------------------------------------------
