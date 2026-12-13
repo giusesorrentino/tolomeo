@@ -126,6 +126,9 @@ def reconstruct_focal_plane(
         of more resonances (:attr:`~tolomeo.beammap.ChannelFlag.FREQ_COLLISION`).
         Its position would then be wrong, and so would all the offsets relative to
         it.
+    RuntimeError
+        If no channel is good. The message counts the channels of every
+        :class:`~tolomeo.beammap.ChannelFlag`; nothing is written to ``output``.
     """
     # everything in arcsec from here on
     pix = _to_unit(pixel_size, u.arcsec)
@@ -353,6 +356,20 @@ def reconstruct_focal_plane(
             candidates = np.array(single) if single else members
             best = candidates[np.argmax(snr[candidates])]
         reasons[members[members != best]] |= ChannelFlag.DUPLICATE
+
+    # a beammap without good channels is of no use: stop before it is written, and
+    # before the reference, which is not good either, hides why
+    if not np.any(reasons == 0):
+        counts = ", ".join(
+            f"{np.count_nonzero(reasons & flag)} {flag.name}"
+            for flag in ChannelFlag
+            if np.any(reasons & flag)
+        )
+        raise RuntimeError(
+            f"No good channel out of {n_det} ({counts}; a channel can have more than "
+            "one reason). Check that the source is in the scan and bright enough, "
+            "and the values of fwhm, fit_radius and min_snr."
+        )
 
     # offsets relative to ref_channel, if there is one
     ref_lon = ref_lat = None

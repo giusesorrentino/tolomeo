@@ -172,9 +172,43 @@ def test_reconstruct_focal_plane_reference_without_fit_raises():
 
 
 def test_reconstruct_focal_plane_reference_with_low_snr_raises():
-    # Check that a reference with a finite but unreliable fit is refused: here every
-    # channel is below the threshold.
-    with pytest.raises(ValueError, match=r"not good \(LOW_SNR\)"):
+    # Check that a reference with a finite but unreliable fit is refused: here the
+    # reference sees a faint source, the other channels are good. A fit on noise can
+    # also end up at the edge, so other reasons may come with LOW_SNR.
+    scan = _beammap_scan(gains=(-1.0, -1.0, -0.002, -1.0))
+
+    with pytest.raises(ValueError, match=r"not good \([A-Z_|]*LOW_SNR"):
+        reconstruct_focal_plane(scan, REF, **OPTIONS)
+
+
+def test_reconstruct_focal_plane_without_good_channels_raises(tmp_path):
+    # With a threshold that no channel reaches, every channel is LOW_SNR: an error
+    # that counts them, and no file.
+    path = tmp_path / "beammap.dat"
+
+    with pytest.raises(RuntimeError, match=r"No good channel out of 4 \(4 LOW_SNR;"):
+        reconstruct_focal_plane(
+            _beammap_scan(), None, **{**OPTIONS, "min_snr": 1e9}, output=path
+        )
+    assert not path.exists()
+
+
+def test_reconstruct_focal_plane_without_good_channels_counts_every_reason():
+    # One channel has no fit and the others are below the threshold: both reasons
+    # are counted, in the order of ChannelFlag.
+    scan = _beammap_scan()
+    signal = scan.tod.signal.copy()
+    signal[:, 0] = np.nan
+
+    with pytest.raises(RuntimeError, match=r"\(1 FIT_FAILED, 3 LOW_SNR;"):
+        reconstruct_focal_plane(
+            with_signal(scan, signal), None, **{**OPTIONS, "min_snr": 1e9}
+        )
+
+
+def test_reconstruct_focal_plane_without_good_channels_before_the_reference():
+    # The reference is not good either, but the error says why no channel is.
+    with pytest.raises(RuntimeError, match=r"No good channel"):
         reconstruct_focal_plane(_beammap_scan(), REF, **{**OPTIONS, "min_snr": 1e9})
 
 
