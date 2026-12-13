@@ -15,6 +15,7 @@ from tests.common import (
     SCAN_HALF_WIDTH,
     SUBSCAN_LEN,
     make_scan,
+    round_beam,
 )
 from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import _ARCSEC_PER_RAD
@@ -161,7 +162,7 @@ def test_scan_to_passes_the_temperature_scale():
     scan = make_scan()
     tod = scan.tod.model_copy(update={"unit": "K", "frequency": 90.0})
     scan = scan.model_copy(update={"tod": tod})
-    gain = GainInfo(value=0.0603, beam_area=379.0)
+    gain = GainInfo(value=0.0603, beam=round_beam(379.0))
 
     converted = scan.to("K", gain=gain, temperature_type="brightness")
 

@@ -108,6 +108,9 @@ def test_gain_info_without_beam():
         {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_height": -0.1},
         {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_fwhm": -40.0},
         {"fwhm_major": 12.0, "fwhm_minor": 12.0, "fwhm": 12.0},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "angle": 90.0},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "angle": -120.0},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_height": 0.2},
     ],
     ids=[
         "zero_major",
@@ -116,6 +119,9 @@ def test_gain_info_without_beam():
         "negative_halo",
         "negative_halo_fwhm",
         "unknown_field",
+        "angle_90",
+        "angle_below_-90",
+        "halo_without_fwhm",
     ],
 )
 def test_beam_info_invalid_raises(fields):
@@ -133,6 +139,108 @@ def test_gain_info_beam_from_a_mapping():
     info = GainInfo(value=0.028, beam={"fwhm_major": 14.0, "fwhm_minor": 12.0})
 
     assert info.beam == BeamInfo(fwhm_major=14.0, fwhm_minor=12.0)
+
+
+# -----------------------------------------------------------------------------
+# BeamInfo.effective_fwhm
+# -----------------------------------------------------------------------------
+
+
+def _beam_profile(r, fwhm, halo_height, halo_fwhm):
+    """Beam, 1 at its peak, ``r`` arcsec from the centre along an axis of the core."""
+    core = 2.0 ** (-4 * r**2 / fwhm**2)
+    halo = 2.0 ** (-4 * r**2 / halo_fwhm**2)
+    return (1 - halo_height) * core + halo_height * halo
+
+
+@pytest.mark.parametrize(
+    ("major", "minor", "height", "halo"),
+    [
+        # beams fitted on Uranus and Mars (.tolomeo/gain/outputs), rounded
+        (14.29, 12.07, 0.14, 36.07),
+        (35.77, 25.49, 0.19, 54.79),
+        (18.54, 10.48, 0.29, 30.70),
+        # a halo narrower than the core, and one between its two axes
+        (20.0, 15.0, 0.3, 8.0),
+        (20.0, 10.0, 0.2, 15.0),
+        # a halo higher than the core
+        (20.0, 15.0, 0.8, 40.0),
+    ],
+    ids=[
+        "uranus",
+        "mars",
+        "mars_high_halo",
+        "narrow_halo",
+        "halo_between_axes",
+        "high_halo",
+    ],
+)
+def test_effective_fwhm_is_at_half_maximum(major, minor, height, halo):
+    # Half of each FWHM is where the beam is 1/2 along that axis of the core, and it
+    # is between the FWHM of the core and the one of the halo.
+    beam = BeamInfo(
+        fwhm_major=major,
+        fwhm_minor=minor,
+        angle=30.0,
+        halo_height=height,
+        halo_fwhm=halo,
+    )
+    effective = beam.effective_fwhm
+
+    assert isinstance(effective, tuple)
+    assert len(effective) == 2
+    for fwhm, value in zip((beam.fwhm_major, beam.fwhm_minor), effective, strict=True):
+        level = _beam_profile(value / 2, fwhm, beam.halo_height, beam.halo_fwhm)
+        assert level == pytest.approx(0.5, abs=1e-9)
+        assert min(fwhm, beam.halo_fwhm) <= value <= max(fwhm, beam.halo_fwhm)
+
+
+# In the next three tests half of the FWHM is exactly at an end of the interval
+# between the FWHM of the core and the one of the halo. With FWHM as 13.7, 19.3, 27.4,
+# 39.4 or 54.4 the beam there is not exactly 1/2 in floating point, but a few 1e-17
+# above or below it: the search of the root must not depend on that.
+
+
+@pytest.mark.parametrize(
+    ("major", "minor", "halo_fwhm"),
+    [(20.0, 12.0, 0.0), (20.0, 12.0, 40.0), (19.3, 13.7, 40.0)],
+    ids=["no_fwhm", "with_fwhm", "with_fwhm_rounding"],
+)
+def test_effective_fwhm_without_halo_is_the_core(major, minor, halo_fwhm):
+    # A halo of height 0 changes nothing, even with a FWHM of 0.
+    beam = BeamInfo(fwhm_major=major, fwhm_minor=minor, halo_fwhm=halo_fwhm)
+
+    assert beam.effective_fwhm == pytest.approx((major, minor), rel=1e-9)
+
+
+@pytest.mark.parametrize("fwhm", [18.0, 19.3, 27.4])
+def test_effective_fwhm_of_a_halo_as_wide_as_the_core(fwhm):
+    # Two Gaussians with the same FWHM are one Gaussian, whatever the height.
+    beam = BeamInfo(fwhm_major=fwhm, fwhm_minor=fwhm, halo_height=0.3, halo_fwhm=fwhm)
+
+    assert beam.effective_fwhm == pytest.approx((fwhm, fwhm), rel=1e-9)
+
+
+@pytest.mark.parametrize("halo_fwhm", [40.0, 39.4, 54.4])
+def test_effective_fwhm_of_a_beam_that_is_all_halo(halo_fwhm):
+    # With a height of 1 the core is gone, and the beam is the round halo.
+    beam = BeamInfo(
+        fwhm_major=20.0, fwhm_minor=15.0, halo_height=1.0, halo_fwhm=halo_fwhm
+    )
+
+    assert beam.effective_fwhm == pytest.approx((halo_fwhm, halo_fwhm), rel=1e-9)
+
+
+def test_effective_fwhm_is_wider_than_the_core():
+    # The beam fitted on Mars on 25 January 2025: the halo widens it by a few
+    # arcsec, about 38.4 x 28.5 arcsec instead of 35.8 x 25.5.
+    beam = BeamInfo(
+        fwhm_major=35.77, fwhm_minor=25.49, halo_height=0.19, halo_fwhm=54.79
+    )
+    major, minor = beam.effective_fwhm
+
+    assert major == pytest.approx(38.4, abs=0.1)
+    assert minor == pytest.approx(28.5, abs=0.1)
 
 
 # -----------------------------------------------------------------------------
@@ -175,7 +283,6 @@ def test_gain_info_of_an_antenna_gain():
         stat_error=3.5e-4,
         model_error=1.4e-3,
         calibrator="MARS",
-        beam_area=antenna.beam_area,
         beam=BeamInfo(
             fwhm_major=12.5,
             fwhm_minor=11.8,
@@ -187,9 +294,10 @@ def test_gain_info_of_an_antenna_gain():
 
 
 def test_beam_area_is_the_solid_angle_of_the_beam():
-    # beam_area = 2 pi [(1 - eta) sigma_x sigma_y + eta sigma_h^2], with
-    # sigma = FWHM / sqrt(8 ln 2): the two fields of the gain describe the same beam.
-    info = _gain_info(_antenna_gain(angle=0.4))
+    # area = 2 pi [(1 - eta) sigma_x sigma_y + eta sigma_h^2], with
+    # sigma = FWHM / sqrt(8 ln 2), the same as the beam_area of AntennaGain.
+    antenna = _antenna_gain(angle=23.0)
+    info = _gain_info(antenna)
     beam = info.beam
     sigma = 1 / np.sqrt(8 * np.log(2))
 
@@ -202,8 +310,9 @@ def test_beam_area_is_the_solid_angle_of_the_beam():
             + beam.halo_height * beam.halo_fwhm**2
         )
     )
-    assert info.beam_area == pytest.approx(expected)
-    assert beam.angle == 0.4
+    assert beam.area == pytest.approx(expected)
+    assert beam.area == pytest.approx(antenna.beam_area)
+    assert beam.angle == 23.0  # in degrees, as in AntennaGain
 
 
 def test_gain_info_of_an_antenna_gain_without_model_and_source():
@@ -295,14 +404,14 @@ def test_gain_info_of_an_antenna_gain_with_mean_elevation():
 
 
 def test_gain_info_of_an_antenna_gain_with_frequency():
-    # The frequency of the calibrator goes with the gain, and so does the solid angle
-    # of its beam, a number that a map read from a FITS file can still use.
+    # The frequency of the calibrator goes with the gain, and so does its beam, whose
+    # solid angle converts a flux density per beam to a brightness temperature.
     antenna = _antenna_gain(frequency=150.0)
     info = _gain_info(antenna)
 
     assert info.frequency == 150.0
-    assert info.beam_area == antenna.beam_area
-    assert isinstance(info.beam_area, float)
+    assert info.beam.area == pytest.approx(antenna.beam_area)
+    assert isinstance(info.beam.area, float)
 
 
 # -----------------------------------------------------------------------------

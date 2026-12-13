@@ -175,7 +175,7 @@ class MapResult(BaseModel):
             unit, if the two units cannot be converted into each other, if
             ``temperature_type`` is given for a unit that is not a temperature, if
             the conversion goes through ``Jy/beam`` without a positive ``gain`` (and,
-            for the brightness temperature, without its ``beam_area`` or a
+            for the brightness temperature, without its ``beam`` or a
             ``frequency``), if this map already has a ``gain`` and ``gain`` has
             another value (see Notes), or if the map and the gain have different
             frequencies.
@@ -204,7 +204,7 @@ class MapResult(BaseModel):
 
         with :math:`\nu` the ``frequency`` of the map (or of the gain, when the map
         has none: the copy keeps it) and :math:`\Omega_B` the solid angle of the beam
-        the gain was measured with (``gain.beam_area``); a map in
+        the gain was measured with (``gain.beam.area``); a map in
         :math:`T_A^*` becomes one in :math:`T_b` through :math:`S_\nu`
         (see :func:`~tolomeo._lib.units._conversion_factor`). A surface brightness is
         :math:`I_\nu = S_\nu / \Omega_B`, and a flux density per pixel

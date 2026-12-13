@@ -6,7 +6,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from tests.common import DEC0, RA0
-from tolomeo.calibration import GainInfo
+from tolomeo.calibration import BeamInfo, GainInfo
 from tolomeo.io import read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
@@ -391,15 +391,74 @@ def test_map_round_trip_frequency(tmp_path):
 
 
 def test_map_round_trip_gain_beam(tmp_path):
-    # The solid angle of the beam of the gain is written as GAINBEAM and read back;
-    # its frequency is not written: the map has its own.
-    gain = GainInfo(value=0.028, frequency=90.0, beam_area=379.0)
+    # The beam of the gain is written as BMAJ, BMIN and BPA, in degrees as in AIPS and
+    # CASA, with HALOAMP and HALOFWHM for its halo, and read back; the frequency of
+    # the gain is not written: the map has its own.
+    beam = BeamInfo(
+        fwhm_major=22.6, fwhm_minor=17.4, angle=30.0, halo_height=0.15, halo_fwhm=55.0
+    )
+    gain = GainInfo(value=0.028, frequency=90.0, beam=beam)
     result = _map_result().to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
 
     write_map(result, path)
 
     header = fits.getheader(path, 0)
-    assert header["GAINBEAM"] == 379.0
+    assert header["BMAJ"] == pytest.approx(22.6 / 3600, rel=1e-12)
+    assert header["BMIN"] == pytest.approx(17.4 / 3600, rel=1e-12)
+    # 30 deg from x (West) towards y (North) is 60 deg from North towards West
+    assert header["BPA"] == pytest.approx(-60.0)
+    assert header["HALOAMP"] == 0.15
+    assert header["HALOFWHM"] == pytest.approx(55.0 / 3600, rel=1e-12)
+    assert "GAINBEAM" not in header
     assert "GAINFREQ" not in header
-    assert read_map(path).gain == gain.model_copy(update={"frequency": None})
+    read = read_map(path).gain
+    assert read.model_copy(update={"beam": None}) == gain.model_copy(
+        update={"frequency": None, "beam": None}
+    )
+    assert read.beam.model_dump() == pytest.approx(beam.model_dump(), rel=1e-12)
+
+
+def test_map_round_trip_gain_beam_without_halo(tmp_path):
+    # A beam without halo writes neither HALOAMP nor HALOFWHM, and is read back with a
+    # halo of height 0; a major axis along x, from East to West, has BPA -90.
+    beam = BeamInfo(fwhm_major=20.0, fwhm_minor=12.0)
+    gain = GainInfo(value=0.028, beam=beam)
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().to("mJy/beam", gain=gain), path)
+
+    header = fits.getheader(path, 0)
+    assert header["BPA"] == -90.0
+    assert "HALOAMP" not in header
+    assert "HALOFWHM" not in header
+    read = read_map(path).gain.beam
+    assert read.model_dump() == pytest.approx(beam.model_dump(), rel=1e-12)
+
+
+def test_write_map_gain_without_beam(tmp_path):
+    # A gain without a beam writes none of its keywords and is read back without it.
+    gain = GainInfo(value=0.028)
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().to("mJy/beam", gain=gain), path)
+
+    header = fits.getheader(path, 0)
+    assert not {"BMAJ", "BMIN", "BPA", "HALOAMP", "HALOFWHM"} & set(header)
+    assert read_map(path).gain.beam is None
+
+
+@pytest.mark.parametrize(
+    ("angle", "bpa"),
+    [(0.0, -90.0), (45.0, -45.0), (-45.0, 45.0), (89.0, -1.0), (-90.0, 0.0)],
+)
+def test_map_beam_position_angle(tmp_path, angle, bpa):
+    # BPA goes from North towards East, the angle of the beam from x (West) towards y
+    # (North): BPA is the angle minus 90 deg, between -90 and 90, and back.
+    beam = BeamInfo(fwhm_major=20.0, fwhm_minor=12.0, angle=angle)
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().to("mJy/beam", gain=GainInfo(value=0.028, beam=beam)), path)
+
+    assert fits.getheader(path, 0)["BPA"] == pytest.approx(bpa)
+    assert read_map(path).gain.beam.angle == pytest.approx(angle)

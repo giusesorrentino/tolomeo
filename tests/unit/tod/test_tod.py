@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from tests.common import MJD_START, SAMPLE_RATE
+from tests.common import MJD_START, SAMPLE_RATE, round_beam
 from tolomeo.calibration import GainInfo
 from tolomeo.tod import TimeOrderedData
 
@@ -182,7 +182,7 @@ def test_tod_to_another_gain_raises():
 # -----------------------------------------------------------------------------
 
 # the gain of Uranus on 15 December 2024: 60.3 mK/Jy, with a beam of 379 arcsec2
-GAIN_15DEC = GainInfo(value=0.0603, beam_area=379.0)
+GAIN_15DEC = GainInfo(value=0.0603, beam=round_beam(379.0))
 
 
 def _tod_in_antenna(frequency=90.0):

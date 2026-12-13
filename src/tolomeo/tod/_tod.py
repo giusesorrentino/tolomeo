@@ -204,7 +204,8 @@ class TimeOrderedData(BaseModel):
         through ``Jy/beam``: :math:`S = T_A^* / G` for the antenna temperature, with
         :math:`G` the antenna ``gain`` in ``K/Jy``, and
         :math:`S = 2 k \nu^2 \Omega_B T_b / c^2` for the brightness temperature,
-        with :math:`\Omega_B` the ``beam_area`` of the gain and :math:`\nu` the
+        with :math:`\Omega_B` the solid angle of the beam of the gain
+        (``gain.beam.area``) and :math:`\nu` the
         ``frequency`` of the TOD or, when it is not known, of the gain, which the
         copy keeps (see :func:`~tolomeo._lib.units._conversion_factor`).
         A surface brightness (``Jy/sr``) is :math:`S / \Omega_B`; a TOD has no
@@ -247,7 +248,7 @@ class TimeOrderedData(BaseModel):
             and ``K``), if ``temperature_type`` is given for a unit that is not a
             temperature, if the conversion goes through ``Jy/beam`` without a
             positive ``gain`` (and, for the brightness temperature, without its
-            ``beam_area`` or a ``frequency``), if this TOD already has a ``gain``
+            ``beam`` or a ``frequency``), if this TOD already has a ``gain``
             and ``gain`` has another value, or if the TOD and the gain have
             different frequencies.
         """

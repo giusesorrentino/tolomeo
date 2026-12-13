@@ -333,14 +333,14 @@ def test_plot_map_round_beam(beam):
 
 
 def test_plot_map_elliptical_beam_offset_coords():
-    # The FWHM of the fit in arcsec become arcmin, its angle in radians degrees; the
-    # beam is in the lower left corner of the limits.
-    fig = plot_map(_map_result(), beam=(18.0, 10.0, -0.6), beam_color="white")
+    # The FWHM of the fit in arcsec become arcmin, its angle stays in degrees, as
+    # matplotlib wants it; the beam is in the lower left corner of the limits.
+    fig = plot_map(_map_result(), beam=(18.0, 10.0, -34.0), beam_color="white")
 
     (ellipse,) = _beams(fig)
     assert ellipse.width == pytest.approx(18.0 / 60)
     assert ellipse.height == pytest.approx(10.0 / 60)
-    assert ellipse.angle == pytest.approx(np.rad2deg(-0.6))
+    assert ellipse.angle == pytest.approx(-34.0)
     assert ellipse.get_edgecolor() == to_rgba("white")
     x0, y0 = ellipse.center
     x_lim, y_lim = fig.axes[0].get_xlim(), fig.axes[0].get_ylim()

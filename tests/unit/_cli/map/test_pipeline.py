@@ -13,6 +13,7 @@ from tests.common import (
     RA0,
     make_scan,
     make_two_passes,
+    round_beam,
     write_skydip,
 )
 from tolomeo._cli.map.config import (
@@ -392,7 +393,7 @@ def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
     # December, which has the solid angle of its beam and its frequency.
     skydips = CalibrationConfig(skydip=_skydip_dir(tmp_path))
     _run_in(tmp_path, calibration=skydips)
-    gain = GainInfo(value=0.0603, frequency=90.0, beam_area=379.0)
+    gain = GainInfo(value=0.0603, frequency=90.0, beam=round_beam(379.0))
 
     read = read_map(tmp_path / "map.fits")
     brightness = read.to("K", gain=gain, temperature_type="brightness")

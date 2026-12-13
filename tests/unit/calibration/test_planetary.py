@@ -339,7 +339,8 @@ def test_antenna_gain_recovers_a_synthetic_map():
     assert result.gain_model_error is None
     assert result.fwhm_major == pytest.approx(13.0, abs=0.1)
     assert result.fwhm_minor == pytest.approx(11.0, abs=0.1)
-    assert result.angle == pytest.approx(0.3, abs=0.02)
+    # the angle of the model is in radians, the one of the result in degrees
+    assert result.angle == pytest.approx(np.rad2deg(0.3), abs=np.rad2deg(0.02))
     assert result.x0 == pytest.approx(2.5, abs=0.05)
     assert result.y0 == pytest.approx(0.0, abs=0.05)
     assert result.offset == pytest.approx(0.2, abs=0.005)
@@ -356,7 +357,7 @@ def test_antenna_gain_names_the_major_axis():
 
     assert result.fwhm_major == pytest.approx(14.0, abs=0.1)
     assert result.fwhm_minor == pytest.approx(10.0, abs=0.1)
-    assert abs(abs(result.angle) - np.pi / 2) < 0.02
+    assert abs(abs(result.angle) - 90) < np.rad2deg(0.02)
 
 
 def test_antenna_gain_recovers_a_halo():

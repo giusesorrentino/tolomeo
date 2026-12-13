@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from tests.common import round_beam
 from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import (
     _ARCSEC_PER_RAD,
@@ -190,7 +191,7 @@ def test_conversion_factor(unit, target, factor, fits):
 )
 def test_conversion_factor_invalid_raises(unit, target, kwargs, match):
     # A gain that is not positive is refused by GainInfo, before any conversion.
-    arguments = {"gain": GainInfo(value=0.5, beam_area=379.0)} | kwargs
+    arguments = {"gain": GainInfo(value=0.5, beam=round_beam(379.0))} | kwargs
     with pytest.raises(ValueError, match=match):
         _conversion_factor(unit, target, **arguments)
 
@@ -261,7 +262,7 @@ def test_target_temperature_type_of_a_unit_that_is_not_a_temperature_raises(targ
 # -----------------------------------------------------------------------------
 
 # the gain of Uranus on 15 December 2024: 60.3 mK/Jy, with a beam of 379 arcsec2
-GAIN_15DEC = GainInfo(value=0.0603, beam_area=379.0)
+GAIN_15DEC = GainInfo(value=0.0603, beam=round_beam(379.0))
 
 
 def test_per_beam_factor_antenna_is_the_inverse_of_the_gain():
@@ -287,7 +288,7 @@ def test_per_beam_factor_brightness_as_astropy():
 def test_per_beam_factor_brightness_scales_as_nu2_and_the_beam():
     # Twice the frequency gives four times the flux density, twice the beam twice.
     base = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
-    wider = GainInfo(value=0.0603, beam_area=2 * 379.0)
+    wider = GainInfo(value=0.0603, beam=round_beam(2 * 379.0))
 
     assert _per_beam_factor(
         "brightness", gain=GAIN_15DEC, frequency=180.0

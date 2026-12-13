@@ -7,7 +7,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.time import Time
 
-from .._lib.gain import GainInfo
+from .._lib.gain import BeamInfo, GainInfo
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
 from ..map import MapGeometry, MapResult
 
@@ -131,11 +131,28 @@ def write_map(
                 gain.mean_elevation,
                 "[deg] mean elevation of the calibrator",
             )
-        if gain.beam_area is not None:
-            hdr["GAINBEAM"] = (
-                gain.beam_area,
-                "[arcsec2] Beam solid angle of GAIN",
+        if gain.beam is not None:
+            hdr["BMAJ"] = (
+                gain.beam.fwhm_major / _ARCSEC_PER_DEG,
+                "[deg] FWHM of the core of the beam, major axis",
             )
+            hdr["BMIN"] = (
+                gain.beam.fwhm_minor / _ARCSEC_PER_DEG,
+                "[deg] FWHM of the core of the beam, minor axis",
+            )
+            hdr["BPA"] = (
+                gain.beam.angle % 180 - 90,
+                "[deg] major axis of the core, from N to E",
+            )
+            if gain.beam.halo_height > 0:
+                hdr["HALOAMP"] = (
+                    gain.beam.halo_height,
+                    "height of the halo over the peak of the beam",
+                )
+                hdr["HALOFWHM"] = (
+                    gain.beam.halo_fwhm / _ARCSEC_PER_DEG,
+                    "[deg] FWHM of the halo of the beam",
+                )
     hdr["NITER"] = (result.n_iter, "Iterations of the solver")
     hdr["RESID"] = (result.residual, "Final relative residual")
     hdr["CONVERGD"] = (result.converged, "The solver reached the tolerance")
@@ -245,6 +262,16 @@ def read_map(path: str | Path) -> MapResult:
 
         gain = None
         if header.get("GAIN") is not None:
+            beam = None
+            if "BMAJ" in header:
+                beam = BeamInfo(
+                    fwhm_major=header.get("BMAJ") * _ARCSEC_PER_DEG,
+                    fwhm_minor=header.get("BMIN") * _ARCSEC_PER_DEG,
+                    angle=header.get("BPA") % 180 - 90,
+                    halo_height=header.get("HALOAMP", 0),
+                    halo_fwhm=header.get("HALOFWHM", 0) * _ARCSEC_PER_DEG,
+                )
+
             gain = GainInfo(
                 value=header.get("GAIN"),
                 stat_error=header.get("GAINSTAT"),
@@ -252,7 +279,7 @@ def read_map(path: str | Path) -> MapResult:
                 calibrator=header.get("GAINCAL"),
                 mjd=header.get("GAINMJD"),
                 mean_elevation=header.get("GAINEL"),
-                beam_area=header.get("GAINBEAM"),
+                beam=beam,
             )
 
         unit = header.get("BUNIT")

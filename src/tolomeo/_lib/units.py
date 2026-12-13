@@ -245,7 +245,7 @@ def _per_beam_factor(
           \frac{S}{T_b} = \frac{2 k \nu^2\,\Omega_B}{c^2},
 
       with :math:`\nu` the frequency and :math:`\Omega_B` the solid angle of the
-      beam (``gain.beam_area``).
+      beam (``gain.beam.area``).
     * ``"cmb"``, the thermodynamic temperature of the CMB,
       :math:`\Delta T_\mathrm{CMB}`: the derivative of the Planck function at
       :math:`T_0` (``_T_CMB``) over the beam,
@@ -273,8 +273,8 @@ def _per_beam_factor(
     kind : {"antenna", "brightness", "cmb", "beam", "sr", "pixel"}
         A temperature scale, or the area of a flux density.
     gain : GainInfo or None
-        The antenna gain: its ``value`` for ``"antenna"``, its ``beam_area`` for
-        every kind but ``"antenna"`` and ``"beam"``.
+        The antenna gain: its ``value`` for ``"antenna"``, the area of its ``beam``
+        for every kind but ``"antenna"`` and ``"beam"``.
     frequency : float or None
         Frequency of the data, in GHz, for ``"brightness"`` and ``"cmb"``.
     pixel_area : float or None, optional
@@ -290,7 +290,7 @@ def _per_beam_factor(
     ------
     ValueError
         If what ``kind`` needs is missing: ``gain`` for ``"antenna"``; ``gain``
-        with its ``beam_area`` for the others but ``"beam"``; ``frequency`` for
+        with its ``beam`` for the others but ``"beam"``; ``frequency`` for
         ``"brightness"`` and ``"cmb"``; ``pixel_area`` for ``"pixel"``.
     """
     if kind == "beam":
@@ -304,12 +304,12 @@ def _per_beam_factor(
         return 1 / gain.value
 
     # every other kind needs the solid angle of the beam
-    if gain is None or gain.beam_area is None:
+    if gain is None or gain.beam is None:
         raise ValueError(
             f"Converting to or from {kind!r} requires the solid angle of the beam: a "
-            "`gain` with `beam_area`, as the one of antenna_gain or planet_gain."
+            "`gain` with a `beam`, as the one of antenna_gain or planet_gain."
         )
-    beam_area = gain.beam_area / _ARCSEC_PER_RAD**2  # in sr
+    beam_area = gain.beam.area / _ARCSEC_PER_RAD**2  # in sr
 
     if kind == "sr":
         return beam_area
@@ -319,7 +319,7 @@ def _per_beam_factor(
                 "Converting to or from Jy/pixel requires the area of the pixels: only "
                 "a map has pixels."
             )
-        return gain.beam_area / pixel_area  # both in square arcsec
+        return gain.beam.area / pixel_area  # both in square arcsec
 
     # the brightness and the CMB temperature: the radiation of the source
     if frequency is None:

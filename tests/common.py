@@ -3,6 +3,7 @@ from itertools import pairwise
 import numpy as np
 from astropy.io import fits
 
+from tolomeo.calibration import BeamInfo
 from tolomeo.calibration._planetary import _model_map
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
@@ -104,6 +105,15 @@ def pixelized_source(scan, geometry, amplitude, fwhm=30 * ARCSEC):
 
     pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
     return sky, np.where(valid, sky.ravel()[pixels], 0.0)
+
+
+def round_beam(area):
+    """
+    A round beam without halo whose solid angle is ``area``, in square arcsec: the
+    FWHM of :math:`\\Omega = \\pi\\,\\mathrm{FWHM}^2 / (4 \\ln 2)`.
+    """
+    fwhm = np.sqrt(4 * np.log(2) * area / np.pi)
+    return BeamInfo(fwhm_major=fwhm, fwhm_minor=fwhm)
 
 
 def make_scan(

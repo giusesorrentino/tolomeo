@@ -194,8 +194,7 @@ class AntennaGain(BaseModel):
         without the disc and the pixels.
     angle : float
         Angle of the major axis of the core from the x axis of the map towards the y
-        axis, in radians, between :math:`-\\pi/2` and :math:`\\pi/2`. Not determined for
-        a round core.
+        axis, in degrees, between -90 and 90. Not determined for a round core.
     halo_height : float
         Height of the halo of the beam over its peak, between 0 and 1; 0 for a beam
         without halo. It is not the fraction of the power in the halo, which grows
@@ -273,7 +272,7 @@ class AntennaGain(BaseModel):
         )
         lines.append(
             f'Beam core: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", '
-            f"major axis at {np.rad2deg(self.angle):.1f} deg from x"
+            f"major axis at {self.angle:.1f} deg from x"
         )
         lines.append(
             f"Halo: height {self.halo_height:.3g} of the peak, FWHM "
@@ -886,7 +885,7 @@ def antenna_gain(
     # one ellipse, two descriptions: name the major axis
     if fwhm_y > fwhm_x:
         fwhm_x, fwhm_y, phi = fwhm_y, fwhm_x, phi + np.pi / 2
-    angle = (phi + np.pi / 2) % np.pi - np.pi / 2
+    angle = (np.rad2deg(phi) + 90) % 180 - 90
 
     return AntennaGain(
         gain=float(amplitude * to_kelvin / flux),

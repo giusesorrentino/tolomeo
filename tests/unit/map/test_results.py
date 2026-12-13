@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tests.common import DEC0, RA0
+from tests.common import DEC0, RA0, round_beam
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import GainInfo
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
@@ -125,7 +125,7 @@ def test_map_result_to_jy_per_beam(gain):
 def test_map_result_to_brightness_temperature():
     # T_b = 7.48 T_A* with the gain of 15 December at 90 GHz; the weights, an inverse
     # variance, scale as the inverse square, and the scale goes with the copy.
-    gain = GainInfo(value=0.0603, beam_area=379.0)
+    gain = GainInfo(value=0.0603, beam=round_beam(379.0))
     result = _map_result(
         image=np.ones(SHAPE), unit="K", temperature_type="antenna", frequency=90.0
     )
@@ -141,7 +141,7 @@ def test_map_result_to_brightness_temperature():
 def test_map_result_to_brightness_with_the_frequency_of_the_gain():
     # A map made before FREQ existed takes the frequency of the gain, and keeps it:
     # the map written after the conversion has FREQ.
-    gain = GainInfo(value=0.0603, frequency=90.0, beam_area=379.0)
+    gain = GainInfo(value=0.0603, frequency=90.0, beam=round_beam(379.0))
     result = _map_result(image=np.ones(SHAPE), unit="K")
 
     converted = result.to("K", gain=gain, temperature_type="brightness")
@@ -157,7 +157,7 @@ def test_map_result_to_jy_per_pixel_sums_to_the_flux_density():
     geometry = MapGeometry(nx=64, ny=64, pixel_size=pixel, center=(RA0, DEC0))
     y, x = (np.mgrid[:64, :64] - 31.5) * pixel
     image = flux * np.exp(-(x**2 + y**2) / (2 * sigma**2))
-    gain = GainInfo(value=0.03, beam_area=2 * np.pi * sigma**2)
+    gain = GainInfo(value=0.03, beam=round_beam(2 * np.pi * sigma**2))
     result = MapResult(
         image=image,
         hits=np.ones((64, 64), dtype=np.int64),
@@ -179,7 +179,7 @@ def test_map_result_to_jy_per_pixel_sums_to_the_flux_density():
 
 
 def test_map_result_to_brightness_without_frequency_raises():
-    gain = GainInfo(value=0.0603, beam_area=379.0)
+    gain = GainInfo(value=0.0603, beam=round_beam(379.0))
     with pytest.raises(ValueError, match=r"frequency of the data"):
         _map_result(unit="K").to("K", gain=gain, temperature_type="brightness")
 

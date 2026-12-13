@@ -173,7 +173,7 @@ def plot_map(
         Beam to draw, as a hatched ellipse at its half maximum, in the lower left
         corner of the limits of the figure (it does not follow limits changed
         afterwards). A number is the FWHM of a round beam, in arcsec; a tuple is
-        ``(fwhm_major, fwhm_minor, angle)``, in arcsec and radians, with the angle of
+        ``(fwhm_major, fwhm_minor, angle)``, in arcsec and degrees, with the angle of
         the major axis from the x axis of the map towards the y axis: the
         ``fwhm_major``, ``fwhm_minor`` and ``angle`` of
         :class:`~tolomeo.calibration.AntennaGain`, or of the ``beam`` of a
@@ -363,7 +363,7 @@ def plot_map(
 
             fwhm_major = beam[0] / factor
             fwhm_minor = beam[1] / factor
-            angle = np.rad2deg(beam[2])
+            angle = beam[2]
 
             # in the lower left corner of the final limits
             x_lim = ax.get_xlim()

@@ -34,7 +34,7 @@ def test_gain_round_trip_with_beam(tmp_path):
     # The beam is written as a mapping with the names of its fields, and read back.
     path = tmp_path / "gain.yaml"
     beam = BeamInfo(
-        fwhm_major=22.6, fwhm_minor=17.37, angle=0.3, halo_height=0.1, halo_fwhm=55.0
+        fwhm_major=22.6, fwhm_minor=17.37, angle=17.2, halo_height=0.1, halo_fwhm=55.0
     )
     gain = GAIN.model_copy(update={"beam": beam})
 
@@ -43,7 +43,7 @@ def test_gain_round_trip_with_beam(tmp_path):
     assert yaml.safe_load(path.read_text())["gain"]["beam"] == {
         "fwhm_major": 22.6,
         "fwhm_minor": 17.37,
-        "angle": 0.3,
+        "angle": 17.2,
         "halo_height": 0.1,
         "halo_fwhm": 55.0,
     }

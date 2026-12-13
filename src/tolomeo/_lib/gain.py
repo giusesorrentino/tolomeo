@@ -1,12 +1,13 @@
 """The antenna gain stored on the data by a conversion between K and Jy/beam."""
 
-from math import isclose
-from typing import Any
+from math import exp, isclose, log, pi
+from typing import Any, Self
 
 import astropy.units as u
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.optimize import brentq
 
-from .units import _to_unit
+from .units import _FWHM2SIGMA, _to_unit
 
 
 class BeamInfo(BaseModel):
@@ -15,8 +16,8 @@ class BeamInfo(BaseModel):
     Gaussian halo with the same centre.
 
     It is the beam fitted on the map of the calibrator by
-    :func:`~tolomeo.calibration.antenna_gain`, and its solid angle is the
-    ``beam_area`` of :class:`GainInfo`.
+    :func:`~tolomeo.calibration.antenna_gain`. Its solid angle is :attr:`area`, and its
+    FWHM, halo included, is :attr:`effective_fwhm`.
 
     Attributes
     ----------
@@ -29,14 +30,14 @@ class BeamInfo(BaseModel):
         ``fwhm_minor`` of :class:`~tolomeo.calibration.AntennaGain`. Positive.
     angle : float
         Angle of the major axis of the core from the x axis of the map towards the y
-        axis, in radians, between :math:`-\\pi/2` and :math:`\\pi/2`: the ``angle`` of
+        axis, in degrees, between -90 (included) and 90 (excluded): the ``angle`` of
         :class:`~tolomeo.calibration.AntennaGain`, and the convention of the ``beam``
-        of :func:`~tolomeo.plotting.plot_map`. Not determined for a round core.
+        of :func:`~tolomeo.plotting.plot_map`. It is measured on the axes of the map
+        of the calibrator. Not determined for a round core.
         Defaults to ``0``.
     halo_height : float
         Height of the halo over the peak of the beam, between 0 and 1; 0 for a beam
-        without halo. Not the fraction of the power in the halo (see
-        :attr:`AntennaGain.beam_area <tolomeo.calibration.AntennaGain.beam_area>`).
+        without halo. Not the fraction of the power in the halo (see :attr:`area`).
         Defaults to ``0``.
     halo_fwhm : float
         FWHM of the halo, in arcsec. Not determined when ``halo_height`` is 0.
@@ -47,9 +48,91 @@ class BeamInfo(BaseModel):
 
     fwhm_major: float = Field(gt=0)  # in arcsec
     fwhm_minor: float = Field(gt=0)  # in arcsec
-    angle: float = 0.0  # in rad
+    angle: float = Field(default=0.0, ge=-90, lt=90)  # in deg
     halo_height: float = Field(default=0.0, ge=0, le=1)
     halo_fwhm: float = Field(default=0.0, ge=0)  # in arcsec
+
+    @model_validator(mode="after")
+    def _check_halo(self) -> Self:
+        """
+        Refuse a halo with a height but without a FWHM: it would take its height from
+        the core and add nothing to :attr:`area`.
+        """
+        if self.halo_height > 0 and isclose(self.halo_fwhm, 0.0):
+            raise ValueError(
+                f"`halo_height` is {self.halo_height} but `halo_fwhm` is 0: a halo "
+                "needs a FWHM."
+            )
+        return self
+
+    @property
+    def area(self) -> float:
+        r"""
+        Solid angle of the beam, core and halo, in square arcsec.
+
+        The integral of the beam, 1 at its peak:
+
+        .. math::
+
+            \Omega_B = 2\pi\left[(1 - \eta)\,\sigma_x\sigma_y + \eta\,\sigma_h^2\right],
+
+        with :math:`\eta` the ``halo_height`` and :math:`\sigma = \mathrm{FWHM} /
+        \sqrt{8 \ln 2}` the standard deviations of the core (``fwhm_major``,
+        ``fwhm_minor``) and of the halo (``halo_fwhm``). Without a halo it is
+        :math:`\pi\,\mathrm{FWHM}_\mathrm{maj}\mathrm{FWHM}_\mathrm{min} / (4\ln 2)`.
+        With the frequency, it converts a flux density per beam to a brightness
+        temperature (see :func:`~tolomeo._lib.units._conversion_factor`).
+        """
+        sx = self.fwhm_major * _FWHM2SIGMA
+        sy = self.fwhm_minor * _FWHM2SIGMA
+        sh = self.halo_fwhm * _FWHM2SIGMA
+        core = (1 - self.halo_height) * sx * sy
+        halo = self.halo_height * sh**2
+        return 2 * pi * (core + halo)
+
+    @property
+    def effective_fwhm(self) -> tuple[float, float]:
+        r"""
+        FWHM of the whole beam, core and halo, along the major and minor axis of the
+        core, in arcsec.
+
+        Along an axis of the core with FWHM :math:`F_c`, half of it is the distance
+        :math:`r` from the centre at which the beam, 1 at its peak, is 1/2:
+
+        .. math::
+
+            (1 - \eta)\,2^{-4r^2/F_c^2} + \eta\,2^{-4r^2/F_h^2} = \frac{1}{2},
+
+        with :math:`\eta` the ``halo_height`` and :math:`F_h` the ``halo_fwhm``. The
+        halo is round, so the axes of the core are the axes of the beam. Without a
+        halo (``halo_height`` 0, whatever ``halo_fwhm``) it is ``(fwhm_major,
+        fwhm_minor)``; otherwise each value is between the FWHM of the core along
+        that axis and the one of the halo.
+
+        It is the size of the beam that one sees in a map, as the ``beam`` of
+        :func:`~tolomeo.plotting.plot_map`. The contour at half maximum is not an
+        ellipse, so the ellipse with these two axes is an approximation of it. It
+        does not give the solid angle of the beam: with a halo, :attr:`area` is not
+        :math:`\pi\,\mathrm{FWHM}_\mathrm{maj}\mathrm{FWHM}_\mathrm{min} / (4\ln 2)`
+        of these FWHM.
+        """
+        fh = self.halo_fwhm
+        if isclose(fh, 0.0):
+            return self.fwhm_major, self.fwhm_minor
+
+        def beam(r: float, fc: float) -> float:
+            core = (1 - self.halo_height) * exp(-4 * log(2) * r**2 / fc**2)
+            halo = self.halo_height * exp(-4 * log(2) * r**2 / fh**2)
+            return core + halo
+
+        def f(r: float, fc: float) -> float:
+            return beam(r, fc) - 1 / 2
+
+        result = []
+        for fc in (self.fwhm_major, self.fwhm_minor):
+            result.append(2 * brentq(f, 0, max(fc, fh), args=(fc,)))
+
+        return result[0], result[1]
 
 
 class GainInfo(BaseModel):
@@ -90,21 +173,16 @@ class GainInfo(BaseModel):
         :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
         Defaults to ``None``: not known.
     frequency : float, optional
-        Frequency at which the gain and ``beam_area`` were measured, in GHz: the
+        Frequency at which the gain and its beam were measured, in GHz: the
         ``frequency`` of :class:`~tolomeo.calibration.AntennaGain`. It goes with the
         gain in its YAML file, but not in the FITS header of a map, which is at the
         frequency of the gain: the ``to`` methods give it to data without a
         frequency. Defaults to ``None``: not known.
-    beam_area : float, optional
-        Solid angle of the beam the gain was measured with, core and halo, in square
-        arcsec: the ``beam_area`` of :class:`~tolomeo.calibration.AntennaGain`. With
-        the frequency of the map it converts a flux density per beam to a brightness
-        temperature. Defaults to ``None``: not known.
     beam : BeamInfo, optional
-        The beam the gain was measured with, whose solid angle is ``beam_area``. It
-        goes with the gain in its YAML file, but not in the FITS header of a map: a
-        map read by :func:`~tolomeo.io.read_map` has none. Defaults to ``None``: not
-        known.
+        The beam the gain was measured with. With the frequency of the map, its solid
+        angle (``beam.area``) converts a flux density per beam to a brightness
+        temperature. It goes with the gain in its YAML file and in the FITS header of
+        a map (see :func:`~tolomeo.io.write_map`). Defaults to ``None``: not known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -116,7 +194,6 @@ class GainInfo(BaseModel):
     mjd: float | None = None
     mean_elevation: float | None = None  # in deg
     frequency: float | None = None  # in GHz
-    beam_area: float | None = None  # in arcsec2
     beam: BeamInfo | None = None
 
 
@@ -130,10 +207,10 @@ def _gain_info(gain: Any) -> GainInfo | None:
         ``None`` gives ``None``, and a :class:`GainInfo` is returned as it is. An
         object with a ``gain`` attribute, as
         :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, the
-        frequency, its beam and the solid angle of it, its calibrator and the time and
-        elevation of its observation (``gain``, ``gain_error``, ``gain_model_error``,
-        ``frequency``, ``fwhm_major``, ``fwhm_minor``, ``angle``, ``halo_height``,
-        ``halo_fwhm``, ``beam_area``, ``source_name``, ``mjd`` and
+        frequency, its beam, its calibrator and the time and elevation of its
+        observation (``gain``, ``gain_error``, ``gain_model_error``, ``frequency``,
+        ``fwhm_major``, ``fwhm_minor``, ``angle``, ``halo_height``, ``halo_fwhm``,
+        ``source_name``, ``mjd`` and
         ``mean_elevation``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
         without errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
 
@@ -159,7 +236,6 @@ def _gain_info(gain: Any) -> GainInfo | None:
         stat_error = gain.gain_error
         model_error = gain.gain_model_error
         frequency = gain.frequency
-        beam_area = gain.beam_area
         calibrator = gain.source_name
         mjd = gain.mjd
         mean_elevation = gain.mean_elevation
@@ -177,7 +253,6 @@ def _gain_info(gain: Any) -> GainInfo | None:
             stat_error=stat_error,
             model_error=model_error,
             frequency=frequency,
-            beam_area=beam_area,
             calibrator=calibrator,
             mjd=mjd,
             mean_elevation=mean_elevation,
