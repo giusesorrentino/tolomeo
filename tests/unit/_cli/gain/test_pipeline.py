@@ -4,8 +4,8 @@ import yaml
 from tests.common import write_calibrator_map
 from tolomeo._cli.gain.config import GainConfig
 from tolomeo._cli.gain.pipeline import GainPipeline
-from tolomeo._lib.gain import _gain_info
 from tolomeo.calibration import BeamInfo, planet_flux
+from tolomeo.calibration._gain import _gain_info
 from tolomeo.io import read_gain
 
 MJD = 60600.9

@@ -5,8 +5,8 @@ from importlib.metadata import PackageNotFoundError, version
 
 from astropy.io import fits
 
-from ..._lib.gain import _gain_info
 from ...calibration import AntennaGain, antenna_gain, planet_gain
+from ...calibration._gain import _gain_info
 from ...io import read_map, write_gain
 from .config import GainConfig
 

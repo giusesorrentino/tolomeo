@@ -1,4 +1,6 @@
-from typing import NamedTuple
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, NamedTuple
 
 import astropy.units as u
 import numpy as np
@@ -13,7 +15,10 @@ from scipy.special import j1
 from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _T_CMB, _is_temperature, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates._ephemeris import body_ephemeris
-from ..map import BinnedMapResult, MapResult
+
+# map imports calibration (the gain): here the maps are only annotations
+if TYPE_CHECKING:
+    from ..map import BinnedMapResult, MapResult
 
 __all__ = [
     "AntennaGain",
@@ -700,6 +705,9 @@ def _cutout(
     data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
     hits = sky_map.hits[rows, cols].astype(np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
+        # imported here, not at the top: see the imports of this module
+        from ..map import BinnedMapResult
+
         if isinstance(sky_map, BinnedMapResult):
             # the noise of one sample: the median of the std of the pixels, which near a
             # bright source also holds the change of the signal across the pixel

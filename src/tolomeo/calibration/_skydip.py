@@ -1,10 +1,16 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.messages import _warn
-from ..io._skydip import SkyDip
+
+# io imports calibration (the gain): here SkyDip is only an annotation
+if TYPE_CHECKING:
+    from ..io._skydip import SkyDip
 
 __all__ = ["skydip_responsivity"]
 

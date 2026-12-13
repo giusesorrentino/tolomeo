@@ -4,7 +4,6 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from tests.common import round_beam
-from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import (
     _ARCSEC_PER_RAD,
     _T_CMB,
@@ -21,6 +20,7 @@ from tolomeo._lib.units import (
     _target_temperature_type,
     _to_unit,
 )
+from tolomeo.calibration._gain import GainInfo
 
 
 class _Model(BaseModel):

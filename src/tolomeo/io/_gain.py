@@ -5,7 +5,7 @@ from typing import Any
 
 import yaml
 
-from .._lib.gain import GainInfo
+from ..calibration._gain import GainInfo
 
 __all__ = ["read_gain", "write_gain"]
 
@@ -34,9 +34,8 @@ def write_gain(
     path : str or :class:`~pathlib.Path`
         The YAML file.
     gain : :class:`~tolomeo.calibration.GainInfo`
-        The gain. An :class:`~tolomeo.calibration.AntennaGain` is converted first
-        with ``_gain_info`` of ``tolomeo._lib.gain``: this module cannot import
-        ``tolomeo.calibration``, which imports ``tolomeo.io``.
+        The gain. An :class:`~tolomeo.calibration.AntennaGain` must be converted
+        first, with ``_gain_info`` of ``tolomeo.calibration._gain``.
     provenance : dict, optional
         Where the gain comes from, written as it is. Its values must be plain Python
         values (str, int, float, bool, None, and lists and dicts of them): YAML cannot

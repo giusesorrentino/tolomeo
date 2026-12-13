@@ -114,10 +114,10 @@ import yaml
 from numpy import deg2rad
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..._lib.gain import GainInfo, _gain_info
 from ..._lib.messages import _warn
 from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
 from ..._typing import ResidualNorm, SolarSystemBody, Solver
+from ...calibration._gain import GainInfo, _gain_info
 from ...io import read_scan
 from ...io._map import check_fits_suffix
 from ...map import MapGeometry

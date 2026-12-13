@@ -7,13 +7,13 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from .._lib.gain import GainInfo, _resolve_frequency, _resolve_gain
 from .._lib.units import (
     _SECONDS_PER_DAY,
     _conversion_factor,
     _target_temperature_type,
 )
 from .._typing import TemperatureType
+from ..calibration._gain import GainInfo, _resolve_frequency, _resolve_gain
 
 if TYPE_CHECKING:
     from ..calibration import AntennaGain

@@ -15,12 +15,12 @@ from scipy.interpolate import make_lsq_spline
 from scipy.signal import welch
 from scipy.stats import median_abs_deviation
 
-from .._lib.gain import GainInfo
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
+from ..calibration._gain import GainInfo
 from ..coordinates import Pointing
 from ..coordinates._ephemeris import body_ephemeris
 from ..coordinates._transforms import radec2xy, xy2radec

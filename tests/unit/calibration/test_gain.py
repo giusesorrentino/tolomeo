@@ -3,14 +3,14 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._lib.gain import (
+from tolomeo.calibration import AntennaGain
+from tolomeo.calibration._gain import (
     BeamInfo,
     GainInfo,
     _gain_info,
     _resolve_frequency,
     _resolve_gain,
 )
-from tolomeo.calibration import AntennaGain
 
 
 def _antenna_gain(**kwargs):

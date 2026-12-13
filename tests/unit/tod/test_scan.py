@@ -17,8 +17,8 @@ from tests.common import (
     make_scan,
     round_beam,
 )
-from tolomeo._lib.gain import GainInfo
 from tolomeo._lib.units import _ARCSEC_PER_RAD
+from tolomeo.calibration._gain import GainInfo
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.tod import ScanSpec

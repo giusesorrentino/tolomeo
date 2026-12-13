@@ -7,9 +7,9 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
-from .._lib.gain import GainInfo, _resolve_frequency, _resolve_gain
 from .._lib.units import _conversion_factor, _target_temperature_type
 from .._typing import Solver, TemperatureType
+from ..calibration._gain import GainInfo, _resolve_frequency, _resolve_gain
 from ._geometry import MapGeometry
 
 if TYPE_CHECKING:

@@ -9,8 +9,8 @@ planet (:func:`planet_gain`) or of a source of known flux density
 on the data as a :class:`GainInfo`.
 """
 
-from .._lib.gain import BeamInfo, GainInfo
 from ._calibrate import antenna_temperature
+from ._gain import BeamInfo, GainInfo
 from ._planetary import (
     AntennaGain,
     antenna_gain,

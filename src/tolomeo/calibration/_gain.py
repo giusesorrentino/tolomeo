@@ -7,7 +7,7 @@ import astropy.units as u
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.optimize import brentq
 
-from .units import _FWHM2SIGMA, _to_unit
+from .._lib.units import _FWHM2SIGMA, _to_unit
 
 
 class BeamInfo(BaseModel):

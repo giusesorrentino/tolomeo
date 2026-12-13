@@ -1,8 +1,15 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.units import _is_temperature
-from ..tod import Scan
+
+# tod imports calibration (the gain): here Scan is only an annotation
+if TYPE_CHECKING:
+    from ..tod import Scan
 
 __all__ = ["antenna_temperature"]
 

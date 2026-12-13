@@ -29,7 +29,7 @@ from .._typing import TemperatureType
 
 # GainInfo imports this module: here it is only an annotation
 if TYPE_CHECKING:
-    from .gain import GainInfo
+    from ..calibration._gain import GainInfo
 
 # conversion factors between the units used across the package, defined only here.
 # Multiply by one to go to the unit on its left, divide to come back: the time of a

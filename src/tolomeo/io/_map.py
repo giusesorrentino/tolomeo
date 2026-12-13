@@ -7,8 +7,8 @@ import numpy as np
 from astropy.io import fits
 from astropy.time import Time
 
-from .._lib.gain import BeamInfo, GainInfo
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
+from ..calibration._gain import BeamInfo, GainInfo
 from ..map import MapGeometry, MapResult
 
 __all__ = ["check_fits_suffix", "read_map", "write_map"]
