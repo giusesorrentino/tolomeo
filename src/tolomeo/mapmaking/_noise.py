@@ -77,7 +77,7 @@ _MIN_BLOCKS = 32
 __all__ = ["estimate_inverse_noise"]
 
 
-class LeaveOneOutError(ValueError):
+class LeaveOneOutError(RuntimeError):
     """
     The leave-one-out cannot clean the TOD of a scan.
 
@@ -275,7 +275,7 @@ def estimate_inverse_noise(
         than the TOD, or if the TOD has NaN or inf.
     LeaveOneOutError
         If ``leave_one_out`` is True and the scan is not two scans of the same field
-        (see :func:`_leave_one_out_residual`). A subclass of ``ValueError``.
+        (see :func:`_leave_one_out_residual`). A subclass of ``RuntimeError``.
     NotImplementedError
         If ``cross_spectra`` is True.
     """

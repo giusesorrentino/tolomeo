@@ -262,7 +262,7 @@ def test_estimate_inverse_noise_leave_one_out_one_raster_raises():
     scan = make_scan()
     geometry = MapGeometry.from_scan(scan, pixel_size=10.0)
 
-    with pytest.raises(ValueError, match="at least two scans"):
+    with pytest.raises(LeaveOneOutError, match="at least two scans"):
         estimate_inverse_noise(
             scan, nperseg=128, geometry=geometry, leave_one_out=True, workers=1
         )
