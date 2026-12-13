@@ -169,7 +169,7 @@ def test_main_gain_prints_and_writes_the_gain(tmp_path, capsys):
     assert code == 0
     assert "Gain:" in out  # the summary of AntennaGain
     assert err == ""
-    gain, _ = read_gain(tmp_path / "gain.yaml")
+    gain = read_gain(tmp_path / "gain.yaml")
     assert gain.calibrator == "uranus"
 
 
