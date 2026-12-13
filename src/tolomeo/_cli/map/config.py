@@ -17,6 +17,9 @@ Example::
       beammap: ~/Developer/ROMA_DATA/JUPITER/chp_offset_rel8_14DEC24_matteo.dat
       comoving: venus                # optional: a body of the Solar System, kept still
                                      #   at its position at the middle of the scan
+      channels: [12]                 # optional: the detectors to read, by id (an int n
+                                     #   is the first n); with one detector the beammap
+                                     #   is optional: without it, it is at zero offset
 
     geometry:                        # MapGeometry
       nx: 384
@@ -112,6 +115,7 @@ from numpy import deg2rad
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..._lib.gain import GainInfo, _gain_info
+from ..._lib.messages import _warn
 from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
 from ..._typing import ResidualNorm, SolarSystemBody, Solver
 from ...io import read_scan
@@ -495,7 +499,17 @@ class MapConfig(BaseModel):
             )
             specs.append(spec)
 
-        beammap = _resolve(_required(raw_scan, "beammap", "scan.beammap", name), folder)
+        beammap = raw_scan.get("beammap")
+        channels = raw_scan.get("channels")
+        single = isinstance(channels, (list, tuple)) and len(channels) == 1
+        if beammap is None and not single:
+            raise ValueError(
+                f"{name}: without `scan.beammap` the detectors have no offsets, so "
+                "only one can be mapped: give `scan.beammap`, or one detector as "
+                "`channels: [id]`."
+            )
+        elif beammap is not None:
+            beammap = _resolve(beammap, folder)
 
         # the `calibration` field is optional (without it: no calibration)
         calibration = None
@@ -527,6 +541,20 @@ class MapConfig(BaseModel):
         # the `filtering` field is optional (uses the default values)
         raw_filtering = raw.get("filtering") or {}
         filtering = FilteringConfig(**raw_filtering)
+        if single:
+            for step in filtering.steps:
+                if step.type == "common_mode":
+                    if step.method in ("mean", "median"):
+                        raise ValueError(
+                            f"{name}: with one detector the common mode "
+                            f"`{step.method}` is the detector itself and removes the "
+                            "source too: use `corr` or no common mode."
+                        )
+                    elif step.method == "corr":
+                        _warn(
+                            f"{name}: with one detector the common mode `corr` "
+                            "removes nothing: the atmosphere stays in the map."
+                        )
 
         # the `patch` field is optional: without it the scan is not patched, and an
         # empty section (`patch:` alone) means the default values

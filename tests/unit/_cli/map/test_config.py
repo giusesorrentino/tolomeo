@@ -1,4 +1,5 @@
 import copy
+import warnings
 
 import numpy as np
 import pytest
@@ -262,6 +263,82 @@ def test_from_yaml_comoving_unknown_body_raises(tmp_path):
         MapConfig.from_yaml(path)
 
 
+_BEAMMAP = "  beammap: beammap.dat\n"
+
+
+def test_from_yaml_one_detector_without_beammap(tmp_path):
+    # Without a beammap one detector is read at zero offset: its map is in the
+    # coordinates of the boresight, as to measure a beammap. The default filtering
+    # has the common mode `corr`, which removes nothing with one detector.
+    scan = make_scan()
+    detector = scan.channel_ids[1]
+    text = MAP_YAML.replace(_BEAMMAP, f"  channels: [{detector}]\n")
+
+    with pytest.warns(UserWarning, match="removes nothing"):
+        config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert list(config.scan.channel_ids) == [detector]
+    np.testing.assert_array_equal(config.scan.offsets["lon"], [0.0])
+    np.testing.assert_array_equal(config.scan.offsets["lat"], [0.0])
+    np.testing.assert_array_equal(config.scan.tod.signal[:, 0], scan.tod.signal[:, 1])
+
+
+def test_from_yaml_one_detector_with_beammap(tmp_path):
+    # With a beammap one detector keeps its offset.
+    scan = make_scan()
+    detector = scan.channel_ids[1]
+    text = MAP_YAML.replace(_BEAMMAP, _BEAMMAP + f"  channels: [{detector}]\n")
+
+    with pytest.warns(UserWarning, match="removes nothing"):
+        config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    lon, lat = scan.offsets["lon"][1:2], scan.offsets["lat"][1:2]
+    assert np.any(lon != 0) or np.any(lat != 0)
+    np.testing.assert_allclose(config.scan.offsets["lon"], lon, rtol=1e-6)
+    np.testing.assert_allclose(config.scan.offsets["lat"], lat, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "channels",
+    ["", "  channels: 1\n", "  channels: [3, 5]\n"],
+    ids=["all", "first_n", "two"],
+)
+def test_from_yaml_without_beammap_and_more_detectors_raises(tmp_path, channels):
+    # More detectors would all be at zero offset, and their images would pile up.
+    # The check comes before the data are read: here there are none.
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML.replace(_BEAMMAP, channels))
+
+    with pytest.raises(ValueError, match="only one can be mapped"):
+        MapConfig.from_yaml(path)
+
+
+@pytest.mark.parametrize("method", ["median", "mean"])
+def test_from_yaml_one_detector_with_common_mode_raises(tmp_path, method):
+    # The common mode of one detector is the detector itself: it would remove the
+    # source too. Also checked before the data are read.
+    path = tmp_path / "map.yaml"
+    filtering = (
+        f"filtering:\n  steps:\n    - type: common_mode\n      method: {method}\n"
+    )
+    path.write_text(MAP_YAML.replace(_BEAMMAP, "  channels: [3]\n") + filtering)
+
+    with pytest.raises(ValueError, match=f"common mode `{method}`"):
+        MapConfig.from_yaml(path)
+
+
+def test_from_yaml_one_detector_without_common_mode_does_not_warn(tmp_path):
+    detector = make_scan().channel_ids[0]
+    filtering = "filtering:\n  steps:\n    - type: baseline\n      deg: 1\n"
+    text = MAP_YAML.replace(_BEAMMAP, f"  channels: [{detector}]\n") + filtering
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.scan.tod.n_det == 1
+
+
 def test_from_yaml_explicit_geometry(tmp_path):
     # Numbers in the implicit unit and strings with a unit give the same geometry.
     text = MAP_YAML + (
@@ -364,7 +441,7 @@ def test_from_yaml_sections(tmp_path):
         ),
         (
             "scan:\n  tods: tod\noutput:\n  path: map.fits\n",
-            r"`scan.beammap` is missing or empty",
+            r"without `scan.beammap` the detectors have no offsets",
         ),
         (
             "scan:\n  tods: [{ra_offset: 1}]\n  beammap: beammap.dat\n",
