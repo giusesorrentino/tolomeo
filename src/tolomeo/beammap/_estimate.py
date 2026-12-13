@@ -1,7 +1,6 @@
 import logging
 import warnings
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import astropy.units as u
 import numpy as np
@@ -15,7 +14,6 @@ from scipy.stats import median_abs_deviation
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _to_unit
 from ..coordinates._transforms import radec2xy, rot
-from ..io._beammap import write_beammap
 from ..tod import Scan
 from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
 
@@ -60,7 +58,6 @@ def reconstruct_focal_plane(
     fit_radius: float | str = 30.0,
     fwhm: float | str = 12.0,
     min_snr: float = 10.0,
-    output: str | Path | None = None,
     workers: int | None = -1,
 ) -> BeamMap:
     r"""
@@ -98,10 +95,6 @@ def reconstruct_focal_plane(
     min_snr : float, optional
         A detector whose fitted amplitude has a lower signal-to-noise ratio is
         flagged. Defaults to ``10``.
-    output : str, :class:`~pathlib.Path` or None, optional
-        Beammap text file to write, in the format of the MISTRAL ones (see
-        :func:`~tolomeo.io.write_beammap`). Defaults to ``None``: nothing is
-        written.
     workers : int, optional
         Maximum number of workers to use for parallel computation. If negative,
         the value wraps around from ``os.cpu_count()``. Defaults to ``-1``.
@@ -128,7 +121,7 @@ def reconstruct_focal_plane(
         it.
     RuntimeError
         If no channel is good. The message counts the channels of every
-        :class:`~tolomeo.beammap.ChannelFlag`; nothing is written to ``output``.
+        :class:`~tolomeo.beammap.ChannelFlag`.
     """
     # everything in arcsec from here on
     pix = _to_unit(pixel_size, u.arcsec)
@@ -357,8 +350,8 @@ def reconstruct_focal_plane(
             best = candidates[np.argmax(snr[candidates])]
         reasons[members[members != best]] |= ChannelFlag.DUPLICATE
 
-    # a beammap without good channels is of no use: stop before it is written, and
-    # before the reference, which is not good either, hides why
+    # a beammap without good channels is of no use: stop here, before the reference,
+    # which is not good either, hides why
     if not np.any(reasons == 0):
         counts = ", ".join(
             f"{np.count_nonzero(reasons & flag)} {flag.name}"
@@ -408,7 +401,5 @@ def reconstruct_focal_plane(
         source_name=scan.pointing.source_name,
         time_range=(float(np.nanmin(scan.tod.time)), float(np.nanmax(scan.tod.time))),
     )
-    if output is not None:
-        write_beammap(beammap, output)
 
     return beammap

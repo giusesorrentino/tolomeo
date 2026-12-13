@@ -11,7 +11,7 @@ from tests.common import (
     with_signal,
 )
 from tolomeo.beammap import ChannelFlag, reconstruct_focal_plane
-from tolomeo.io import read_beammap
+from tolomeo.io import read_beammap, write_beammap
 
 REF = 12  # reference channel, the third detector, at the boresight
 FWHM = 30.0  # arcsec, of the simulated beams
@@ -181,16 +181,11 @@ def test_reconstruct_focal_plane_reference_with_low_snr_raises():
         reconstruct_focal_plane(scan, REF, **OPTIONS)
 
 
-def test_reconstruct_focal_plane_without_good_channels_raises(tmp_path):
+def test_reconstruct_focal_plane_without_good_channels_raises():
     # With a threshold that no channel reaches, every channel is LOW_SNR: an error
-    # that counts them, and no file.
-    path = tmp_path / "beammap.dat"
-
+    # that counts them.
     with pytest.raises(RuntimeError, match=r"No good channel out of 4 \(4 LOW_SNR;"):
-        reconstruct_focal_plane(
-            _beammap_scan(), None, **{**OPTIONS, "min_snr": 1e9}, output=path
-        )
-    assert not path.exists()
+        reconstruct_focal_plane(_beammap_scan(), None, **{**OPTIONS, "min_snr": 1e9})
 
 
 def test_reconstruct_focal_plane_without_good_channels_counts_every_reason():
@@ -234,10 +229,12 @@ def test_reconstruct_focal_plane_same_result_with_threads():
         np.testing.assert_array_equal(getattr(parallel, name), getattr(serial, name))
 
 
-def test_reconstruct_focal_plane_writes_the_output(tmp_path):
+def test_reconstruct_focal_plane_result_is_written_and_read_back(tmp_path):
+    # The function only computes: its beammap is written with write_beammap.
     path = tmp_path / "beammap.dat"
 
-    beammap = reconstruct_focal_plane(_beammap_scan(), REF, **OPTIONS, output=path)
+    beammap = reconstruct_focal_plane(_beammap_scan(), REF, **OPTIONS)
+    write_beammap(beammap, path)
 
     read = read_beammap(path)
     np.testing.assert_array_equal(read.channel_ids, beammap.channel_ids)
