@@ -9,6 +9,49 @@ from pydantic import BaseModel, ConfigDict, Field
 from .units import _to_unit
 
 
+class BeamInfo(BaseModel):
+    """
+    Beam an antenna gain was measured with: an elliptical Gaussian core and a round
+    Gaussian halo with the same centre.
+
+    It is the beam fitted on the map of the calibrator by
+    :func:`~tolomeo.calibration.antenna_gain`, and its solid angle is the
+    ``beam_area`` of :class:`GainInfo`.
+
+    Attributes
+    ----------
+    fwhm_major : float
+        FWHM of the core along its major axis, in arcsec, without the disc of the
+        calibrator and the pixels: the ``fwhm_major`` of
+        :class:`~tolomeo.calibration.AntennaGain`. Positive.
+    fwhm_minor : float
+        FWHM of the core along its minor axis, in arcsec, as ``fwhm_major``: the
+        ``fwhm_minor`` of :class:`~tolomeo.calibration.AntennaGain`. Positive.
+    angle : float
+        Angle of the major axis of the core from the x axis of the map towards the y
+        axis, in radians, between :math:`-\\pi/2` and :math:`\\pi/2`: the ``angle`` of
+        :class:`~tolomeo.calibration.AntennaGain`, and the convention of the ``beam``
+        of :func:`~tolomeo.plotting.plot_map`. Not determined for a round core.
+        Defaults to ``0``.
+    halo_height : float
+        Height of the halo over the peak of the beam, between 0 and 1; 0 for a beam
+        without halo. Not the fraction of the power in the halo (see
+        :attr:`AntennaGain.beam_area <tolomeo.calibration.AntennaGain.beam_area>`).
+        Defaults to ``0``.
+    halo_fwhm : float
+        FWHM of the halo, in arcsec. Not determined when ``halo_height`` is 0.
+        Defaults to ``0``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    fwhm_major: float = Field(gt=0)  # in arcsec
+    fwhm_minor: float = Field(gt=0)  # in arcsec
+    angle: float = 0.0  # in rad
+    halo_height: float = Field(default=0.0, ge=0, le=1)
+    halo_fwhm: float = Field(default=0.0, ge=0)  # in arcsec
+
+
 class GainInfo(BaseModel):
     """
     Antenna gain of a conversion between an antenna temperature and ``Jy/beam``.
@@ -57,6 +100,11 @@ class GainInfo(BaseModel):
         arcsec: the ``beam_area`` of :class:`~tolomeo.calibration.AntennaGain`. With
         the frequency of the map it converts a flux density per beam to a brightness
         temperature. Defaults to ``None``: not known.
+    beam : BeamInfo, optional
+        The beam the gain was measured with, whose solid angle is ``beam_area``. It
+        goes with the gain in its YAML file, but not in the FITS header of a map: a
+        map read by :func:`~tolomeo.io.read_map` has none. Defaults to ``None``: not
+        known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -69,6 +117,7 @@ class GainInfo(BaseModel):
     mean_elevation: float | None = None  # in deg
     frequency: float | None = None  # in GHz
     beam_area: float | None = None  # in arcsec2
+    beam: BeamInfo | None = None
 
 
 def _gain_info(gain: Any) -> GainInfo | None:
@@ -81,9 +130,10 @@ def _gain_info(gain: Any) -> GainInfo | None:
         ``None`` gives ``None``, and a :class:`GainInfo` is returned as it is. An
         object with a ``gain`` attribute, as
         :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, the
-        frequency and the solid angle of its beam, its calibrator and the time and
+        frequency, its beam and the solid angle of it, its calibrator and the time and
         elevation of its observation (``gain``, ``gain_error``, ``gain_model_error``,
-        ``frequency``, ``beam_area``, ``source_name``, ``mjd`` and
+        ``frequency``, ``fwhm_major``, ``fwhm_minor``, ``angle``, ``halo_height``,
+        ``halo_fwhm``, ``beam_area``, ``source_name``, ``mjd`` and
         ``mean_elevation``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
         without errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
 
@@ -114,6 +164,14 @@ def _gain_info(gain: Any) -> GainInfo | None:
         mjd = gain.mjd
         mean_elevation = gain.mean_elevation
 
+        beam = BeamInfo(
+            fwhm_major=gain.fwhm_major,
+            fwhm_minor=gain.fwhm_minor,
+            angle=gain.angle,
+            halo_height=gain.halo_height,
+            halo_fwhm=gain.halo_fwhm,
+        )
+
         return GainInfo(
             value=value,
             stat_error=stat_error,
@@ -123,6 +181,7 @@ def _gain_info(gain: Any) -> GainInfo | None:
             calibrator=calibrator,
             mjd=mjd,
             mean_elevation=mean_elevation,
+            beam=beam,
         )
 
     return GainInfo(value=_to_unit(gain, u.K / u.Jy))

@@ -1,10 +1,11 @@
 import pytest
+import yaml
 
 from tests.common import write_calibrator_map
 from tolomeo._cli.gain.config import GainConfig
 from tolomeo._cli.gain.pipeline import GainPipeline
 from tolomeo._lib.gain import _gain_info
-from tolomeo.calibration import planet_flux
+from tolomeo.calibration import BeamInfo, planet_flux
 from tolomeo.io import read_gain
 
 MJD = 60600.9
@@ -100,13 +101,19 @@ def _uranus(tmp_path, header=None, **kwargs):
     return GainConfig(map=path, source={"body": "uranus"}, **kwargs)
 
 
+def _provenance(path):
+    """The `provenance` block of a gain file, which read_gain does not read."""
+    return yaml.safe_load(path.read_text())["provenance"]
+
+
 def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     output = tmp_path / "gain.yaml"
     config = _uranus(tmp_path, output={"gain": output})
 
     result = GainPipeline(config).run()
 
-    gain, provenance = read_gain(output)
+    gain = read_gain(output)
+    provenance = _provenance(output)
     assert gain == _gain_info(result)
     assert gain.mean_elevation == 45.0  # MEANEL of the map of the calibrator
     assert provenance["map"] == str(config.map)
@@ -121,13 +128,16 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     assert provenance["diameter"] == result.diameter
     assert provenance["t_b"] == result.t_b
     assert result.t_b is not None
+    # the beam goes with the gain, the quality of the fit in the provenance
+    assert gain.beam == BeamInfo(
+        fwhm_major=result.fwhm_major,
+        fwhm_minor=result.fwhm_minor,
+        angle=result.angle,
+        halo_height=result.halo_height,
+        halo_fwhm=result.halo_fwhm,
+    )
     assert provenance["fit"] == {
         "dilution": result.dilution,
-        "fwhm_major": result.fwhm_major,
-        "fwhm_minor": result.fwhm_minor,
-        "angle": result.angle,
-        "halo_height": result.halo_height,
-        "halo_fwhm": result.halo_fwhm,
         "x0": result.x0,
         "y0": result.y0,
         "chi2_red": result.chi2_red,
@@ -142,7 +152,7 @@ def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
 
     GainPipeline(config).run()
 
-    _, provenance = read_gain(output)
+    provenance = _provenance(output)
     assert provenance["calibration"] == {
         "T_atm": 267.0,
         "tau_atm": 0.16,
@@ -158,7 +168,7 @@ def test_run_gain_without_the_calibration_of_the_map(tmp_path):
 
     GainPipeline(config).run()
 
-    assert "calibration" not in read_gain(output)[1]
+    assert "calibration" not in _provenance(output)
 
 
 def test_run_gain_without_output_writes_nothing(tmp_path):
@@ -193,4 +203,4 @@ def test_run_gain_overwrites_when_asked(tmp_path):
 
     result = GainPipeline(config).run()
 
-    assert read_gain(output)[0] == _gain_info(result)
+    assert read_gain(output) == _gain_info(result)

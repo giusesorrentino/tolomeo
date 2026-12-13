@@ -23,11 +23,11 @@ def write_gain(
     The file has two blocks:
 
     * ``gain``: the fields of ``gain`` that are known (``value``, ``stat_error``,
-      ``model_error``, ``calibrator``, ``mjd``), read back by :func:`read_gain` as a
-      :class:`~tolomeo.calibration.GainInfo`;
-    * ``provenance``: where the gain comes from, for example the map, the fit and the
-      calibration of the map, for the checks of ``tolomeo map`` and for the people
-      who read the file. Only if ``provenance`` is given.
+      ``model_error``, ``calibrator``, ``mjd``, ``beam``, ...), read back by
+      :func:`read_gain` as a :class:`~tolomeo.calibration.GainInfo`;
+    * ``provenance``: where the gain comes from, for example the map, the quality of
+      the fit and the calibration of the map, for the people who read the file:
+      :func:`read_gain` does not read it. Only if ``provenance`` is given.
 
     Parameters
     ----------
@@ -64,7 +64,7 @@ def write_gain(
         yaml.safe_dump(data, yaml_file, sort_keys=False)
 
 
-def read_gain(path: str | Path) -> tuple[GainInfo, dict[str, Any]]:
+def read_gain(path: str | Path) -> GainInfo:
     """
     Read a YAML file written by :func:`write_gain`.
 
@@ -75,10 +75,9 @@ def read_gain(path: str | Path) -> tuple[GainInfo, dict[str, Any]]:
 
     Returns
     -------
-    gain : :class:`~tolomeo.calibration.GainInfo`
-        The ``gain`` block.
-    provenance : dict
-        The ``provenance`` block, empty if the file has none.
+    :class:`~tolomeo.calibration.GainInfo`
+        The ``gain`` block, with the beam of the calibrator if the file has it. The
+        ``provenance`` block, for the people who read the file, is not read.
 
     Raises
     ------
@@ -102,6 +101,5 @@ def read_gain(path: str | Path) -> tuple[GainInfo, dict[str, Any]]:
             )
 
         gain = GainInfo(**data["gain"])
-        provenance = data.get("provenance") or {}
 
-    return gain, provenance
+    return gain

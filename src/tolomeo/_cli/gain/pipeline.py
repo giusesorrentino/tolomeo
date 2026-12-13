@@ -123,11 +123,6 @@ class GainPipeline:
                 "t_b": gain.t_b,
                 "fit": gain.model_dump(
                     include={
-                        "fwhm_major",
-                        "fwhm_minor",
-                        "angle",
-                        "halo_height",
-                        "halo_fwhm",
                         "x0",
                         "y0",
                         "dilution",

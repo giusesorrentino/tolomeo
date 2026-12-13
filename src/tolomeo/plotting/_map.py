@@ -176,9 +176,10 @@ def plot_map(
         ``(fwhm_major, fwhm_minor, angle)``, in arcsec and radians, with the angle of
         the major axis from the x axis of the map towards the y axis: the
         ``fwhm_major``, ``fwhm_minor`` and ``angle`` of
-        :class:`~tolomeo.calibration.AntennaGain`, or of the ``fit`` in the
-        provenance of a gain file. With a halo the FWHM of the core is narrower
-        than the half maximum of the whole beam: give the latter for the
+        :class:`~tolomeo.calibration.AntennaGain`, or of the ``beam`` of a
+        :class:`~tolomeo.calibration.GainInfo` (for example the one of a gain file,
+        from :func:`~tolomeo.io.read_gain`). With a halo the FWHM of the core is
+        narrower than the half maximum of the whole beam: give the latter for the
         resolution. Defaults to ``None``: no beam.
     beam_color : str, optional
         Colour of the beam, any colour of matplotlib: one that stands out on the

@@ -1,8 +1,15 @@
 import astropy.units as u
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._lib.gain import GainInfo, _gain_info, _resolve_frequency, _resolve_gain
+from tolomeo._lib.gain import (
+    BeamInfo,
+    GainInfo,
+    _gain_info,
+    _resolve_frequency,
+    _resolve_gain,
+)
 from tolomeo.calibration import AntennaGain
 
 
@@ -70,6 +77,65 @@ def test_gain_info_unknown_field_raises():
 
 
 # -----------------------------------------------------------------------------
+# BeamInfo
+# -----------------------------------------------------------------------------
+
+
+def test_beam_info_is_public_in_calibration():
+    import tolomeo.calibration
+
+    assert tolomeo.calibration.BeamInfo is BeamInfo
+    assert "BeamInfo" in tolomeo.calibration.__all__
+
+
+def test_beam_info_defaults():
+    # A round core without halo needs only its two FWHM.
+    beam = BeamInfo(fwhm_major=12.0, fwhm_minor=12.0)
+
+    assert (beam.angle, beam.halo_height, beam.halo_fwhm) == (0.0, 0.0, 0.0)
+
+
+def test_gain_info_without_beam():
+    assert GainInfo(value=0.028).beam is None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"fwhm_major": 0.0, "fwhm_minor": 12.0},
+        {"fwhm_major": 12.0, "fwhm_minor": -1.0},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_height": 1.5},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_height": -0.1},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "halo_fwhm": -40.0},
+        {"fwhm_major": 12.0, "fwhm_minor": 12.0, "fwhm": 12.0},
+    ],
+    ids=[
+        "zero_major",
+        "negative_minor",
+        "halo_above_1",
+        "negative_halo",
+        "negative_halo_fwhm",
+        "unknown_field",
+    ],
+)
+def test_beam_info_invalid_raises(fields):
+    with pytest.raises(ValidationError):
+        BeamInfo(**fields)
+
+
+def test_beam_info_is_frozen():
+    with pytest.raises(ValidationError):
+        BeamInfo(fwhm_major=12.0, fwhm_minor=12.0).angle = 0.5
+
+
+def test_gain_info_beam_from_a_mapping():
+    # As read_gain reads it from the YAML file: a mapping becomes a BeamInfo.
+    info = GainInfo(value=0.028, beam={"fwhm_major": 14.0, "fwhm_minor": 12.0})
+
+    assert info.beam == BeamInfo(fwhm_major=14.0, fwhm_minor=12.0)
+
+
+# -----------------------------------------------------------------------------
 # _gain_info
 # -----------------------------------------------------------------------------
 
@@ -110,7 +176,34 @@ def test_gain_info_of_an_antenna_gain():
         model_error=1.4e-3,
         calibrator="MARS",
         beam_area=antenna.beam_area,
+        beam=BeamInfo(
+            fwhm_major=12.5,
+            fwhm_minor=11.8,
+            angle=0.0,
+            halo_height=0.05,
+            halo_fwhm=40.0,
+        ),
     )
+
+
+def test_beam_area_is_the_solid_angle_of_the_beam():
+    # beam_area = 2 pi [(1 - eta) sigma_x sigma_y + eta sigma_h^2], with
+    # sigma = FWHM / sqrt(8 ln 2): the two fields of the gain describe the same beam.
+    info = _gain_info(_antenna_gain(angle=0.4))
+    beam = info.beam
+    sigma = 1 / np.sqrt(8 * np.log(2))
+
+    expected = (
+        2
+        * np.pi
+        * sigma**2
+        * (
+            (1 - beam.halo_height) * beam.fwhm_major * beam.fwhm_minor
+            + beam.halo_height * beam.halo_fwhm**2
+        )
+    )
+    assert info.beam_area == pytest.approx(expected)
+    assert beam.angle == 0.4
 
 
 def test_gain_info_of_an_antenna_gain_without_model_and_source():

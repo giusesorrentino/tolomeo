@@ -2,7 +2,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from tolomeo.calibration import GainInfo
+from tolomeo.calibration import BeamInfo, GainInfo
 from tolomeo.io import read_gain, write_gain
 
 GAIN = GainInfo(
@@ -20,14 +20,34 @@ PROVENANCE = {
 
 
 def test_gain_round_trip(tmp_path):
-    # What is written is read back, the gain and the provenance.
+    # What is written is read back: the gain by read_gain, the provenance stays in
+    # the file for the people who read it.
     path = tmp_path / "gain.yaml"
 
     write_gain(path, GAIN, PROVENANCE)
 
-    gain, provenance = read_gain(path)
-    assert gain == GAIN
-    assert provenance == PROVENANCE
+    assert read_gain(path) == GAIN
+    assert yaml.safe_load(path.read_text())["provenance"] == PROVENANCE
+
+
+def test_gain_round_trip_with_beam(tmp_path):
+    # The beam is written as a mapping with the names of its fields, and read back.
+    path = tmp_path / "gain.yaml"
+    beam = BeamInfo(
+        fwhm_major=22.6, fwhm_minor=17.37, angle=0.3, halo_height=0.1, halo_fwhm=55.0
+    )
+    gain = GAIN.model_copy(update={"beam": beam})
+
+    write_gain(path, gain, PROVENANCE)
+
+    assert yaml.safe_load(path.read_text())["gain"]["beam"] == {
+        "fwhm_major": 22.6,
+        "fwhm_minor": 17.37,
+        "angle": 0.3,
+        "halo_height": 0.1,
+        "halo_fwhm": 55.0,
+    }
+    assert read_gain(path) == gain
 
 
 def test_gain_file_has_two_blocks(tmp_path):
@@ -47,7 +67,7 @@ def test_gain_without_provenance(tmp_path):
     write_gain(path, GAIN)
 
     assert list(yaml.safe_load(path.read_text())) == ["gain"]
-    assert read_gain(path) == (GAIN, {})
+    assert read_gain(path) == GAIN
 
 
 def test_read_gain_does_not_change_the_file(tmp_path):
@@ -76,7 +96,7 @@ def test_write_gain_overwrites_when_asked(tmp_path):
 
     write_gain(path, GAIN, overwrite=True)
 
-    assert read_gain(path)[0] == GAIN
+    assert read_gain(path) == GAIN
 
 
 @pytest.mark.parametrize(
