@@ -11,6 +11,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.distance import pdist, squareform
 from scipy.stats import median_abs_deviation
 
+from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _to_unit
 from ..coordinates._transforms import radec2xy, rot
@@ -20,6 +21,11 @@ from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
 __all__ = ["reconstruct_focal_plane"]
 
 logger = logging.getLogger(__name__)
+
+# smallest fraction of good channels, the copies of a resonance aside, below which the
+# beammap is suspect: those of MISTRAL made by tolomeo have 88-97%. A choice, not a
+# standard value
+_MIN_GOOD_FRACTION = 0.5
 
 
 def _gaussian_2d(
@@ -122,6 +128,13 @@ def reconstruct_focal_plane(
     RuntimeError
         If no channel is good. The message counts the channels of every
         :class:`~tolomeo.beammap.ChannelFlag`.
+
+    Warns
+    -----
+    RuntimeWarning
+        If less than half of the channels are good, not counting the copies of a
+        resonance (:attr:`~tolomeo.beammap.ChannelFlag.DUPLICATE`), which are not
+        failures: the source, its cleaning or the parameters are probably wrong.
     """
     # everything in arcsec from here on
     pix = _to_unit(pixel_size, u.arcsec)
@@ -350,18 +363,37 @@ def reconstruct_focal_plane(
             best = candidates[np.argmax(snr[candidates])]
         reasons[members[members != best]] |= ChannelFlag.DUPLICATE
 
+    # channels of every reason, for the messages; a channel can have more than one
+    counts = ", ".join(
+        f"{np.count_nonzero(reasons & flag)} {flag.name}"
+        for flag in ChannelFlag
+        if np.any(reasons & flag)
+    )
+
     # a beammap without good channels is of no use: stop here, before the reference,
     # which is not good either, hides why
     if not np.any(reasons == 0):
-        counts = ", ".join(
-            f"{np.count_nonzero(reasons & flag)} {flag.name}"
-            for flag in ChannelFlag
-            if np.any(reasons & flag)
-        )
         raise RuntimeError(
             f"No good channel out of {n_det} ({counts}; a channel can have more than "
             "one reason). Check that the source is in the scan and bright enough, "
             "and the values of fwhm, fit_radius and min_snr."
+        )
+
+    # the copies of a resonance are not failures: they do not count
+    good = np.count_nonzero(reasons == 0)
+    copies = np.count_nonzero(reasons == ChannelFlag.DUPLICATE)
+    bad = np.count_nonzero(reasons != 0) - copies
+    flagged = f" (flagged: {counts})" if counts else ""
+    logger.info(f"{good} good channels out of {n_det}{flagged}.")
+
+    fraction = good / (good + bad)
+    if fraction < _MIN_GOOD_FRACTION:
+        _warn(
+            f"Only {good} of {good + bad} channels ({100 * fraction:.0f}%) are good, "
+            f"the {copies} copies of a resonance aside (flagged: {counts}). Check that "
+            "the source is in the scan and bright enough, and the values of fwhm, "
+            "fit_radius and min_snr.",
+            RuntimeWarning,
         )
 
     # offsets relative to ref_channel, if there is one

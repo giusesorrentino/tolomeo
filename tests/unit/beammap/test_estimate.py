@@ -201,6 +201,29 @@ def test_reconstruct_focal_plane_without_good_channels_counts_every_reason():
         )
 
 
+def test_reconstruct_focal_plane_few_good_channels_warns():
+    # Only the reference sees the source: one good channel out of four.
+    scan = _beammap_scan(gains=(-0.002, -0.002, -1.0, -0.002))
+
+    with pytest.warns(RuntimeWarning, match=r"Only 1 of 4 channels \(25%\) are good"):
+        beammap = reconstruct_focal_plane(scan, REF, **OPTIONS)
+
+    assert np.count_nonzero(beammap.flags == 0) == 1
+
+
+def test_reconstruct_focal_plane_copies_are_not_failures():
+    # Every channel has the data of the reference: one channel is kept and the other
+    # three are its copies, which do not make the fraction of good channels small.
+    # A warning would be an error here (filterwarnings in pyproject.toml).
+    scan = _beammap_scan()
+    signal = np.repeat(scan.tod.signal[:, [2]], 4, axis=1)
+
+    beammap = reconstruct_focal_plane(with_signal(scan, signal), REF, **OPTIONS)
+
+    expected = [ChannelFlag.DUPLICATE] * 2 + [0] + [ChannelFlag.DUPLICATE]
+    np.testing.assert_array_equal(beammap.flags, expected)
+
+
 def test_reconstruct_focal_plane_without_good_channels_before_the_reference():
     # The reference is not good either, but the error says why no channel is.
     with pytest.raises(RuntimeError, match=r"No good channel"):
