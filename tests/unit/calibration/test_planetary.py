@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy.constants import au, c, h, k
 
-from tolomeo._lib.units import _ARCSEC_PER_RAD
+from tolomeo._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA
 from tolomeo.calibration import (
     AntennaGain,
     antenna_gain,
@@ -12,7 +12,6 @@ from tolomeo.calibration import (
 )
 from tolomeo.calibration._planetary import (
     _BRIGHTNESS,
-    _FWHM2SIGMA,
     _brightness_error,
     _find_peak,
     _model_map,

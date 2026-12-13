@@ -13,7 +13,7 @@ from scipy.spatial.distance import pdist, squareform
 from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
-from .._lib.units import _ARCSEC_PER_RAD, _to_unit
+from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _to_unit
 from ..coordinates._transforms import radec2xy, rot
 from ..io._beammap import write_beammap
 from ..tod import Scan
@@ -22,9 +22,6 @@ from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
 __all__ = ["reconstruct_focal_plane"]
 
 logger = logging.getLogger(__name__)
-
-# the sigma of a Gaussian in units of its FWHM
-_FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
 
 
 def _gaussian_2d(

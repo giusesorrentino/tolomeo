@@ -39,6 +39,9 @@ _ARCSEC_PER_DEG = 3600.0
 _ARCMIN_PER_RAD = 180 * 60 / math.pi
 _ARCSEC_PER_RAD = 180 * 3600 / math.pi
 
+# the sigma of a Gaussian in units of its FWHM: sigma = FWHM / sqrt(8 ln 2)
+_FWHM2SIGMA = 1 / math.sqrt(8 * math.log(2))
+
 # temperature of the CMB, in K (Fixsen 2009, ApJ 707, 916)
 _T_CMB = 2.72548
 

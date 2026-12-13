@@ -10,7 +10,7 @@ from scipy.ndimage import gaussian_filter
 from scipy.optimize import least_squares
 from scipy.special import j1
 
-from .._lib.units import _ARCSEC_PER_RAD, _T_CMB, _is_temperature, _to_unit
+from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _T_CMB, _is_temperature, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates._ephemeris import body_ephemeris
 from ..map import BinnedMapResult, MapResult
@@ -25,8 +25,6 @@ __all__ = [
 
 # one jansky, in W m-2 Hz-1
 _JANSKY = 1e-26
-
-_FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
 
 
 class _BrightnessModel(NamedTuple):
