@@ -101,6 +101,7 @@ class GainPipeline:
             gain = antenna_gain(
                 sky_map=calibrator_map,
                 flux=source.flux,
+                flux_error=source.flux_error,
                 fwhm=config.fit.fwhm,
                 fit_radius=config.fit.radius,
                 diameter=diameter,

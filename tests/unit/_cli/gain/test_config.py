@@ -47,6 +47,12 @@ def test_source_config_flux_in_jansky():
     assert SourceConfig(flux="2100 mJy", name="3C84").flux == pytest.approx(2.1)
 
 
+def test_source_config_flux_error_in_jansky():
+    source = SourceConfig(flux=23.87, flux_error="350 mJy", name="3C84")
+
+    assert source.flux_error == pytest.approx(0.35)
+
+
 @pytest.mark.parametrize(
     ("model", "fields"),
     [
@@ -70,6 +76,7 @@ def test_gain_config_unknown_key_raises(model, fields):
         {"body": "mars", "t_b_error": -1},
         {"flux": 0},
         {"flux": "2 K"},
+        {"flux": 2.1, "flux_error": -0.1},
     ],
 )
 def test_source_config_invalid_value_raises(source):
@@ -90,6 +97,7 @@ def test_fit_config_invalid_value_raises(fit):
         {"body": "uranus", "t_b": 120.0, "t_b_error": 1.0},
         {"flux": 2.1},
         {"flux": 2.1, "name": "3C84"},
+        {"flux": 2.1, "flux_error": 0.05},
     ],
 )
 def test_source_config_valid(source):
@@ -105,6 +113,7 @@ def test_source_config_valid(source):
         ({"flux": 2.1, "t_b_error": 1.0}, "brightness temperature of a planet"),
         ({"body": "mars", "name": "MARS"}, "the name of a planet is `body`"),
         ({"body": "mars", "diameter": 8.2}, "diameter of a planet comes from"),
+        ({"body": "mars", "flux_error": 0.1}, "`flux_error` is the error of `flux`"),
     ],
 )
 def test_source_config_wrong_kind_raises(source, match):

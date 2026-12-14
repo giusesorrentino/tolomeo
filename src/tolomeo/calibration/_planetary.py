@@ -730,6 +730,7 @@ def _cutout(
 def antenna_gain(
     sky_map: MapResult | BinnedMapResult,
     flux: float,
+    flux_error: float | None = None,
     diameter: float | str | u.Quantity = 0.0,
     *,
     fwhm: float | str | u.Quantity = 12.0,
@@ -766,6 +767,10 @@ def antenna_gain(
     flux : float
         Flux density of the source, in Jy: :func:`planet_flux` for a planet, a
         measure of the same days for a variable source like 3C84.
+    flux_error : float or None, optional
+        Error of ``flux``, in Jy. Its relative value is that of the gain,
+        :math:`\sigma_G = G\,\sigma_S / S`: the ``gain_model_error`` of the result.
+        Defaults to ``None``: not known.
     diameter : float, str or :class:`~astropy.units.Quantity`, optional
         Apparent diameter of the source. A number is in arcsec. Defaults to ``0``: a
         point source.
@@ -791,12 +796,12 @@ def antenna_gain(
     Raises
     ------
     ValueError
-        If the map is not in a temperature, if ``flux`` is not positive, if the map
-        has no data, if the source is too close to the edge of the map, if the map
-        has no source above its median, if the square of the fit has no room for a
-        halo, if the fit fails, if a fitted FWHM of the core is at its limit, or if
-        the fit finds a halo (its height above three times its error) with its FWHM at
-        a limit.
+        If the map is not in a temperature, if ``flux`` is not positive or
+        ``flux_error`` is negative, if the map has no data, if the source is too close
+        to the edge of the map, if the map has no source above its median, if the square
+        of the fit has no room for a halo, if the fit fails, if a fitted FWHM of the
+        core is at its limit, or if the fit finds a halo (its height above three times
+        its error) with its FWHM at a limit.
     """
     unit = getattr(sky_map, "unit", None)
     if unit is not None and not _is_temperature(unit):
@@ -806,6 +811,8 @@ def antenna_gain(
     to_kelvin = 1.0 if unit is None else u.Unit(unit, format="fits").to(u.K)
     if flux <= 0:
         raise ValueError(f"`flux` must be positive, got {flux} Jy.")
+    if flux_error is not None and flux_error < 0:
+        raise ValueError(f"`flux_error` must not be negative, got {flux_error} Jy.")
 
     diameter = _to_unit(diameter, u.arcsec)
     fwhm = _to_unit(fwhm, u.arcsec)
@@ -895,9 +902,13 @@ def antenna_gain(
         fwhm_x, fwhm_y, phi = fwhm_y, fwhm_x, phi + np.pi / 2
     angle = (np.rad2deg(phi) + 90) % 180 - 90
 
+    gain = float(amplitude * to_kelvin / flux)
+    gain_model_error = None if flux_error is None else gain * flux_error / flux
+
     return AntennaGain(
-        gain=float(amplitude * to_kelvin / flux),
+        gain=gain,
         gain_error=float(errors[0] * to_kelvin / flux),
+        gain_model_error=gain_model_error,
         frequency=None if frequency is None else _to_unit(frequency, u.GHz),
         flux=float(flux),
         diameter=float(diameter),
@@ -994,7 +1005,9 @@ def planet_gain(
     flux, diameter, t_b_used = planet_flux(
         body, mjd, frequency=frequency, t_b=t_b, location=location, ephemeris=ephemeris
     )
-    result = antenna_gain(sky_map, flux, diameter, fwhm=fwhm, fit_radius=fit_radius)
+    result = antenna_gain(
+        sky_map, flux, diameter=diameter, fwhm=fwhm, fit_radius=fit_radius
+    )
 
     if t_b_error is None and t_b is None:
         t_b_error = _brightness_error(body, frequency) * t_b_used

@@ -332,7 +332,7 @@ def test_antenna_gain_recovers_a_synthetic_map():
     gain, flux, diameter = 0.03, 50.0, 6.0
     image = _synthetic(_params(gain * flux, 1.5, -1.0, 13.0, 11.0, 0.3, 0.2), diameter)
 
-    result = antenna_gain(_binned_map(image, 2.0, 0.005), flux, diameter)
+    result = antenna_gain(_binned_map(image, 2.0, 0.005), flux, diameter=diameter)
 
     assert abs(result.gain - gain) < 4 * result.gain_error
     assert result.gain_error < 0.01 * gain
@@ -589,6 +589,27 @@ def test_planet_gain_given_temperature_without_error():
     result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD, t_b=130.0)
 
     assert result.gain_model_error is None
+
+
+@pytest.mark.parametrize("flux_error", [None, 0.0, 1.5])
+def test_antenna_gain_flux_error(flux_error):
+    # The relative error of the flux density is that of the gain; None: not known.
+    flux = 50.0
+    image = _synthetic(_params(0.03 * flux), 0.0)
+
+    result = antenna_gain(_binned_map(image, 2.0, 0.005), flux, flux_error)
+
+    if flux_error is None:
+        assert result.gain_model_error is None
+    else:
+        assert result.gain_model_error == pytest.approx(result.gain * flux_error / flux)
+
+
+def test_antenna_gain_negative_flux_error_raises():
+    image = _synthetic(_params(1.5), 0.0)
+
+    with pytest.raises(ValueError, match=r"`flux_error` must not be negative"):
+        antenna_gain(_binned_map(image, 2.0, 0.005), 50.0, -1.0)
 
 
 def _fitted_beam(**kwargs):

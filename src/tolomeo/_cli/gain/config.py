@@ -10,6 +10,7 @@ Only ``map`` and ``source`` are required. Example::
       t_b: 200.5                     # optional, K: brightness temperature of the disc
       t_b_error: 4.0                 # optional, K
       # flux: 2.1 Jy                 # a source of known flux density, instead
+      # flux_error: 0.05 Jy          # optional: error of `flux`
       # diameter: 6 arcsec           # optional: an extended source, a uniform disc
       # name: 3C84                   # optional: the calibrator in the file of the gain
     frequency: 90 GHz                # default
@@ -61,6 +62,9 @@ class SourceConfig(BaseModel):
     flux : float, optional
         Total flux density of a source of known flux. A number is in Jy;
         ``"2100 mJy"`` is converted to Jy. Defaults to ``None``.
+    flux_error : float, optional
+        Error of ``flux``, in Jy as ``flux``. Its relative value is the one of the
+        gain, the ``model_error`` of the gain file. Defaults to ``None``: not known.
     diameter : float, optional
         Diameter of the source of ``flux``, modelled as a uniform disc, as in
         :func:`~tolomeo.calibration.antenna_gain`. A number is in arcsec. Defaults to
@@ -79,6 +83,7 @@ class SourceConfig(BaseModel):
     t_b: Kelvin | None = Field(default=None, gt=0)
     t_b_error: Kelvin | None = Field(default=None, ge=0)
     flux: Jansky | None = Field(default=None, gt=0)
+    flux_error: Jansky | None = Field(default=None, ge=0)
     diameter: Arcsec | None = Field(default=None, ge=0)
     name: str | None = None
 
@@ -119,6 +124,23 @@ class SourceConfig(BaseModel):
             raise ValueError(
                 "`diameter` is the size of a source of `flux`: the diameter of a "
                 "planet comes from its ephemeris."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _flux_err_without_flux(self) -> Self:
+        """
+        Refuse ``flux_error`` without ``flux``: the error of a planet is ``t_b_error``.
+
+        Raises
+        ------
+        ValueError
+            If ``flux_error`` is given and ``flux`` is not.
+        """
+        if self.flux is None and self.flux_error is not None:
+            raise ValueError(
+                "`flux_error` is the error of `flux`: give it with `flux`; for a "
+                "planet the error is `t_b_error`."
             )
         return self
 

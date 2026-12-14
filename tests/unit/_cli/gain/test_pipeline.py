@@ -76,6 +76,22 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert result.source_name == "SRC"  # the name of the YAML file, not OBJECT
 
 
+def test_run_gain_of_a_source_with_the_error_of_its_flux(tmp_path):
+    # The error of the flux density of the YAML file is the error of the model of the
+    # gain, in the gain file; the source block of the provenance keeps it.
+    flux, flux_error = 50.0, 1.5
+    path = _calibrator_fits(tmp_path / "source.fits", GAIN * flux, 0.0, mjd=None)
+    output = tmp_path / "gain.yaml"
+    source = {"flux": flux, "flux_error": flux_error, "name": "SRC"}
+    config = GainConfig(map=path, source=source, output={"gain": output})
+
+    result = GainPipeline(config).run()
+
+    assert result.gain_model_error == pytest.approx(result.gain * flux_error / flux)
+    assert read_gain(output).model_error == pytest.approx(result.gain_model_error)
+    assert _provenance(output)["source"]["flux_error"] == flux_error
+
+
 def test_run_gain_of_a_source_of_known_flux_takes_the_mjd_of_the_map(tmp_path):
     # Without an ephemeris the MJD is not needed, but the one of the map goes with the
     # gain, as for a planet.
