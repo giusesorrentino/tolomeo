@@ -4,11 +4,11 @@ import numpy as np
 from astropy.io import fits
 
 from tolomeo.calibration import BeamInfo
-from tolomeo.calibration._planetary import _model_map
+from tolomeo.calibration._gain import _model_map
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.io import write_map
-from tolomeo.map import MapGeometry, MapResult
+from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.tod import Scan, TimeOrderedData
 
@@ -336,6 +336,50 @@ def write_map_yaml(folder, text=MAP_YAML, scan=None):
     path = folder / "map.yaml"
     path.write_text(text)
     return path
+
+
+def model_params(
+    amplitude,
+    x0=0.0,
+    y0=0.0,
+    fwhm_x=12.0,
+    fwhm_y=12.0,
+    phi=0.0,
+    offset=0.0,
+    eta=0.0,
+    rho=3.0,
+):
+    """Parameters of _model_map by name: a round beam of 12 arcsec without halo."""
+    return [amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho]
+
+
+def fourier_grid(n, pixel):
+    """Frequencies of an n x n grid of pixels of side ``pixel``, as _model_map wants."""
+    freqs = np.fft.fftfreq(n, d=pixel)
+    return np.meshgrid(freqs, freqs)
+
+
+def square_geometry(n, pixel):
+    """A geometry of ``n`` x ``n`` pixels of side ``pixel`` arcsec, centred at 0."""
+    return MapGeometry(nx=n, ny=n, pixel_size=pixel, center=(0.0, 0.0))
+
+
+def binned_map(image, pixel, noise):
+    """A binned map of ``image``, 100 samples of rms ``10 * noise`` in every pixel."""
+    hits = np.full(image.shape, 100, dtype=np.int64)
+    std = np.full(image.shape, 10 * noise)
+    return BinnedMapResult(
+        image=image, hits=hits, std=std, geometry=square_geometry(image.shape[0], pixel)
+    )
+
+
+def synthetic_map(params, diameter, pixel=2.0, n=64, noise=0.005, seed=1):
+    """A map of _model_map with white noise of rms ``noise``."""
+    kx, ky = fourier_grid(n, pixel)
+    rng = np.random.default_rng(seed)
+    return _model_map(params, kx, ky, diameter, pixel) + noise * rng.standard_normal(
+        (n, n)
+    )
 
 
 def write_calibrator_map(
