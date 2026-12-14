@@ -511,6 +511,17 @@ def test_planet_flux_takes_the_temperature_at_its_frequency():
     assert t_b < 0.9 * brightness_temperature("uranus", sun_distance, 90.0)
 
 
+def _log_slope(body, t_b, frequency=90.0, step=1e-4):
+    """
+    d ln S / d ln T_B of the flux density of planet_flux, by central differences: the
+    factor between the relative error of T_B and that of the gain.
+    """
+    up, _, _ = planet_flux(body, MJD, frequency=frequency, t_b=t_b * (1 + step))
+    down, _, _ = planet_flux(body, MJD, frequency=frequency, t_b=t_b * (1 - step))
+    flux, _, _ = planet_flux(body, MJD, frequency=frequency, t_b=t_b)
+    return (up - down) / (2 * step * flux)
+
+
 def test_planet_gain_of_a_synthetic_uranus():
     # Check the whole chain: the flux density and diameter of Uranus at MJD, the fit,
     # and the error of its model at 90 GHz.
@@ -521,8 +532,12 @@ def test_planet_gain_of_a_synthetic_uranus():
     result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD)
 
     assert abs(result.gain - gain) < 4 * result.gain_error
+    # the error of the model of T_B, through the flux density: about 1.03 times the
+    # relative one at 90 GHz, for the CMB behind the planet and the Planck function
+    slope = _log_slope("uranus", t_b)
+    assert slope == pytest.approx(1.027, abs=0.001)
     assert result.gain_model_error == pytest.approx(
-        _brightness_error("uranus", 90.0) * result.gain
+        _brightness_error("uranus", 90.0) * slope * result.gain
     )
     assert result.flux == pytest.approx(flux)
     assert result.diameter == pytest.approx(diameter)
@@ -536,7 +551,7 @@ def test_planet_gain_of_a_synthetic_uranus():
 def test_planet_gain_at_another_frequency():
     # A frequency given as a string goes to the model and to its error.
     gain = 0.03
-    flux, diameter, _ = planet_flux("uranus", MJD, frequency="150 GHz")
+    flux, diameter, t_b = planet_flux("uranus", MJD, frequency="150 GHz")
     image = _synthetic(_params(gain * flux), diameter)
 
     result = planet_gain(
@@ -546,8 +561,34 @@ def test_planet_gain_at_another_frequency():
     assert result.frequency == 150.0
     assert abs(result.gain - gain) < 4 * result.gain_error
     assert result.gain_model_error == pytest.approx(
-        _brightness_error("uranus", 150.0) * result.gain
+        _brightness_error("uranus", 150.0)
+        * _log_slope("uranus", t_b, 150.0)
+        * result.gain
     )
+
+
+def test_planet_gain_temperature_error_in_kelvin():
+    # A temperature of 130 K with an error of 2.6 K: 2% of it, through the flux density.
+    gain = 0.03
+    flux, diameter, _ = planet_flux("uranus", MJD, t_b=130.0)
+    image = _synthetic(_params(gain * flux), diameter)
+
+    result = planet_gain(
+        _binned_map(image, 2.0, 0.005), "uranus", MJD, t_b=130.0, t_b_error=2.6
+    )
+
+    expected = 2.6 / 130.0 * _log_slope("uranus", 130.0) * result.gain
+    assert result.gain_model_error == pytest.approx(expected)
+
+
+def test_planet_gain_given_temperature_without_error():
+    # A temperature given without its error: the error of the gain is not known.
+    flux, diameter, _ = planet_flux("uranus", MJD, t_b=130.0)
+    image = _synthetic(_params(0.03 * flux), diameter)
+
+    result = planet_gain(_binned_map(image, 2.0, 0.005), "uranus", MJD, t_b=130.0)
+
+    assert result.gain_model_error is None
 
 
 def _fitted_beam(**kwargs):

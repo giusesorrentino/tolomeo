@@ -931,13 +931,24 @@ def planet_gain(
     fwhm: float | str | u.Quantity = 12.0,
     fit_radius: float | str | u.Quantity | None = None,
 ) -> AntennaGain:
-    """
+    r"""
     Gain of the antenna from the map of a planet.
 
     :func:`planet_flux` gives the flux density, the apparent diameter and the brightness
     temperature of the planet at ``mjd``, :func:`antenna_gain` fits the map with the
-    first two. The relative error of the brightness temperature goes into the gain
-    unchanged, as ``gain_model_error``.
+    first two. The error :math:`\sigma_T` of the brightness temperature goes into the
+    gain through the flux density, :math:`\sigma_G / G = \sigma_S / S`, as
+    ``gain_model_error``:
+
+    .. math::
+
+        \frac{\sigma_G}{G} = \frac{\sigma_T}{T_B}\,
+        \frac{x\,e^{x} / (e^{x} - 1)^2}{1 / (e^{x} - 1) - 1 / (e^{x_c} - 1)},
+        \qquad x = \frac{h\nu}{k T_B}, \quad x_c = \frac{h\nu}{k T_\mathrm{CMB}},
+
+    the derivative of :math:`S \propto B_\nu(T_B) - B_\nu(T_\mathrm{CMB})`. The second
+    factor is 1 for Rayleigh-Jeans and no CMB; at 90 GHz it is 1.01 (Venus) to 1.03
+    (Neptune).
 
     Parameters
     ----------
@@ -958,7 +969,7 @@ def planet_gain(
         for Mars a value from the model of Lellouch & Amri is better (see the Notes of
         :func:`brightness_temperature`). Defaults to ``None``.
     t_b_error : float or None, optional
-        Relative error of the brightness temperature. None: that of the model of
+        Error of the brightness temperature, in K. None: that of the model of
         :func:`brightness_temperature` when ``t_b`` is None, otherwise not known.
         Defaults to ``None``.
     location : :class:`~astropy.coordinates.EarthLocation`, optional
@@ -986,8 +997,18 @@ def planet_gain(
     result = antenna_gain(sky_map, flux, diameter, fwhm=fwhm, fit_radius=fit_radius)
 
     if t_b_error is None and t_b is None:
-        t_b_error = _brightness_error(body, frequency)
-    model_error = None if t_b_error is None else t_b_error * result.gain
+        t_b_error = _brightness_error(body, frequency) * t_b_used
+
+    if t_b_error is None:
+        model_error = None
+    else:
+        nu = _to_unit(frequency, u.GHz) * 1e9
+        x = h * nu / (k * t_b_used)
+        xc = h * nu / (k * _T_CMB)
+        num = x * np.exp(x) / np.expm1(x) ** 2
+        den = 1 / np.expm1(x) - 1 / np.expm1(xc)
+        model_error = t_b_error * result.gain * num / (t_b_used * den)
+
     return result.model_copy(
         update={
             "gain_model_error": model_error,
