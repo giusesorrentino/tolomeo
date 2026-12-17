@@ -159,7 +159,29 @@ def test_header_with_calibration(tmp_path):
     assert header["TATM"][0] == 270.0
     assert header["TAUATM"][0] == 0.1
     assert header["OPACORR"][0] is True
+    assert header["TAUSCAN"][0] == 0.1  # without tau_scan, the one of the skydips
     assert "MINHITS" not in header
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [({"tau_scan": 0.05}, 0.05), ({"correct_opacity": False}, None)],
+    ids=["tau_scan", "without_correction"],
+)
+def test_header_opacity_of_the_correction(tmp_path, kwargs, expected):
+    # TAUSCAN is the opacity the correction used; without the correction there is
+    # none.
+    calibration = CalibrationConfig(skydip=tmp_path, tau_atm=0.1, **kwargs)
+    config = _config(tmp_path, calibration=calibration)
+    inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
+
+    header = MapPipeline(config)._header(config.scan, inv_noise)
+
+    assert header["TAUATM"][0] == 0.1
+    if expected is None:
+        assert "TAUSCAN" not in header
+    else:
+        assert header["TAUSCAN"][0] == expected
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):
@@ -274,6 +296,36 @@ def test_calibrate_with_skydips(tmp_path):
 
     np.testing.assert_allclose(scan.tod.signal, config.scan.tod.signal / -2.0)
     assert scan.tod.unit == "K"
+
+
+def test_calibrate_with_the_opacity_of_the_scan(tmp_path):
+    # The responsivity comes from the skydips with their opacity (0.16 in
+    # _skydip_dir), the correction uses the one of the scan: with 0 the transmission
+    # is 1, as without the correction.
+    skydips = _skydip_dir(tmp_path)
+    calibration = CalibrationConfig(skydip=skydips, tau_atm=0.16, tau_scan=0.0)
+    config = _config(tmp_path, calibration=calibration)
+
+    scan = MapPipeline(config)._calibrate(config.scan)
+
+    np.testing.assert_allclose(scan.tod.signal, config.scan.tod.signal / -2.0)
+
+
+def test_calibrate_passes_the_opacity_of_the_scan(tmp_path, monkeypatch):
+    # antenna_temperature gets tau_scan, not the tau_atm of the skydips.
+    received = {}
+
+    def spy(scan, responsivity, tau_atm=None):
+        received["tau"] = tau_atm
+        return scan
+
+    monkeypatch.setattr("tolomeo._cli.map.pipeline.antenna_temperature", spy)
+    calibration = CalibrationConfig(skydip=_skydip_dir(tmp_path), tau_scan=0.07)
+    config = _config(tmp_path, calibration=calibration)
+
+    MapPipeline(config)._calibrate(config.scan)
+
+    assert received["tau"] == 0.07
 
 
 def test_estimate_noise_uses_the_mask_of_filtering(tmp_path):

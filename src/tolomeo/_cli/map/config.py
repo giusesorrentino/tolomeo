@@ -18,8 +18,10 @@ Example::
       comoving: venus                # optional: a body of the Solar System, kept still
                                      #   at its position at the middle of the scan
       channels: [12]                 # optional: the detectors to read, by id (an int n
-                                     #   is the first n); with one detector the beammap
-                                     #   is optional: without it, it is at zero offset
+                                     #   is the first n, -n the last n, "12..40" the ids
+                                     #   from 12 to 40 included); with one detector the
+                                     #   beammap is optional: without it, it is at zero
+                                     #   offset
 
     geometry:                        # MapGeometry
       nx: 384
@@ -32,12 +34,14 @@ Example::
       skydip:                        # GAIN_CAL directories, single FITS files or both,
         - ~/Developer/ROMA_DATA/JUPITER/CAL  # of the same night; one path without the
                                      #   list is also accepted
-      T_atm: 267.0                   # K
-      tau_atm: 0.16                  # zenith opacity
-      correct_opacity: true          # also divide by exp(-tau_atm * airmass)
+      T_atm: 267.0                   # K, of the skydips
+      tau_atm: 0.16                  # zenith opacity of the skydips
+      correct_opacity: true          # also divide by exp(-tau * airmass)
+      tau_scan: 0.12                 # optional: zenith opacity during the scan, the tau
+                                     #   of the correction; tau_atm without it
       gain: 28 mK/Jy                 # optional, for an output.unit in Jy/beam: K/Jy, a
-                                     #   string with a unit, or a mapping with `value`,
-                                     #   `stat_error`, `model_error` and `calibrator`
+                                     #   string with a unit, or a mapping as the `gain`
+                                     #   block of a file of `tolomeo gain`
 
     filtering:                       # FilteringConfig, same keys as in its own YAML
       mask:
@@ -214,14 +218,22 @@ class CalibrationConfig(BaseModel):
         the same night: the responsivity is the median over all their skydips, and it
         changes by tens of percent from one night to another.
     T_atm : float
-        Temperature of the atmosphere. A number is in kelvin; ``"267 K"`` or an
+        Temperature of the atmosphere at the time of the skydips, for the
+        responsivity. A number is in kelvin; ``"267 K"`` or an
         :class:`~astropy.units.Quantity` is converted to kelvin. Defaults to ``267``.
     tau_atm : float
-        Zenith opacity of the atmosphere. Defaults to ``0.16``.
+        Zenith opacity of the atmosphere at the time of the skydips, for the
+        responsivity. Defaults to ``0.16``.
     correct_opacity : bool
-        If True the signal is also divided by ``exp(-tau_atm * airmass)``, so that the
-        map is the temperature of the source above the atmosphere; if False only by
-        the responsivity. Defaults to ``True``.
+        If True the signal is also divided by ``exp(-tau * airmass)``, with ``tau``
+        the opacity during the scan (:attr:`tau_correction`), so that the map is the
+        temperature of the source above the atmosphere; if False only by the
+        responsivity. Defaults to ``True``.
+    tau_scan : float, optional
+        Zenith opacity of the atmosphere during the scan of the source, for the
+        correction of ``correct_opacity``: the opacity changes during a night, and the
+        one of the skydips is not the one of the scan. Defaults to ``None``:
+        ``tau_atm``.
     gain : :class:`~tolomeo.calibration.AntennaGain`, optional
         Antenna gain that converts the map to a flux density per beam, used only with an
         ``output.unit`` in Jy/beam. A number is in K/Jy; a string has a unit
@@ -240,6 +252,7 @@ class CalibrationConfig(BaseModel):
     T_atm: Kelvin = Field(default=267.0, gt=0)  # implicit unit: kelvin
     tau_atm: float = Field(default=0.16, ge=0)
     correct_opacity: bool = True
+    tau_scan: float | None = Field(default=None, ge=0)
     gain: AntennaGain | None = None
 
     @field_validator("skydip", mode="before")
@@ -260,6 +273,26 @@ class CalibrationConfig(BaseModel):
                 "fields of a gain (`stat_error`, `model_error`, `source`, `beam`): "
                 f"{error}"
             ) from None
+
+    @model_validator(mode="after")
+    def _tau_scan_needs_the_correction(self) -> Self:
+        """Refuse ``tau_scan`` without ``correct_opacity``, which would not use it."""
+        if self.tau_scan is not None and not self.correct_opacity:
+            raise ValueError(
+                "`tau_scan` is the opacity of the correction of `correct_opacity`: "
+                "it needs `correct_opacity: true`."
+            )
+        return self
+
+    @property
+    def tau_correction(self) -> float | None:
+        """
+        Zenith opacity of the correction: ``tau_scan``, or ``tau_atm`` without it.
+        None without the correction (``correct_opacity`` False).
+        """
+        if not self.correct_opacity:
+            return None
+        return self.tau_atm if self.tau_scan is None else self.tau_scan
 
 
 class PatchConfig(BaseModel):

@@ -42,8 +42,9 @@ class GainPipeline:
         With ``output.gain`` the gain, with its source and its fit, is also written with
         :func:`~tolomeo.io.write_gain`, with its provenance: the map and, if the map was
         calibrated on the skydips by ``tolomeo map`` (``CALIB`` in its header), its
-        calibration (``T_atm``, ``tau_atm``, ``correct_opacity``). An existing file
-        stops the run before the map is read, unless ``output.overwrite``.
+        calibration (``T_atm``, ``tau_atm``, ``correct_opacity`` and, with the
+        correction of the opacity, ``tau_scan``). An existing file stops the run before
+        the map is read, unless ``output.overwrite``.
 
         Returns
         -------
@@ -118,6 +119,8 @@ class GainPipeline:
                     "tau_atm": map_header.get("TAUATM"),
                     "correct_opacity": map_header.get("OPACORR"),
                 }
+                if "TAUSCAN" in map_header:
+                    calibration["tau_scan"] = map_header["TAUSCAN"]
                 provenance["calibration"] = calibration
             try:
                 provenance["tolomeo"] = version("tolomeo")

@@ -74,14 +74,15 @@ class MapPipeline:
         """
         FITS keywords of the run, from ``scan``, ``inv_noise`` and the config.
 
-        ``TELESCOP`` and ``INSTRUME`` (``scan.telescope`` and ``scan.instrument``, if not
-        None), ``NDET``, ``CALIB`` and, with a calibration, ``TATM``, ``TAUATM`` and
-        ``OPACORR``, ``PATCH`` and, with a ``patch`` section,
-        ``PATCHMOD`` and ``PATCHWHR``, then ``NPERSEG`` (from ``inv_noise``, so it is
-        the value used also when ``noise.nperseg`` is ``auto``), ``GLSTOL``,
-        ``MAXITER`` and ``MINHITS``. The keywords of ``config.output.header`` come last,
-        so they replace these if they have the same name. ``MJD-OBS`` and ``DATE-OBS``
-        are written by ``write_map`` from ``MapResult.mjd``.
+        ``TELESCOP`` and ``INSTRUME`` (``scan.telescope`` and ``scan.instrument``, if
+        not None), ``NDET``, ``CALIB`` and, with a calibration, ``TATM``, ``TAUATM``,
+        ``OPACORR`` and, with the correction of the opacity, ``TAUSCAN`` (the opacity it
+        used), ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
+        then ``NPERSEG`` (from ``inv_noise``, so it is the value used also when
+        ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and ``MINHITS``. The
+        keywords of ``config.output.header`` come last, so they replace these if they
+        have the same name. ``MJD-OBS`` and ``DATE-OBS`` are written by ``write_map``
+        from ``MapResult.mjd``.
         """
         config = self.config
 
@@ -97,11 +98,16 @@ class MapPipeline:
         }
         if config.calibration is not None:
             header["TATM"] = (config.calibration.T_atm, "[K] Atmosphere temperature")
-            header["TAUATM"] = (config.calibration.tau_atm, "Zenith opacity")
+            header["TAUATM"] = (config.calibration.tau_atm, "Zenith opacity of skydips")
             header["OPACORR"] = (
                 config.calibration.correct_opacity,
                 "Divided by the transmission",
             )
+            if config.calibration.correct_opacity:
+                header["TAUSCAN"] = (
+                    config.calibration.tau_correction,
+                    "Zenith opacity of the transmission",
+                )
 
         header["PATCH"] = (config.patch is not None, "Holes of the TOD filled")
         if config.patch is not None:
@@ -146,8 +152,9 @@ class MapPipeline:
         t1 = time.perf_counter()
         logger.info(f"[CALIBRATION] Responsivity computed in {t1 - t0:.2f}s")
 
-        tau_atm = calibration.tau_atm if calibration.correct_opacity else None
-        scan = antenna_temperature(scan, responsivity, tau_atm=tau_atm)
+        # the opacity of the correction is the one during the scan
+        tau = calibration.tau_correction
+        scan = antenna_temperature(scan, responsivity, tau_atm=tau)
 
         logger.info(f"[CALIBRATION] TOD calibrated in {time.perf_counter() - t1:.2f}s")
         logger.info(f"[CALIBRATION] Completed in {time.perf_counter() - t0:.2f}s")

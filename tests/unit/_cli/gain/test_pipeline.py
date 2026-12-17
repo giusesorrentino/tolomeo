@@ -161,6 +161,17 @@ def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
     }
 
 
+def test_run_gain_opacity_of_the_scan_in_the_provenance(tmp_path):
+    # The opacity of the correction of the map, TAUSCAN, goes with its calibration.
+    output = tmp_path / "gain.yaml"
+    header = CALIBRATED | {"TAUSCAN": 0.12}
+    config = _uranus(tmp_path, header=header, output={"gain": output})
+
+    GainPipeline(config).run()
+
+    assert _provenance(output)["calibration"]["tau_scan"] == 0.12
+
+
 def test_run_gain_without_the_calibration_of_the_map(tmp_path):
     # A map in K written without `tolomeo map` (from a notebook): its calibration is
     # not known, and there is no block rather than a block of None.

@@ -149,6 +149,37 @@ def test_calibration_config_temperature_in_kelvin(tmp_path):
     assert config.T_atm == 300.0
     assert config.tau_atm == 0.16
     assert config.correct_opacity
+    assert config.tau_scan is None
+
+
+@pytest.mark.parametrize(
+    "correct_opacity, tau_scan, expected",
+    [(True, None, 0.16), (True, 0.12, 0.12), (True, 0.0, 0.0), (False, None, None)],
+)
+def test_calibration_config_tau_correction(
+    tmp_path, correct_opacity, tau_scan, expected
+):
+    # The opacity of the correction is the one during the scan, the one of the
+    # skydips without it, none without the correction.
+    config = CalibrationConfig(
+        skydip=tmp_path, correct_opacity=correct_opacity, tau_scan=tau_scan
+    )
+
+    assert config.tau_correction == expected
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"tau_scan": -0.1}, "greater than or equal to 0"),
+        ({"tau_scan": 0.12, "correct_opacity": False}, "needs `correct_opacity: true`"),
+        ({"correct_opacity": 0.12}, "valid boolean"),  # an opacity is `tau_scan`
+    ],
+    ids=["negative", "without_correction", "opacity_as_bool"],
+)
+def test_calibration_config_tau_scan_invalid_raises(tmp_path, kwargs, match):
+    with pytest.raises(ValidationError, match=match):
+        CalibrationConfig(skydip=tmp_path, **kwargs)
 
 
 def test_output_config_invalid_suffix_raises(tmp_path):
