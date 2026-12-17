@@ -24,6 +24,10 @@ _RADIAN_UNITS = {"rad", "radian", "radians"}
 # name of a detector column of the PH TABLE: chp_ and the id of the detector
 _CHANNEL_COLUMN = re.compile(r"chp_\d+")
 
+# a range of ids for `channels`, both ends included: "12..40", "12.." from 12, "..40"
+# up to 40
+_CHANNEL_RANGE = re.compile(r"\s*(\d*)\.\.(\d*)\s*")
+
 # end of the SOURCE of a MISTRAL scan that is not the name of the source: the direction
 # of the scan (A1995_RA, 3C84_EL) and the offsets of the focus (MARS_AZ_TY0_TZ0)
 _SCAN_SUFFIX = re.compile(r"(?:_(?:RA|DEC|AZ|EL))?(?:_T[YZ]-?[\d.]+)*$", re.IGNORECASE)
@@ -55,7 +59,7 @@ class SubScan(NamedTuple):
 def read_scan(
     tods: str | Path | ScanSpec | Sequence[str | Path | ScanSpec],
     beammap: str | Path | BeamMap | None = None,
-    channels: int | Sequence[int] | None = None,
+    channels: int | str | Sequence[int] | None = None,
 ) -> Scan:
     """
     Read MISTRAL subscans and a beammap into a :class:`~tolomeo.tod.Scan`.
@@ -69,11 +73,13 @@ def read_scan(
         :class:`~tolomeo.beammap.BeamMap`. Only its good channels (flag 0) are
         read. None (default) reads every ``chp_XXX`` column of the FITS files,
         with zero offsets: for a scan made to measure the beammap.
-    channels : int, sequence of int or None, optional
+    channels : int, str, sequence of int or None, optional
         Detectors to read, among the good ones of the beammap (all the columns of
         the FITS files without a beammap): None (default) reads all of them, an
-        int ``n`` the first ``n`` by id, a sequence the detectors with those ids
-        (the ``XXX`` of the ``chp_XXX`` columns).
+        int ``n`` the first ``n`` by id and ``-n`` the last ``n``, a string
+        ``"start..stop"`` the ids from ``start`` to ``stop``, both included
+        (``"12.."`` from 12 on, ``"..40"`` up to 40), a sequence the detectors with
+        those ids (the ``XXX`` of the ``chp_XXX`` columns).
 
     Returns
     -------
@@ -369,7 +375,7 @@ def _read_subscan(file: Path, spec: ScanSpec, columns: list[str]) -> SubScan:
 
 def _select_detectors(
     channel_ids: NDArray[np.integer],
-    channels: int | Sequence[int] | None,
+    channels: int | str | Sequence[int] | None,
 ) -> NDArray[np.bool_]:
     """
     Which detectors to read, among those that can be read.
@@ -380,9 +386,11 @@ def _select_detectors(
         Ids of the detectors that can be read, sorted: the good ones of the beammap
         (:func:`_good_channels`) or all the columns (:func:`_read_channel_ids`).
         Shape ``(n_det,)``.
-    channels : int, sequence of int or None
-        None keeps all of them; an int ``n`` keeps the first ``n`` by id; a
-        sequence keeps the detectors with those ids.
+    channels : int, str, sequence of int or None
+        None keeps all of them; an int ``n`` keeps the first ``n`` by id and ``-n``
+        the last ``n``; a string ``"start..stop"`` keeps the ids from ``start`` to
+        ``stop``, both included, from the first id without ``start`` and up to the
+        last without ``stop``; a sequence keeps the detectors with those ids.
 
     Returns
     -------
@@ -392,14 +400,37 @@ def _select_detectors(
     Raises
     ------
     ValueError
-        If ``n`` is smaller than 1, or an id is not in ``channel_ids``.
+        If ``n`` is 0; if the string is not ``"start..stop"``, has ``start`` above
+        ``stop`` or keeps no detector; or if an id of the sequence is not in
+        ``channel_ids``.
     """
     if channels is None:
         return np.ones(channel_ids.size, dtype=bool)
-    if isinstance(channels, int):  # the first n good detectors, by id
-        if channels < 1:
-            raise ValueError(f"`channels` must be at least 1, got {channels}.")
+
+    if isinstance(channels, int):
+        if channels == 0:
+            raise ValueError("`channels` cannot be 0.")
+        if channels < 0:  # the last -n
+            return np.arange(channel_ids.size) >= channel_ids.size + channels
         return np.arange(channel_ids.size) < channels
+
+    if isinstance(channels, str):
+        match = _CHANNEL_RANGE.fullmatch(channels)
+        if not match:
+            raise ValueError(
+                f"Invalid channel range {channels!r}, expected 'start..stop'."
+            )
+        # an end left out is the first or the last id (channel_ids is sorted)
+        start_text, stop_text = match.groups()
+        start = int(start_text) if start_text else channel_ids[0]
+        stop = int(stop_text) if stop_text else channel_ids[-1]
+        if start > stop:
+            raise ValueError(f"Invalid channel range {channels!r}: start > stop.")
+        mask = (channel_ids >= start) & (channel_ids <= stop)
+        if not mask.any():
+            raise ValueError(f"No readable detectors in range {channels!r}.")
+        return mask
+
     wanted = np.asarray(channels, dtype=int)
     missing = np.setdiff1d(wanted, channel_ids)
     if missing.size:  # a typo must not silently drop a detector

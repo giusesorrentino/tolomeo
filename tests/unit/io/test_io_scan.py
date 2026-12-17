@@ -15,7 +15,7 @@ from tests.common import (
 )
 from tolomeo.beammap import ChannelFlag
 from tolomeo.io import read_beammap, read_scan
-from tolomeo.io._scan import _object_name
+from tolomeo.io._scan import _object_name, _select_detectors
 from tolomeo.tod import ScanSpec
 
 # small scans: every call of read_scan starts a pool of processes
@@ -179,6 +179,59 @@ def test_read_scan_without_beammap_with_channels(tmp_path):
 
     assert read.channel_ids == [7, 20]
     np.testing.assert_array_equal(read.tod.signal, scan.tod.signal[:, [1, 3]])
+
+
+def test_read_scan_with_a_range_of_channels(tmp_path):
+    # "7..12": the ids from 7 to 12, both included.
+    scan = _scan()
+    tod_dir, _ = write_scan_dir(tmp_path, scan)
+
+    read = read_scan(tod_dir, channels="7..12")
+
+    assert read.channel_ids == [7, 12]
+    np.testing.assert_array_equal(read.tod.signal, scan.tod.signal[:, [1, 2]])
+
+
+# the ids of the detectors that can be read, sorted
+_IDS = np.array([3, 7, 12, 20])
+
+
+@pytest.mark.parametrize(
+    "channels, expected",
+    [
+        (None, [3, 7, 12, 20]),
+        (2, [3, 7]),  # the first n by id
+        (-1, [20]),  # the last n
+        (-3, [7, 12, 20]),
+        ("7..12", [7, 12]),  # both ends included
+        ("8..20", [12, 20]),  # ends that are not ids
+        ("12..", [12, 20]),  # up to the last
+        ("..7", [3, 7]),  # from the first
+        ("..", [3, 7, 12, 20]),
+        (" 3..7 ", [3, 7]),  # spaces around the range
+        ([12, 3], [3, 12]),  # a list, in the order of the ids
+    ],
+)
+def test_select_detectors(channels, expected):
+    keep = _select_detectors(_IDS, channels)
+
+    assert _IDS[keep].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "channels, match",
+    [
+        (0, "cannot be 0"),
+        ("7-12", r"expected 'start\.\.stop'"),
+        ("7 .. 12", r"expected 'start\.\.stop'"),
+        ("12..7", "start > stop"),
+        ("13..19", "No readable detectors"),
+        ([5, 7], r"not detectors that can be read: \[5\]"),  # a typo is an error
+    ],
+)
+def test_select_detectors_invalid_raises(channels, match):
+    with pytest.raises(ValueError, match=match):
+        _select_detectors(_IDS, channels)
 
 
 def test_read_scan_source_from_the_header_of_every_subscan(tmp_path):
