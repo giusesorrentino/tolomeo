@@ -268,10 +268,20 @@ def test_write_map_does_not_overwrite(tmp_path):
     path = tmp_path / "map.fits"
     write_map(_map_result(), path)
 
-    with pytest.raises(OSError):
+    with pytest.raises(FileExistsError, match="map.fits"):
         write_map(_map_result(), path)
 
-    write_map(_map_result(), path, overwrite=True)
+    write_map(_map_result(), path, if_exists="overwrite")
+
+
+def test_write_map_numbers_the_file_when_asked(tmp_path):
+    path = tmp_path / "map.fits"
+    path.write_bytes(b"old")
+
+    write_map(_map_result(), path, if_exists="number")
+
+    assert path.read_bytes() == b"old"
+    assert read_map(tmp_path / "map_001.fits").solver == _map_result().solver
 
 
 def test_write_map_invalid_suffix_raises(tmp_path):

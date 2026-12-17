@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version
 from astropy.io import fits
 
 from ...calibration import AntennaGain, antenna_gain, planet_gain
-from ...io import read_map, write_gain
+from ...io import output_path, read_map, write_gain
 from .config import GainConfig
 
 logger = logging.getLogger(__name__)
@@ -43,8 +43,8 @@ class GainPipeline:
         :func:`~tolomeo.io.write_gain`, with its provenance: the map and, if the map was
         calibrated on the skydips by ``tolomeo map`` (``CALIB`` in its header), its
         calibration (``T_atm``, ``tau_atm``, ``correct_opacity`` and, with the
-        correction of the opacity, ``tau_scan``). An existing file stops the run before
-        the map is read, unless ``output.overwrite``.
+        correction of the opacity, ``tau_scan``). With ``output.if_exists`` ``"error"``
+        an existing file stops the run before the map is read.
 
         Returns
         -------
@@ -54,7 +54,7 @@ class GainPipeline:
         Raises
         ------
         FileExistsError
-            If ``output.gain`` exists and ``output.overwrite`` is False.
+            If ``output.gain`` exists and ``output.if_exists`` is ``"error"``.
         FileNotFoundError
             If the map does not exist.
         ValueError
@@ -63,13 +63,10 @@ class GainPipeline:
         """
         config = self.config
 
-        # before the slow part: an existing file of the gain is not replaced
+        # before the slow part: with "error" an existing file of the gain stops the run
         output = config.output
-        if output.gain is not None and output.gain.exists() and not output.overwrite:
-            raise FileExistsError(
-                f"{output.gain} already exists: set `output.overwrite: true` to "
-                "replace it."
-            )
+        if output.gain is not None:
+            output_path(output.gain, output.if_exists)
 
         calibrator_map = read_map(self.config.map)
 
@@ -127,11 +124,8 @@ class GainPipeline:
             except PackageNotFoundError:
                 pass
 
-            write_gain(
-                config.output.gain,
-                gain,
-                provenance,
-                overwrite=config.output.overwrite,
-            )
+            gain_path = output_path(config.output.gain, config.output.if_exists)
+            write_gain(gain_path, gain, provenance, if_exists=config.output.if_exists)
+            logger.info(f"[OUTPUT] Gain written to {gain_path}")
 
         return gain

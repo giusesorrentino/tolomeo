@@ -5,7 +5,9 @@ from typing import Any
 
 import yaml
 
+from .._typing import IfExists
 from ..calibration._gain import AntennaGain
+from ._output import output_path
 
 __all__ = ["read_gain", "write_gain"]
 
@@ -15,7 +17,7 @@ def write_gain(
     gain: AntennaGain,
     provenance: dict[str, Any] | None = None,
     *,
-    overwrite: bool = False,
+    if_exists: IfExists = "error",
 ) -> None:
     """
     Write an antenna gain to a YAML file, which ``tolomeo map`` can read.
@@ -40,19 +42,19 @@ def write_gain(
         values (str, int, float, bool, None, and lists and dicts of them): YAML cannot
         write a numpy scalar or an astropy quantity. Defaults to ``None``: no
         ``provenance`` block.
-    overwrite : bool, optional
-        Replace ``path`` if it exists. Defaults to ``False``.
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``path`` exists (see :func:`output_path`): raise
+        :class:`FileExistsError`, replace it, or write next to it with ``_001``,
+        ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS`` before the extension. Defaults to
+        ``"error"``.
 
     Raises
     ------
     FileExistsError
-        If ``path`` exists and ``overwrite`` is False.
+        If ``path`` exists and ``if_exists`` is ``"error"``.
     """
     path = Path(path).expanduser().resolve()
-    if not overwrite and path.exists():
-        raise FileExistsError(
-            f"{path} already exists: pass `overwrite=True` to replace it."
-        )
+    path = output_path(path, if_exists)
 
     data = {"gain": gain.model_dump(exclude_none=True)}
     if provenance is not None:

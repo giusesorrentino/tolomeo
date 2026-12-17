@@ -105,12 +105,25 @@ def test_run_refuses_an_existing_output(tmp_path):
 
 
 def test_run_overwrites_when_asked(tmp_path):
-    output = MapOutputConfig(path=tmp_path / "map.fits", overwrite=True)
+    output = MapOutputConfig(path=tmp_path / "map.fits", if_exists="overwrite")
     output.path.touch()
 
     MapPipeline(_config(tmp_path, output=output)).run()
 
     assert output.path.stat().st_size > 0
+
+
+def test_run_numbers_the_map_when_asked(tmp_path):
+    # the existing map is kept, the new one goes next to it
+    output = MapOutputConfig(path=tmp_path / "map.fits", if_exists="number")
+    output.path.write_bytes(b"old")
+
+    result = MapPipeline(_config(tmp_path, output=output)).run()
+
+    assert output.path.read_bytes() == b"old"
+    np.testing.assert_array_equal(
+        read_map(tmp_path / "map_001.fits").image, result.image
+    )
 
 
 def test_header(tmp_path):

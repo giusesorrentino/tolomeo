@@ -20,7 +20,7 @@ Only ``map`` and ``source`` are required. Example::
       radius: 60 arcsec              # optional: half side of the square in the fit
     output:
       gain: gains/mars.yaml          # optional: the file of the gain, else only printed
-      overwrite: false
+      if_exists: error               # error | overwrite | number | timestamp
 
 Every relative path of the file is relative to the folder of the YAML file, not to the
 directory where ``tolomeo`` is launched.
@@ -35,7 +35,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..._lib.units import Arcsec, GHz, Jansky, Kelvin
-from ..._typing import SolarSystemBody
+from ..._typing import IfExists, SolarSystemBody
 from .._yaml import _required, _resolve
 
 
@@ -178,14 +178,17 @@ class GainOutputConfig(BaseModel):
     gain : :class:`~pathlib.Path`, optional
         YAML file with the gain and where it comes from, which ``tolomeo map`` can
         read. Defaults to ``None``: the gain is only printed.
-    overwrite : bool
-        Replace ``gain`` if it exists. Defaults to ``False``.
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``gain`` exists: stop before the fit, replace it, or write next
+        to it with ``_001``, ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS``
+        before the extension (:func:`~tolomeo.io.output_path`). Defaults to
+        ``"error"``.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     gain: Path | None = None
-    overwrite: bool = False
+    if_exists: IfExists = "error"
 
 
 class GainConfig(BaseModel):

@@ -1,11 +1,13 @@
 from ._beammap import read_beammap, write_beammap
 from ._gain import read_gain, write_gain
 from ._map import read_map, write_map
+from ._output import output_path
 from ._scan import read_scan
 from ._skydip import SkyDip, read_skydip
 
 __all__ = [
     "SkyDip",
+    "output_path",
     "read_beammap",
     "read_gain",
     "read_map",

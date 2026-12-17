@@ -1,13 +1,12 @@
 import logging
 import time
-from pathlib import Path
 
 import matplotlib
 import matplotlib.pyplot as plt
 
 from ..._lib.messages import _warn
 from ...calibration import antenna_temperature, skydip_responsivity
-from ...io import read_skydip, write_map
+from ...io import output_path, read_skydip, write_map
 from ...map import MapGeometry, MapResult
 from ...mapmaking import InverseNoise, estimate_inverse_noise, gls_map
 from ...mapmaking._noise import LeaveOneOutError
@@ -38,20 +37,20 @@ class MapPipeline:
         """
         Clean and map ``config.scan``, save the results and return the map.
 
-        Call it once: the cleaning is done in place on ``config.scan``. If the output
-        file exists and ``output.overwrite`` is False it stops at once, before the
-        slow part.
+        Call it once: the cleaning is done in place on ``config.scan``. If the map or
+        its image exists and ``output.if_exists`` is ``"error"`` it stops at once,
+        before the slow part.
 
         Returns
         -------
         :class:`~tolomeo.map.MapResult`
             The map that was written to ``config.output.path``.
         """
+        # before the slow part: with "error" an existing output stops the run
         out = self.config.output
-        if not out.overwrite and out.path.exists():
-            raise FileExistsError(
-                f"{out.path} already exists: set `output.overwrite: true` to replace it."
-            )
+        output_path(out.path, out.if_exists)
+        if out.plot is not None:
+            output_path(out.plot, out.if_exists)
 
         scan = self._clean(self.config.scan, self.config.geometry)
         scan = self._calibrate(scan)
@@ -296,29 +295,33 @@ class MapPipeline:
         1. Create the folder of ``config.output.path`` if it does not exist
            (``mkdir(parents=True, exist_ok=True)``).
         2. ``write_map(result, path, extra_header=header, config=config.yaml_text,
-           overwrite=config.output.overwrite)``, with ``header`` from ``_header``.
+           if_exists=config.output.if_exists)``, with ``header`` from ``_header`` and
+           ``path`` from :func:`~tolomeo.io.output_path`, so that the log names the
+           file written (free, ``write_map`` keeps it).
         3. If ``config.output.plot`` is set: ``plot_map(result)``, ``fig.savefig(...)``
+           to the file of :func:`~tolomeo.io.output_path`
            and ``plt.close(fig)`` so the figure does not stay in memory. The command
            line may run on a machine without a display: select the ``"Agg"`` backend
            (``matplotlib.use("Agg")``) before the first figure, not after.
         """
         t0 = time.perf_counter()
-        output_path = Path(self.config.output.path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        logger.info(f"[OUTPUT] Writing the map to {output_path}")
+        out = self.config.output
+        map_path = output_path(out.path, out.if_exists)
+        map_path.parent.mkdir(parents=True, exist_ok=True)
+        logger.info(f"[OUTPUT] Writing the map to {map_path}")
 
         write_map(
             result=result,
-            path=output_path,
+            path=map_path,
             extra_header=header,
             config=self.config.yaml_text,
-            overwrite=self.config.output.overwrite,
+            if_exists=out.if_exists,
         )
 
         logger.info(f"[OUTPUT] Map written in {time.perf_counter() - t0:.2f}s")
 
-        plot_path = self.config.output.plot
-        if plot_path is not None:
+        if out.plot is not None:
+            plot_path = output_path(out.plot, out.if_exists)
             plot_path.parent.mkdir(parents=True, exist_ok=True)
 
             matplotlib.use("Agg")  # no display needed; before the first figure

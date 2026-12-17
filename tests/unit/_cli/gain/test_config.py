@@ -23,7 +23,7 @@ def test_gain_config_defaults():
     assert config.frequency == 90.0
     assert config.mjd is None
     assert config.fit == FitConfig(fwhm=12.0, radius=None)
-    assert config.output == GainOutputConfig(gain=None, overwrite=False)
+    assert config.output == GainOutputConfig(gain=None, if_exists="error")
 
 
 def test_gain_config_units():
@@ -160,7 +160,7 @@ def test_gain_from_yaml_full(tmp_path):
         "  radius: 1 arcmin\n"
         "output:\n"
         "  gain: gains/mars.yaml\n"
-        "  overwrite: true\n"
+        "  if_exists: overwrite\n"
     )
 
     config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
@@ -169,7 +169,7 @@ def test_gain_from_yaml_full(tmp_path):
     assert config.mjd == 60765.9201
     assert config.fit == FitConfig(fwhm=20.0, radius=60.0)
     assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
-    assert config.output.overwrite is True
+    assert config.output.if_exists == "overwrite"
 
 
 def test_gain_from_yaml_absolute_map(tmp_path):

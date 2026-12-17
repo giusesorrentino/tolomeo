@@ -6,6 +6,8 @@ PlotCoords = Literal["offset", "world", "pixel"]
 CommonModeMethod = Literal["median", "mean", "corr"]
 ResidualNorm = Literal["plain", "preconditioned", "m_inverse"]
 Solver = Literal["cg", "minres"]
+# what to do with an output file that exists: see tolomeo.io.output_path
+IfExists = Literal["error", "overwrite", "number", "timestamp"]
 SolarSystemBody = Literal[
     "sun",
     "mercury",

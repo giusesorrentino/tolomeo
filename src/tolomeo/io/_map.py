@@ -8,8 +8,10 @@ from astropy.io import fits
 from astropy.time import Time
 
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
+from .._typing import IfExists
 from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..map import MapGeometry, MapResult
+from ._output import output_path
 
 __all__ = ["check_fits_suffix", "read_map", "write_map"]
 
@@ -28,7 +30,7 @@ def write_map(
     *,
     extra_header: dict | None = None,
     config: str | None = None,
-    overwrite: bool = False,
+    if_exists: IfExists = "error",
 ) -> None:
     """
     Write a map, its hit count and its weights to a FITS file.
@@ -69,11 +71,22 @@ def write_map(
         Text that says how the map was made, for example the YAML file of the run. It
         is stored line by line, so that the FITS file is enough to know it. Characters
         that are not ASCII are written as escape sequences (``\\xe8``).
-    overwrite : bool
-        Replace ``path`` if it exists. Defaults to ``False``.
-    """
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``path`` exists (see :func:`output_path`): raise
+        :class:`FileExistsError`, replace it, or write next to it with ``_001``,
+        ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS`` before the extension. Defaults to
+        ``"error"``.
 
-    check_fits_suffix(Path(path))
+    Raises
+    ------
+    FileExistsError
+        If ``path`` exists and ``if_exists`` is ``"error"``.
+    ValueError
+        If ``path`` does not end with a FITS suffix.
+    """
+    path = output_path(Path(path), if_exists)
+    check_fits_suffix(path)
+
     geometry = result.geometry
 
     # header shared by the image HDUs: the WCS, the source, the time and the keywords
@@ -180,7 +193,7 @@ def write_map(
         column = fits.Column(name="LINE", format=f"{width}A", array=np.array(lines))
         hdus.append(fits.BinTableHDU.from_columns([column], name="CONFIG"))
 
-    fits.HDUList(hdus).writeto(path, overwrite=overwrite)
+    fits.HDUList(hdus).writeto(path, overwrite=if_exists == "overwrite")
 
 
 def read_map(path: str | Path) -> MapResult:

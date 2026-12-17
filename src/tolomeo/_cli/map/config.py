@@ -85,7 +85,7 @@ Example::
 
     output:
       path: jupiter.fits             # FITS map (SCI) and hits (HITS)
-      overwrite: false
+      if_exists: error               # error | overwrite | number | timestamp
       header:                        # more FITS keywords. OBJECT is the SOURCE of the
         OBJECT: Jupiter              #   FITS files: set it only to replace it
       plot: jupiter.png              # optional
@@ -120,7 +120,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..._lib.messages import _warn
 from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
-from ..._typing import ResidualNorm, SolarSystemBody, Solver
+from ..._typing import IfExists, ResidualNorm, SolarSystemBody, Solver
 from ...calibration._gain import AntennaGain, _as_gain
 from ...io import read_scan
 from ...io._map import check_fits_suffix
@@ -331,8 +331,11 @@ class MapOutputConfig(BaseModel):
     ----------
     path : :class:`~pathlib.Path`
         FITS file of the map (see ``write_map`` for the accepted suffixes).
-    overwrite : bool
-        Replace ``path`` if it exists.
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``path`` or ``plot`` exists: stop before the run, replace it, or
+        write next to it with ``_001``, ``_002``, ... or with the UTC time
+        ``_YYYYmmdd-HHMMSS`` before the extension (:func:`~tolomeo.io.output_path`).
+        The map and its image are named each on its own. Defaults to ``"error"``.
     header : dict
         More FITS keywords, written to both HDUs (``extra_header`` of ``write_map``).
     plot : :class:`~pathlib.Path`, optional
@@ -348,7 +351,7 @@ class MapOutputConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: Path
-    overwrite: bool = False
+    if_exists: IfExists = "error"
     header: dict[str, str | int | float | bool] = Field(default_factory=dict)
     plot: Path | None = None
     unit: str | None = None

@@ -443,7 +443,7 @@ def test_from_yaml_sections(tmp_path):
         "  min_hits_frac: 0.2\n"
         "output:\n"
         "  path: map.fits\n"
-        "  overwrite: true\n"
+        "  if_exists: overwrite\n"
         "  header:\n"
         "    OBJECT: 3C84\n"
         "  plot: plots/map.png\n"
@@ -456,7 +456,7 @@ def test_from_yaml_sections(tmp_path):
     assert config.filtering.steps[0].deg == 2
     assert config.mapmaking.tol == 1e-5
     assert config.mapmaking.min_hits_frac == 0.2
-    assert config.output.overwrite
+    assert config.output.if_exists == "overwrite"
     assert config.output.header == {"OBJECT": "3C84"}
     assert config.output.plot == (tmp_path / "plots" / "map.png").resolve()
 
@@ -479,7 +479,7 @@ def test_from_yaml_sections(tmp_path):
             r"`scan.tods\[\].path` is missing or empty",
         ),
         (
-            MAP_YAML.replace("  path: out/map.fits\n", "  overwrite: true\n"),
+            MAP_YAML.replace("  path: out/map.fits\n", "  if_exists: overwrite\n"),
             "output.path",
         ),
         (MAP_YAML + "cleaning:\n  steps: []\n", r"now called `filtering`"),

@@ -117,6 +117,28 @@ def test_write_beammap_without_version_of_tolomeo(tmp_path, monkeypatch):
     assert "Written by tolomeo" not in path.read_text()
 
 
+def test_write_beammap_refuses_an_existing_file(tmp_path):
+    path = tmp_path / "beammap.dat"
+    path.write_text("old\n")
+
+    with pytest.raises(FileExistsError, match="beammap.dat"):
+        write_beammap(_beammap(), path)
+
+    assert path.read_text() == "old\n"
+
+
+def test_write_beammap_numbers_the_file_when_asked(tmp_path):
+    path = tmp_path / "beammap.dat"
+    path.write_text("old\n")
+
+    write_beammap(_beammap(), path, if_exists="number")
+
+    assert path.read_text() == "old\n"
+    np.testing.assert_array_equal(
+        read_beammap(tmp_path / "beammap_001.dat").channel_ids, _beammap().channel_ids
+    )
+
+
 def test_write_beammap_without_errors_and_reference(tmp_path):
     # Check that what is not known is written as zeros, and the reference not at all.
     beammap = _beammap().model_copy(

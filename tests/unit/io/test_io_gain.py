@@ -109,7 +109,7 @@ def test_write_gain_refuses_an_existing_file(tmp_path):
     path = tmp_path / "gain.yaml"
     path.write_text("old\n")
 
-    with pytest.raises(FileExistsError, match="already exists"):
+    with pytest.raises(FileExistsError, match="gain.yaml"):
         write_gain(path, GAIN)
 
     assert path.read_text() == "old\n"
@@ -119,9 +119,19 @@ def test_write_gain_overwrites_when_asked(tmp_path):
     path = tmp_path / "gain.yaml"
     path.write_text("old\n")
 
-    write_gain(path, GAIN, overwrite=True)
+    write_gain(path, GAIN, if_exists="overwrite")
 
     assert read_gain(path) == GAIN
+
+
+def test_write_gain_numbers_the_file_when_asked(tmp_path):
+    path = tmp_path / "gain.yaml"
+    path.write_text("old\n")
+
+    write_gain(path, GAIN, if_exists="number")
+
+    assert path.read_text() == "old\n"
+    assert read_gain(tmp_path / "gain_001.yaml") == GAIN
 
 
 @pytest.mark.parametrize(

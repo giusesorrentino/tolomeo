@@ -211,8 +211,20 @@ def test_run_gain_existing_file_stops_before_reading_the_map(tmp_path):
 def test_run_gain_overwrites_when_asked(tmp_path):
     output = tmp_path / "gain.yaml"
     output.write_text("old\n")
-    config = _uranus(tmp_path, output={"gain": output, "overwrite": True})
+    config = _uranus(tmp_path, output={"gain": output, "if_exists": "overwrite"})
 
     result = GainPipeline(config).run()
 
     assert read_gain(output) == result
+
+
+def test_run_gain_numbers_the_file_when_asked(tmp_path):
+    # the existing file is kept, the new one goes next to it
+    output = tmp_path / "gain.yaml"
+    output.write_text("old\n")
+    config = _uranus(tmp_path, output={"gain": output, "if_exists": "number"})
+
+    result = GainPipeline(config).run()
+
+    assert output.read_text() == "old\n"
+    assert read_gain(tmp_path / "gain_001.yaml") == result

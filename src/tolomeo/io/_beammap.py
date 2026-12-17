@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 from astropy.time import Time
 
+from .._typing import IfExists
 from ..beammap._beammap import BeamMap, ChannelFlag
+from ._output import output_path
 
 __all__ = ["read_beammap", "write_beammap"]
 
@@ -115,7 +117,9 @@ def read_beammap(path: str | Path) -> BeamMap:
     )
 
 
-def write_beammap(beammap: BeamMap, path: str | Path) -> None:
+def write_beammap(
+    beammap: BeamMap, path: str | Path, *, if_exists: IfExists = "error"
+) -> None:
     """
     Write a beammap text file, in the format of the MISTRAL ones.
 
@@ -135,8 +139,20 @@ def write_beammap(beammap: BeamMap, path: str | Path) -> None:
     beammap : :class:`~tolomeo.beammap.BeamMap`
         Beammap to write.
     path : str or :class:`~pathlib.Path`
-        File to write; an existing one is replaced.
+        File to write.
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``path`` exists (see :func:`output_path`): raise
+        :class:`FileExistsError`, replace it, or write next to it with ``_001``,
+        ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS`` before the extension. Defaults to
+        ``"error"``.
+
+    Raises
+    ------
+    FileExistsError
+        If ``path`` exists and ``if_exists`` is ``"error"``.
     """
+    path = output_path(path, if_exists)
+
     threshold = beammap.snr_threshold
     # one line per reason of the flag, from ChannelFlag: they cannot diverge
     flag_lines = [
