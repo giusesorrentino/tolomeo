@@ -16,6 +16,7 @@ from scipy.ndimage import gaussian_filter
 from scipy.optimize import brentq, least_squares
 from scipy.special import j1
 
+from .._lib.messages import _warn
 from .._lib.units import _FWHM2SIGMA, _is_temperature, _to_unit
 
 # map imports calibration (the gain): here the maps are only annotations
@@ -383,9 +384,9 @@ def _as_gain(gain: Any) -> AntennaGain | None:
 
 def _resolve_gain(
     current: AntennaGain | None, gain: Any
-) -> tuple[AntennaGain | None, float | None]:
+) -> tuple[AntennaGain | None, AntennaGain | None]:
     """
-    The gain of a conversion, and the one to store on the converted data.
+    The gain of the data before a conversion, and the one to store after it.
 
     Parameters
     ----------
@@ -399,42 +400,46 @@ def _resolve_gain(
 
     Returns
     -------
-    stored : AntennaGain or None
-        The gain to store on the converted data.
-    value : float or None
-        ``stored.value``, in ``K/Jy``, for :func:`_conversion_factor`; ``None`` if
-        no gain is known.
+    before : AntennaGain or None
+        The gain of the data: ``current``, or the new gain for data without one.
+    after : AntennaGain or None
+        The gain to store on the converted data: the new gain, or ``current`` if
+        ``gain`` is None.
 
-    Raises
-    ------
-    ValueError
-        If the data already have a gain and ``gain`` has another value: going back to
-        ``K`` with another gain would give temperatures wrong by the ratio of the two.
+    Warns
+    -----
+    RuntimeWarning
+        If the data already have a gain and ``gain`` has another value: a
+        recalibration, as of a gain found wrong (from a wrong opacity, for example).
+        The conversion goes back to :math:`T_A^*`, which does not depend on the gain,
+        with ``before`` and on with ``after`` (see
+        :func:`~tolomeo._lib.units._conversion_factor`), so the data need not be made
+        again.
     """
-    stored = current if gain is None else _as_gain(gain)
+    new = _as_gain(gain)
+    after = current if new is None else new
+    before = after if current is None else current
 
-    if (current is not None and stored is not None) and not isclose(
-        stored.value, current.value
+    if (current is not None and new is not None) and not isclose(
+        new.value, current.value
     ):
-        raise ValueError(
+        _warn(
             f"The data were converted with a gain of {current.value:.6g} K/Jy, not "
-            f"{stored.value:.6g} K/Jy: convert them with the same gain. A map "
-            "smoothed after the conversion still stores the gain at its original "
-            "resolution: remove it with `model_copy(update={'gain': None})` first."
+            f"{new.value:.6g} K/Jy: they go back to K with the first and on with the "
+            "second, which they keep.",
+            RuntimeWarning,
         )
 
-    value = stored.value if stored is not None else None
-
-    return stored, value
+    return before, after
 
 
 def _resolve_frequency(current: float | None, gain: AntennaGain | None) -> float | None:
     """
     Frequency of a conversion, and the one to store on the converted data.
 
-    A gain is used only at the frequency it was measured at, so the frequency of the
-    data and that of their gain are the same: data without a frequency take the one
-    of the gain, and a map in :math:`T_A^*` can be converted to a brightness
+    A gain is used at the frequency it was measured at, so the frequency of the data
+    and that of their gain are the same: data without a frequency take the one of
+    the gain, and a map in :math:`T_A^*` can be converted to a brightness
     temperature with the gain alone.
 
     Parameters
@@ -442,25 +447,27 @@ def _resolve_frequency(current: float | None, gain: AntennaGain | None) -> float
     current : float or None
         Frequency of the data, in GHz; None if not known.
     gain : AntennaGain or None
-        The gain of the conversion, from :func:`_resolve_gain`.
+        The gain of the conversion, the ``after`` of :func:`_resolve_gain`.
 
     Returns
     -------
     float or None
         ``current`` if known, else the ``frequency`` of ``gain``, else None.
 
-    Raises
-    ------
-    ValueError
-        If both are known and differ: the gain was measured in another band.
+    Warns
+    -----
+    RuntimeWarning
+        If both are known and differ: the gain was measured in another band, and its
+        value is not the one of the band of the data. The data keep their frequency.
     """
     other = None if gain is None else gain.frequency
     if current is None:
         return other
     if other is not None and not isclose(current, other):
-        raise ValueError(
+        _warn(
             f"The data are at {current:g} GHz, but the gain was measured at {other:g} "
-            "GHz: use a gain of the same band."
+            "GHz: the gain of another band is used, and the data keep their frequency.",
+            RuntimeWarning,
         )
     return current
 

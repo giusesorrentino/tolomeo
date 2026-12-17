@@ -223,6 +223,11 @@ class Scan(BaseModel):
         ------
         ValueError
             As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
+
+        Warns
+        -----
+        RuntimeWarning
+            As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
         """
         tod = self.tod.to(unit, gain=gain, temperature_type=temperature_type)
         return self.model_copy(update={"tod": tod})

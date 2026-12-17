@@ -369,6 +369,7 @@ def _conversion_factor(
     target: str | u.UnitBase,
     *,
     gain: AntennaGain | None = None,
+    target_gain: AntennaGain | None = None,
     temperature_type: TemperatureType | None = None,
     target_type: TemperatureType | None = None,
     frequency: float | None = None,
@@ -398,6 +399,12 @@ def _conversion_factor(
       kinds (``K``, ``Jy/beam``, ``Jy/sr``, ``Jy/pix``), the brackets the factors
       of the prefixes alone and :math:`F(\kappa)` the flux density per beam of one
       :math:`b` (:func:`_per_beam_factor`).
+    * With a ``target_gain`` other than ``gain``, a recalibration, the conversion goes
+      through ``K`` on the :math:`T_A^*` scale, which does not depend on the gain:
+      from ``unit`` to ``K`` with ``gain``, from ``K`` to ``target`` with
+      ``target_gain``. For a flux density per beam it is :math:`D' = D\,G/G'`, with
+      :math:`G` and :math:`G'` the two gains; data in ``K`` do not depend on
+      ``gain``.
 
     Parameters
     ----------
@@ -406,8 +413,12 @@ def _conversion_factor(
     target : str or :class:`~astropy.units.UnitBase`
         The new unit. A string is read as a FITS unit string.
     gain : AntennaGain or None, optional
-        The antenna gain, for :func:`_per_beam_factor`: required when the conversion
-        goes through ``Jy/beam``. Defaults to ``None``.
+        The antenna gain of the data, the one they were converted with, for
+        :func:`_per_beam_factor`: required when the conversion goes through
+        ``Jy/beam``. Defaults to ``None``.
+    target_gain : AntennaGain or None, optional
+        The antenna gain of the target, when the data change gain. Defaults to
+        ``None``: ``gain``.
     temperature_type : {"antenna", "brightness", "cmb"} or None, optional
         Scale of ``unit`` when it is a temperature. None is ``"antenna"``, the
         :math:`T_A^*` of the calibration on the skydips. Defaults to ``None``.
@@ -458,6 +469,30 @@ def _conversion_factor(
     # and refuses what does not convert ("K" to "Jy", without an area)
     source_kind = _unit_kind(source, temperature_type)
     new_kind = _unit_kind(new, target_type)
+
+    # a recalibration: through T_A*, which does not depend on the gain, with the gain
+    # of the data from them and the new one to the target
+    recalibration = target_gain is not None and target_gain != gain
+    if recalibration and source_kind is not None and new_kind is not None:
+        to_kelvin, _ = _conversion_factor(
+            unit,
+            "K",
+            gain=gain,
+            temperature_type=temperature_type,
+            target_type="antenna",
+            frequency=frequency,
+            pixel_area=pixel_area,
+        )
+        from_kelvin, new_unit = _conversion_factor(
+            "K",
+            target,
+            gain=target_gain,
+            temperature_type="antenna",
+            target_type=target_type,
+            frequency=frequency,
+            pixel_area=pixel_area,
+        )
+        return to_kelvin * from_kelvin, new_unit
     if source_kind is None or new_kind is None or source_kind == new_kind:
         return float(source.to(new)), new.to_string("fits")
 

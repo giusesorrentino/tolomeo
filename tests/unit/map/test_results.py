@@ -244,11 +244,35 @@ def test_map_result_to_back_to_kelvin_with_the_stored_gain():
     np.testing.assert_allclose(back.weights, result.weights, rtol=1e-12)
 
 
-def test_map_result_to_another_gain_raises():
-    converted = _map_result(unit="K").to("Jy/beam", gain=0.5)
+def test_map_result_to_another_gain_recalibrates():
+    # A gain found wrong, corrected without making the map again: back to K with the
+    # gain of the map, on with the new one. The weights follow the image.
+    result = _map_result(image=np.ones(SHAPE), unit="K")
+    converted = result.to("Jy/beam", gain=0.5)
 
-    with pytest.raises(ValueError, match="converted with a gain of 0.5 K/Jy"):
-        converted.to("K", gain=0.6)
+    with pytest.warns(RuntimeWarning, match="converted with a gain of 0.5 K/Jy"):
+        corrected = converted.to("Jy/beam", gain=0.25)
+    with pytest.warns(RuntimeWarning, match="converted with a gain of 0.5 K/Jy"):
+        back = converted.to("K", gain=0.6)
+
+    np.testing.assert_allclose(corrected.image, 4.0, rtol=1e-12)
+    np.testing.assert_allclose(corrected.weights, result.weights / 16, rtol=1e-12)
+    assert corrected.gain.value == 0.25
+    np.testing.assert_allclose(back.image, 1.0, rtol=1e-12)
+
+
+def test_map_result_to_the_effective_gain_of_a_smoothed_map():
+    # A map in Jy/beam smoothed to a beam twice as large: the effective gain is half,
+    # and the flux per beam doubles, D Omega_1 / Omega_0.
+    gain = AntennaGain(value=0.06, beam=round_beam(379.0))
+    effective = AntennaGain(value=0.03, beam=round_beam(758.0))
+    smoothed = _map_result(image=np.ones(SHAPE), unit="Jy/beam", gain=gain)
+
+    with pytest.warns(RuntimeWarning, match="converted with a gain of 0.06 K/Jy"):
+        converted = smoothed.to("Jy/beam", gain=effective)
+
+    np.testing.assert_allclose(converted.image, 2.0, rtol=1e-12)
+    assert converted.gain == effective
 
 
 # -----------------------------------------------------------------------------

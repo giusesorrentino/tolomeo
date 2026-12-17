@@ -174,9 +174,15 @@ class MapResult(BaseModel):
             ``temperature_type`` is given for a unit that is not a temperature, if
             the conversion goes through ``Jy/beam`` without a positive ``gain`` (and,
             for the brightness temperature, without its ``beam`` or a
-            ``frequency``), if this map already has a ``gain`` and ``gain`` has
-            another value (see Notes), or if the map and the gain have different
-            frequencies.
+            ``frequency``).
+
+        Warns
+        -----
+        RuntimeWarning
+            If this map already has a ``gain`` and ``gain`` has another value: it
+            goes back to :math:`T_A^*` with the first and on with the second (see
+            Notes and :func:`~tolomeo.calibration._gain._resolve_gain`). If the map
+            and the gain have different frequencies: the map keeps its own.
 
         Notes
         -----
@@ -214,19 +220,24 @@ class MapResult(BaseModel):
         resolution, :math:`G\,\Omega_0 / \Omega_1`, with :math:`\Omega_0` and
         :math:`\Omega_1` the solid angles of the beam before and after the smoothing:
         the smoothing keeps the flux and spreads it over the larger beam. Such a map
-        still stores the gain at its original resolution: remove it with
-        ``model_copy(update={"gain": None})`` before converting it with the
-        effective gain.
+        still stores the gain at its original resolution, so the effective gain is a
+        new gain: the conversion warns, and goes back to :math:`T_A^*` with the stored
+        gain and on with the effective one. That is right also for a map already in
+        ``Jy/beam``, which becomes :math:`D\,\Omega_1 / \Omega_0`. A map in ``K``
+        can drop the stored gain first, with ``model_copy(update={"gain": None})``,
+        to convert without the warning; a map in ``Jy/beam`` cannot, as it needs the
+        stored gain to go back.
         """
-        stored, _ = _resolve_gain(current=self.gain, gain=gain)
-        frequency = _resolve_frequency(self.frequency, stored)
+        before, after = _resolve_gain(current=self.gain, gain=gain)
+        frequency = _resolve_frequency(self.frequency, after)
         target_type = _target_temperature_type(
             unit, temperature_type, self.temperature_type
         )
         factor, unit = _conversion_factor(
             self.unit,
             unit,
-            gain=stored,
+            gain=before,
+            target_gain=after,
             temperature_type=self.temperature_type,
             target_type=target_type,
             frequency=frequency,
@@ -240,7 +251,7 @@ class MapResult(BaseModel):
                 "image": factor * self.image,
                 "weights": weights,
                 "unit": unit,
-                "gain": stored,
+                "gain": after,
                 "frequency": frequency,
                 "temperature_type": target_type,
             }

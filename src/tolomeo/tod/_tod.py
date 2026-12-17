@@ -244,19 +244,26 @@ class TimeOrderedData(BaseModel):
             and ``K``), if ``temperature_type`` is given for a unit that is not a
             temperature, if the conversion goes through ``Jy/beam`` without a
             positive ``gain`` (and, for the brightness temperature, without its
-            ``beam`` or a ``frequency``), if this TOD already has a ``gain``
-            and ``gain`` has another value, or if the TOD and the gain have
-            different frequencies.
+            ``beam`` or a ``frequency``).
+
+        Warns
+        -----
+        RuntimeWarning
+            If this TOD already has a ``gain`` and ``gain`` has another value: it
+            goes back to :math:`T_A^*` with the first and on with the second (see
+            :func:`~tolomeo.calibration._gain._resolve_gain`). If the TOD and the
+            gain have different frequencies: the TOD keeps its own.
         """
-        stored, _ = _resolve_gain(self.gain, gain)
-        frequency = _resolve_frequency(self.frequency, stored)
+        before, after = _resolve_gain(self.gain, gain)
+        frequency = _resolve_frequency(self.frequency, after)
         target_type = _target_temperature_type(
             unit, temperature_type, self.temperature_type
         )
         factor, unit = _conversion_factor(
             self.unit,
             unit,
-            gain=stored,
+            gain=before,
+            target_gain=after,
             temperature_type=self.temperature_type,
             target_type=target_type,
             frequency=frequency,
@@ -266,7 +273,7 @@ class TimeOrderedData(BaseModel):
             update={
                 "signal": factor * self.signal,
                 "unit": unit,
-                "gain": stored,
+                "gain": after,
                 "frequency": frequency,
                 "temperature_type": target_type,
             }

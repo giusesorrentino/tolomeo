@@ -504,6 +504,37 @@ def test_conversion_factor_within_an_area_needs_no_gain():
     assert fits == "Jy arcsec-2"
 
 
+@pytest.mark.parametrize(
+    "unit, target, expected",
+    [
+        ("Jy/beam", "K", 0.5),  # back to K with the gain of the data alone
+        ("K", "Jy/beam", 4.0),  # data in K do not depend on their gain
+        ("Jy/beam", "mJy/beam", 2000.0),  # D G / G'
+        ("K", "mK", 1000.0),
+    ],
+)
+def test_conversion_factor_recalibration(unit, target, expected):
+    # Through K on the scale of the skydips: from the data with the gain of 0.5 K/Jy,
+    # to the target with the new one of 0.25 K/Jy.
+    factor, _ = _conversion_factor(
+        unit,
+        target,
+        gain=AntennaGain(value=0.5),
+        target_gain=AntennaGain(value=0.25),
+    )
+
+    assert factor == pytest.approx(expected, rel=1e-12)
+
+
+def test_conversion_factor_same_target_gain_is_no_recalibration():
+    # The same gain as target: as without it, Jy/beam to mJy/beam is a prefix.
+    gain = AntennaGain(value=0.5)
+
+    factor, _ = _conversion_factor("Jy/beam", "mJy/beam", gain=gain, target_gain=gain)
+
+    assert factor == pytest.approx(1000.0, rel=1e-12)
+
+
 def test_conversion_factor_pixel_without_pixel_area_raises():
     with pytest.raises(ValueError, match=r"only a map has pixels"):
         _between("K", "Jy/pixel")

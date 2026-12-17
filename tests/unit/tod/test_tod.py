@@ -168,13 +168,30 @@ def test_tod_to_back_to_kelvin_with_the_stored_gain():
     assert back.unit == "K"
 
 
-def test_tod_to_another_gain_raises():
-    # The same gain is accepted, another one would give wrong temperatures.
+def test_tod_to_another_gain_recalibrates():
+    # The same gain is accepted without a warning. Another one warns, and the TOD
+    # goes back to K with the gain it was converted with: the temperatures do not
+    # change, and the new gain is stored for the next conversion.
+    tod = _tod_in("K")
+    converted = tod.to("Jy/beam", gain=0.5)
+    converted.to("K", gain="500 mK/Jy")
+
+    with pytest.warns(RuntimeWarning, match="converted with a gain of 0.5 K/Jy"):
+        back = converted.to("K", gain=0.6)
+
+    np.testing.assert_allclose(back.signal, tod.signal, rtol=1e-12)
+    assert back.gain == AntennaGain(value=0.6)
+
+
+def test_tod_to_another_gain_in_jy_per_beam():
+    # A gain found wrong, corrected on data in Jy/beam: D G / G'.
     converted = _tod_in("K").to("Jy/beam", gain=0.5)
 
-    converted.to("K", gain="500 mK/Jy")
-    with pytest.raises(ValueError, match="converted with a gain of 0.5 K/Jy"):
-        converted.to("K", gain=0.6)
+    with pytest.warns(RuntimeWarning, match="converted with a gain of 0.5 K/Jy"):
+        corrected = converted.to("Jy/beam", gain=0.25)
+
+    np.testing.assert_allclose(corrected.signal, 2 * converted.signal, rtol=1e-12)
+    assert corrected.gain.value == 0.25
 
 
 # -----------------------------------------------------------------------------
@@ -244,10 +261,14 @@ def test_tod_to_brightness_with_the_frequency_of_the_gain():
     assert converted.frequency == 90.0
 
 
-def test_tod_to_with_a_gain_of_another_band_raises():
+def test_tod_to_with_a_gain_of_another_band_warns():
+    # The gain of another band is used, and the TOD keeps its frequency.
     gain = GAIN_15DEC.model_copy(update={"frequency": 90.0})
-    with pytest.raises(ValueError, match=r"gain of the same band"):
-        _tod_in_antenna(frequency=150.0).to("mJy/beam", gain=gain)
+
+    with pytest.warns(RuntimeWarning, match=r"gain of another band"):
+        converted = _tod_in_antenna(frequency=150.0).to("mJy/beam", gain=gain)
+
+    assert converted.frequency == 150.0
 
 
 def test_tod_to_cmb_in_upper_case():

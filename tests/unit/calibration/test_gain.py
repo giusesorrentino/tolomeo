@@ -422,38 +422,48 @@ def test_resolve_gain_without_any_gain():
 
 
 def test_resolve_gain_keeps_the_stored_gain():
-    # A conversion without a gain keeps the gain of the data, and uses its value.
+    # A conversion without a gain keeps the gain of the data, before and after.
     current = AntennaGain(value=0.5, source=Calibrator(name="MARS"))
 
-    stored, value = _resolve_gain(current, None)
+    before, after = _resolve_gain(current, None)
 
-    assert stored is current
-    assert value == 0.5
+    assert before is current
+    assert after is current
 
 
 def test_resolve_gain_new_gain():
-    # The gain of antenna_gain is stored as it is, with its source and its fit.
+    # Data without a gain: the gain of antenna_gain is the one of the conversion,
+    # stored as it is, with its source and its fit.
     gain = _antenna_gain()
 
-    stored, value = _resolve_gain(None, gain)
+    before, after = _resolve_gain(None, gain)
 
-    assert stored is gain
-    assert value == 0.028
+    assert before is gain
+    assert after is gain
 
 
 def test_resolve_gain_same_value_is_accepted():
-    # The same gain in another unit is the same gain.
-    stored, value = _resolve_gain(AntennaGain(value=0.5), "500 mK/Jy")
+    # The same gain in another unit is the same gain: no warning (an error in the
+    # tests).
+    current = AntennaGain(value=0.5)
 
-    assert stored.value == pytest.approx(0.5, rel=1e-12)
-    assert value == pytest.approx(0.5, rel=1e-12)
+    before, after = _resolve_gain(current, "500 mK/Jy")
+
+    assert before is current
+    assert after.value == pytest.approx(0.5, rel=1e-12)
 
 
-def test_resolve_gain_another_value_raises():
-    with pytest.raises(
-        ValueError, match=r"converted with a gain of 0\.5 K/Jy, not 0\.6"
+def test_resolve_gain_another_value_warns():
+    # A recalibration: the data go back with the gain they have, on with the new one.
+    current = AntennaGain(value=0.5)
+
+    with pytest.warns(
+        RuntimeWarning, match=r"converted with a gain of 0\.5 K/Jy, not 0\.6"
     ):
-        _resolve_gain(AntennaGain(value=0.5), 0.6)
+        before, after = _resolve_gain(current, 0.6)
+
+    assert before is current
+    assert after == AntennaGain(value=0.6)
 
 
 # -----------------------------------------------------------------------------
@@ -475,10 +485,16 @@ def test_resolve_frequency(current, gain, expected):
     assert _resolve_frequency(current, gain) == expected
 
 
-def test_resolve_frequency_of_another_band_raises():
-    # A gain of another band would give a wrong flux density.
-    with pytest.raises(ValueError, match=r"150 GHz, but the gain was measured at 90"):
-        _resolve_frequency(150.0, AntennaGain(value=0.03, frequency=90.0))
+def test_resolve_frequency_of_another_band_warns():
+    # A gain of another band is not the one of the data: they keep their frequency.
+    gain = AntennaGain(value=0.03, frequency=90.0)
+
+    with pytest.warns(
+        RuntimeWarning, match=r"150 GHz, but the gain was measured at 90"
+    ):
+        frequency = _resolve_frequency(150.0, gain)
+
+    assert frequency == 150.0
 
 
 # -----------------------------------------------------------------------------
