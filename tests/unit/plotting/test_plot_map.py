@@ -7,6 +7,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
 
 from tests.common import DEC0, RA0
+from tolomeo.calibration import Beam
 from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
 from tolomeo.plotting import plot_map
 
@@ -346,6 +347,33 @@ def test_plot_map_elliptical_beam_offset_coords():
     x_lim, y_lim = fig.axes[0].get_xlim(), fig.axes[0].get_ylim()
     assert x_lim[0] < x0 < (x_lim[0] + x_lim[1]) / 2
     assert y_lim[0] < y0 < (y_lim[0] + y_lim[1]) / 2
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("halo_height", [0.0, 0.2])
+def test_plot_map_beam_of_a_gain(halo_height):
+    # A Beam is drawn at the half maximum of the whole beam, wider than its core
+    # with a halo, with the angle of the core.
+    beam = Beam(
+        fwhm_major=18.0,
+        fwhm_minor=10.0,
+        angle=-34.0,
+        halo_height=halo_height,
+        halo_fwhm=40.0,
+    )
+    major, minor = beam.effective_fwhm
+
+    fig = plot_map(_map_result(), beam=beam)
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.width == pytest.approx(major / 60)
+    assert ellipse.height == pytest.approx(minor / 60)
+    assert ellipse.angle == pytest.approx(-34.0)
+    if halo_height == 0:
+        assert major == pytest.approx(18.0, rel=1e-12)
+    else:
+        assert major > 18.0
 
     plt.close(fig)
 

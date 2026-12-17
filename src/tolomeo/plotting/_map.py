@@ -13,6 +13,7 @@ from matplotlib.patches import Ellipse
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from .._typing import PlotCoords, TemperatureType
+from ..calibration._gain import Beam
 from ..map import BinnedMapResult, MapResult
 
 __all__ = ["plot_map"]
@@ -111,7 +112,7 @@ def plot_map(
     ylim: tuple[float, float] | None = None,
     crop: bool = True,
     contour: bool = False,
-    beam: float | tuple[float, float, float] | None = None,
+    beam: float | tuple[float, float, float] | Beam | None = None,
     beam_color: str = "yellow",
 ) -> Figure:
     """
@@ -169,17 +170,18 @@ def plot_map(
     contour : bool, optional
         Draw contours at 10, 30, 50, 70 and 90 percent of the peak of the pixels
         shown; none if the peak is not positive. Defaults to ``False``.
-    beam : float, tuple of 3 float or None, optional
+    beam : float, tuple of 3 float, Beam or None, optional
         Beam to draw, as a hatched ellipse at its half maximum, in the lower left
         corner of the limits of the figure (it does not follow limits changed
         afterwards). A number is the FWHM of a round beam, in arcsec; a tuple is
         ``(fwhm_major, fwhm_minor, angle)``, in arcsec and degrees, with the angle of
-        the major axis from the x axis of the map towards the y axis: the
-        ``fwhm_major``, ``fwhm_minor`` and ``angle`` of the ``beam`` of an
+        the major axis from the x axis of the map towards the y axis. A
+        :class:`~tolomeo.calibration.Beam`, the ``beam`` of an
         :class:`~tolomeo.calibration.AntennaGain` (for example the one of a gain
-        file, from :func:`~tolomeo.io.read_gain`). With a halo the FWHM of the core is
-        narrower than the half maximum of the whole beam: give the latter for the
-        resolution. Defaults to ``None``: no beam.
+        file, from :func:`~tolomeo.io.read_gain`), is drawn at the half maximum of the
+        whole beam, halo included (its ``effective_fwhm``), with the angle of its
+        core: with a halo the core alone is narrower than the resolution. Defaults to
+        ``None``: no beam.
     beam_color : str, optional
         Colour of the beam, any colour of matplotlib: one that stands out on the
         colour of zero in ``cmap``, where the beam is drawn. Defaults to
@@ -355,6 +357,8 @@ def plot_map(
             ax.set_ylim(ylim)
 
         if beam is not None:
+            if isinstance(beam, Beam):  # the whole beam, at its half maximum
+                beam = (*beam.effective_fwhm, beam.angle)
             if isinstance(beam, (int, float)):
                 beam = (beam, beam, 0.0)
 
