@@ -4,8 +4,7 @@ import yaml
 from tests.common import write_calibrator_map
 from tolomeo._cli.gain.config import GainConfig
 from tolomeo._cli.gain.pipeline import GainPipeline
-from tolomeo.calibration import BeamInfo, planet_flux
-from tolomeo.calibration._gain import _gain_info
+from tolomeo.calibration import planet_flux
 from tolomeo.io import read_gain
 
 MJD = 60600.9
@@ -27,10 +26,10 @@ def test_run_gain_of_a_planet_with_the_mjd_of_the_map(tmp_path):
 
     result = GainPipeline(config).run()
 
-    assert abs(result.gain - GAIN) < 4 * result.gain_error
+    assert abs(result.value - GAIN) < 4 * result.stat_error
     assert result.mjd == MJD
-    assert result.source_name == "uranus"
-    assert result.diameter == pytest.approx(diameter)
+    assert result.source.name == "uranus"
+    assert result.source.diameter == pytest.approx(diameter)
 
 
 def test_run_gain_mjd_of_the_yaml_replaces_the_one_of_the_map(tmp_path):
@@ -41,7 +40,7 @@ def test_run_gain_mjd_of_the_yaml_replaces_the_one_of_the_map(tmp_path):
     result = GainPipeline(config).run()
 
     assert result.mjd == MJD
-    assert abs(result.gain - GAIN) < 4 * result.gain_error
+    assert abs(result.value - GAIN) < 4 * result.stat_error
 
 
 def test_run_gain_of_a_planet_without_mjd_raises(tmp_path):
@@ -68,17 +67,17 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
 
     result = GainPipeline(config).run()
 
-    assert abs(result.gain - GAIN) < 4 * result.gain_error
-    assert result.diameter == (0.0 if diameter is None else diameter)
-    assert result.flux == flux
+    assert abs(result.value - GAIN) < 4 * result.stat_error
+    assert result.source.diameter == (0.0 if diameter is None else diameter)
+    assert result.source.flux == flux
     assert result.frequency == 90.0  # the frequency of the YAML file, by default
-    assert result.t_b is None  # no planet, no temperature
-    assert result.source_name == "SRC"  # the name of the YAML file, not OBJECT
+    assert result.source.t_b is None  # no planet, no temperature
+    assert result.source.name == "SRC"  # the name of the YAML file, not OBJECT
 
 
 def test_run_gain_of_a_source_with_the_error_of_its_flux(tmp_path):
     # The error of the flux density of the YAML file is the error of the model of the
-    # gain, in the gain file; the source block of the provenance keeps it.
+    # gain, in the gain file; the source of the gain keeps it.
     flux, flux_error = 50.0, 1.5
     path = _calibrator_fits(tmp_path / "source.fits", GAIN * flux, 0.0, mjd=None)
     output = tmp_path / "gain.yaml"
@@ -87,9 +86,9 @@ def test_run_gain_of_a_source_with_the_error_of_its_flux(tmp_path):
 
     result = GainPipeline(config).run()
 
-    assert result.gain_model_error == pytest.approx(result.gain * flux_error / flux)
-    assert read_gain(output).model_error == pytest.approx(result.gain_model_error)
-    assert _provenance(output)["source"]["flux_error"] == flux_error
+    assert result.model_error == pytest.approx(result.value * flux_error / flux)
+    assert read_gain(output).model_error == pytest.approx(result.model_error)
+    assert read_gain(output).source.flux_error == flux_error
 
 
 def test_run_gain_of_a_source_of_known_flux_takes_the_mjd_of_the_map(tmp_path):
@@ -130,35 +129,21 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
 
     gain = read_gain(output)
     provenance = _provenance(output)
-    assert gain == _gain_info(result)
+    # the whole gain: its value and errors, the beam, the source and the fit
+    assert gain == result
     assert gain.mean_elevation == 45.0  # MEANEL of the map of the calibrator
-    assert provenance["map"] == str(config.map)
-    assert provenance["source"] == {"body": "uranus"}
-    # the frequency and the MJD of the map go with the gain, only once
+    # the frequency and the MJD of the map go with the gain
     assert gain.frequency == 90.0
     assert gain.mjd == MJD
-    assert not {"frequency", "mjd"} & set(provenance)
-    # what was used, not what the YAML file says: the flux density and the
-    # diameter of the ephemeris, and the results of the fit
-    assert provenance["flux"] == result.flux
-    assert provenance["diameter"] == result.diameter
-    assert provenance["t_b"] == result.t_b
-    assert result.t_b is not None
-    # the beam goes with the gain, the quality of the fit in the provenance
-    assert gain.beam == BeamInfo(
-        fwhm_major=result.fwhm_major,
-        fwhm_minor=result.fwhm_minor,
-        angle=result.angle,
-        halo_height=result.halo_height,
-        halo_fwhm=result.halo_fwhm,
-    )
-    assert provenance["fit"] == {
-        "dilution": result.dilution,
-        "x0": result.x0,
-        "y0": result.y0,
-        "chi2_red": result.chi2_red,
-        "n_pixels": result.n_pixels,
-    }
+    # what was used, not what the YAML file says: the flux density, the diameter and
+    # the temperature of the ephemeris and of the model
+    assert gain.source.name == "uranus"
+    assert gain.source.flux is not None
+    assert gain.source.t_b is not None
+    assert gain.fit is not None
+    # the provenance holds only what the gain does not: the map (and the version)
+    assert provenance["map"] == str(config.map)
+    assert set(provenance) <= {"map", "tolomeo"}
 
 
 def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
@@ -219,4 +204,4 @@ def test_run_gain_overwrites_when_asked(tmp_path):
 
     result = GainPipeline(config).run()
 
-    assert read_gain(output) == _gain_info(result)
+    assert read_gain(output) == result

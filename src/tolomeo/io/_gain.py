@@ -5,14 +5,14 @@ from typing import Any
 
 import yaml
 
-from ..calibration._gain import GainInfo
+from ..calibration._gain import AntennaGain
 
 __all__ = ["read_gain", "write_gain"]
 
 
 def write_gain(
     path: str | Path,
-    gain: GainInfo,
+    gain: AntennaGain,
     provenance: dict[str, Any] | None = None,
     *,
     overwrite: bool = False,
@@ -23,19 +23,18 @@ def write_gain(
     The file has two blocks:
 
     * ``gain``: the fields of ``gain`` that are known (``value``, ``stat_error``,
-      ``model_error``, ``calibrator``, ``mjd``, ``beam``, ...), read back by
-      :func:`read_gain` as a :class:`~tolomeo.calibration.GainInfo`;
-    * ``provenance``: where the gain comes from, for example the map, the quality of
-      the fit and the calibration of the map, for the people who read the file:
-      :func:`read_gain` does not read it. Only if ``provenance`` is given.
+      ``model_error``, ``mjd``, ``beam``, ``source``, ``fit``, ...), read back by
+      :func:`read_gain` as an :class:`~tolomeo.calibration.AntennaGain`;
+    * ``provenance``: where the gain comes from, for example the map and its
+      calibration, for the people who read the file: :func:`read_gain` does not
+      read it. Only if ``provenance`` is given.
 
     Parameters
     ----------
     path : str or :class:`~pathlib.Path`
         The YAML file.
-    gain : :class:`~tolomeo.calibration.GainInfo`
-        The gain. An :class:`~tolomeo.calibration.AntennaGain` must be converted
-        first, with ``_gain_info`` of ``tolomeo.calibration._gain``.
+    gain : :class:`~tolomeo.calibration.AntennaGain`
+        The gain, as :func:`~tolomeo.calibration.antenna_gain` gives it.
     provenance : dict, optional
         Where the gain comes from, written as it is. Its values must be plain Python
         values (str, int, float, bool, None, and lists and dicts of them): YAML cannot
@@ -63,7 +62,7 @@ def write_gain(
         yaml.safe_dump(data, yaml_file, sort_keys=False)
 
 
-def read_gain(path: str | Path) -> GainInfo:
+def read_gain(path: str | Path) -> AntennaGain:
     """
     Read a YAML file written by :func:`write_gain`.
 
@@ -74,8 +73,9 @@ def read_gain(path: str | Path) -> GainInfo:
 
     Returns
     -------
-    :class:`~tolomeo.calibration.GainInfo`
-        The ``gain`` block, with the beam of the calibrator if the file has it. The
+    :class:`~tolomeo.calibration.AntennaGain`
+        The ``gain`` block, with the beam, the source and the fit if the file has
+        them. The
         ``provenance`` block, for the people who read the file, is not read.
 
     Raises
@@ -84,7 +84,7 @@ def read_gain(path: str | Path) -> GainInfo:
         If ``path`` does not exist.
     ValueError
         If the file has no ``gain`` block, or if the block is not a valid
-        :class:`~tolomeo.calibration.GainInfo` (an unknown key, a gain that is not
+        :class:`~tolomeo.calibration.AntennaGain` (an unknown key, a gain that is not
         positive): a :class:`~pydantic.ValidationError` is a ``ValueError``.
     """
     path = Path(path).expanduser().resolve()
@@ -99,6 +99,6 @@ def read_gain(path: str | Path) -> GainInfo:
                 "write_gain)."
             )
 
-        gain = GainInfo(**data["gain"])
+        gain = AntennaGain(**data["gain"])
 
     return gain

@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import astropy.units as u
 import numpy as np
@@ -20,14 +20,11 @@ from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_gaps, rfft_variances
 from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
-from ..calibration._gain import GainInfo
+from ..calibration._gain import AntennaGain
 from ..coordinates import Pointing
 from ..coordinates._ephemeris import body_ephemeris
 from ..coordinates._transforms import radec2xy, xy2radec
 from ._tod import _JUMP_FACTOR, TimeOrderedData
-
-if TYPE_CHECKING:
-    from ..calibration import AntennaGain
 
 __all__ = ["Scan", "ScanSpec"]
 
@@ -187,7 +184,7 @@ class Scan(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
+        gain: float | str | u.Quantity | AntennaGain | None = None,
         temperature_type: TemperatureType | None = None,
     ) -> Scan:
         r"""
@@ -206,7 +203,7 @@ class Scan(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"`` or ``"mJy/beam"``. A string is read as a
             FITS unit string.
-        gain : float, str, Quantity, AntennaGain or GainInfo, optional
+        gain : float, str, Quantity or AntennaGain, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
             temperature and a flux density per beam, as in
             :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`; the copy

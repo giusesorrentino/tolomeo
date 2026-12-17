@@ -3,7 +3,7 @@ from itertools import pairwise
 import numpy as np
 from astropy.io import fits
 
-from tolomeo.calibration import BeamInfo
+from tolomeo.calibration import Beam
 from tolomeo.calibration._gain import _model_map
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
@@ -113,7 +113,7 @@ def round_beam(area):
     FWHM of :math:`\\Omega = \\pi\\,\\mathrm{FWHM}^2 / (4 \\ln 2)`.
     """
     fwhm = np.sqrt(4 * np.log(2) * area / np.pi)
-    return BeamInfo(fwhm_major=fwhm, fwhm_minor=fwhm)
+    return Beam(fwhm_major=fwhm, fwhm_minor=fwhm)
 
 
 def make_scan(

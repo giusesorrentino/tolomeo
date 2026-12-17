@@ -175,10 +175,9 @@ def plot_map(
         afterwards). A number is the FWHM of a round beam, in arcsec; a tuple is
         ``(fwhm_major, fwhm_minor, angle)``, in arcsec and degrees, with the angle of
         the major axis from the x axis of the map towards the y axis: the
-        ``fwhm_major``, ``fwhm_minor`` and ``angle`` of
-        :class:`~tolomeo.calibration.AntennaGain`, or of the ``beam`` of a
-        :class:`~tolomeo.calibration.GainInfo` (for example the one of a gain file,
-        from :func:`~tolomeo.io.read_gain`). With a halo the FWHM of the core is
+        ``fwhm_major``, ``fwhm_minor`` and ``angle`` of the ``beam`` of an
+        :class:`~tolomeo.calibration.AntennaGain` (for example the one of a gain
+        file, from :func:`~tolomeo.io.read_gain`). With a halo the FWHM of the core is
         narrower than the half maximum of the whole beam: give the latter for the
         resolution. Defaults to ``None``: no beam.
     beam_color : str, optional

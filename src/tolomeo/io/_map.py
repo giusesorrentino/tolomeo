@@ -8,7 +8,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
-from ..calibration._gain import BeamInfo, GainInfo
+from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..map import MapGeometry, MapResult
 
 __all__ = ["check_fits_suffix", "read_map", "write_map"]
@@ -122,8 +122,8 @@ def write_map(
                 gain.model_error,
                 "[K/Jy] Error of GAIN from the calibrator model",
             )
-        if gain.calibrator is not None:
-            hdr["GAINCAL"] = (gain.calibrator, "Source GAIN was measured on")
+        if gain.source is not None and gain.source.name is not None:
+            hdr["GAINCAL"] = (gain.source.name, "Source GAIN was measured on")
         if gain.mjd is not None:
             hdr["GAINMJD"] = (gain.mjd, "MJD of the calibrator of GAIN")
         if gain.mean_elevation is not None:
@@ -264,7 +264,7 @@ def read_map(path: str | Path) -> MapResult:
         if header.get("GAIN") is not None:
             beam = None
             if "BMAJ" in header:
-                beam = BeamInfo(
+                beam = Beam(
                     fwhm_major=header.get("BMAJ") * _ARCSEC_PER_DEG,
                     fwhm_minor=header.get("BMIN") * _ARCSEC_PER_DEG,
                     angle=header.get("BPA") % 180 - 90,
@@ -272,14 +272,19 @@ def read_map(path: str | Path) -> MapResult:
                     halo_fwhm=header.get("HALOFWHM", 0) * _ARCSEC_PER_DEG,
                 )
 
-            gain = GainInfo(
+            # of the calibrator the header has only the name
+            source = None
+            if header.get("GAINCAL") is not None:
+                source = Calibrator(name=header.get("GAINCAL"))
+
+            gain = AntennaGain(
                 value=header.get("GAIN"),
                 stat_error=header.get("GAINSTAT"),
                 model_error=header.get("GAINMODL"),
-                calibrator=header.get("GAINCAL"),
                 mjd=header.get("GAINMJD"),
                 mean_elevation=header.get("GAINEL"),
                 beam=beam,
+                source=source,
             )
 
         unit = header.get("BUNIT")

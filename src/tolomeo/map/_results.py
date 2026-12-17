@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Self
+from typing import Any, Self
 
 import astropy.units as u
 import numpy as np
@@ -9,11 +9,8 @@ from pydantic import BaseModel, ConfigDict
 
 from .._lib.units import _conversion_factor, _target_temperature_type
 from .._typing import Solver, TemperatureType
-from ..calibration._gain import GainInfo, _resolve_frequency, _resolve_gain
+from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ._geometry import MapGeometry
-
-if TYPE_CHECKING:
-    from ..calibration import AntennaGain
 
 __all__ = ["BinnedMapResult", "MapResult"]
 
@@ -83,7 +80,7 @@ class MapResult(BaseModel):
         degrees: the elevation of the observation, for example for a gain that
         depends on it. :func:`~tolomeo.io.write_map` writes it as ``MEANEL``. None if
         it is not known. Defaults to ``None``.
-    gain : :class:`~tolomeo.calibration.GainInfo`, optional
+    gain : :class:`~tolomeo.calibration.AntennaGain`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam``:
         the one of the TOD the map was made from, or the one of :meth:`to`. Written by
         :func:`~tolomeo.io.write_map` as ``GAIN``. Defaults to ``None``: no such
@@ -107,7 +104,7 @@ class MapResult(BaseModel):
     source_name: str | None = None
     mjd: float | None = None
     mean_elevation: float | None = None
-    gain: GainInfo | None = None
+    gain: AntennaGain | None = None
 
     def model_post_init(self, context: Any, /) -> None:
         """Raise ``ValueError`` if ``image``, ``hits`` or ``weights`` is not ``(ny, nx)``."""
@@ -126,7 +123,7 @@ class MapResult(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
+        gain: float | str | u.Quantity | AntennaGain | None = None,
         temperature_type: TemperatureType | None = None,
     ) -> Self:
         r"""
@@ -146,14 +143,15 @@ class MapResult(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"``, ``"uK"``, ``"mJy/beam"``,
             ``"MJy/sr"`` or ``"Jy/pixel"``. A string is read as a FITS unit string.
-        gain : float, str, Quantity, AntennaGain or GainInfo, optional
+        gain : float, str, Quantity or AntennaGain, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
             temperature and a flux density per beam. A number is in ``K/Jy``, a
             string or a :class:`~astropy.units.Quantity` is converted to ``K/Jy``. An
-            :class:`~tolomeo.calibration.AntennaGain` also gives its errors and its
-            calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
-            other data) is used as it is. The copy stores it in ``gain``. Defaults to
-            ``None``: the gain already in ``gain``, if any.
+            :class:`~tolomeo.calibration.AntennaGain` (of
+            :func:`~tolomeo.calibration.antenna_gain`, of a gain file or the ``gain``
+            of other data) is used as it is, with its errors, its beam and its
+            calibrator. The copy stores it in ``gain``. Defaults to ``None``: the gain
+            already in ``gain``, if any.
         temperature_type : {"antenna", "brightness", "cmb"} or None, optional
             Temperature scale of the new unit, only when it is a temperature, in any
             case (``"CMB"`` is ``"cmb"``). None keeps the scale of the map, or gives
@@ -220,15 +218,15 @@ class MapResult(BaseModel):
         ``model_copy(update={"gain": None})`` before converting it with the
         effective gain.
         """
-        gain_info, _ = _resolve_gain(current=self.gain, gain=gain)
-        frequency = _resolve_frequency(self.frequency, gain_info)
+        stored, _ = _resolve_gain(current=self.gain, gain=gain)
+        frequency = _resolve_frequency(self.frequency, stored)
         target_type = _target_temperature_type(
             unit, temperature_type, self.temperature_type
         )
         factor, unit = _conversion_factor(
             self.unit,
             unit,
-            gain=gain_info,
+            gain=stored,
             temperature_type=self.temperature_type,
             target_type=target_type,
             frequency=frequency,
@@ -242,7 +240,7 @@ class MapResult(BaseModel):
                 "image": factor * self.image,
                 "weights": weights,
                 "unit": unit,
-                "gain": gain_info,
+                "gain": stored,
                 "frequency": frequency,
                 "temperature_type": target_type,
             }

@@ -25,7 +25,7 @@ from tolomeo._cli.map.config import (
     PatchConfig,
 )
 from tolomeo._cli.map.pipeline import MapPipeline
-from tolomeo.calibration import GainInfo
+from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.io import read_map
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
@@ -355,7 +355,7 @@ def test_run_converts_to_output_unit_without_calibration(tmp_path):
 
 def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     # With a gain of 0.5 K/Jy, 1 K is 2 Jy/beam; the gain goes in the header.
-    gain = GainInfo(value=0.5, stat_error=0.01, calibrator="MARS")
+    gain = AntennaGain(value=0.5, stat_error=0.01, source=Calibrator(name="MARS"))
     skydips = _skydip_dir(tmp_path)
     in_kelvin, _ = _run_in(
         tmp_path / "k", calibration=CalibrationConfig(skydip=skydips)
@@ -393,7 +393,7 @@ def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
     # December, which has the solid angle of its beam and its frequency.
     skydips = CalibrationConfig(skydip=_skydip_dir(tmp_path))
     _run_in(tmp_path, calibration=skydips)
-    gain = GainInfo(value=0.0603, frequency=90.0, beam=round_beam(379.0))
+    gain = AntennaGain(value=0.0603, frequency=90.0, beam=round_beam(379.0))
 
     read = read_map(tmp_path / "map.fits")
     brightness = read.to("K", gain=gain, temperature_type="brightness")

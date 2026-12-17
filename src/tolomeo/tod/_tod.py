@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import astropy.units as u
 import numpy as np
 from numpy.typing import NDArray
@@ -13,10 +11,7 @@ from .._lib.units import (
     _target_temperature_type,
 )
 from .._typing import TemperatureType
-from ..calibration._gain import GainInfo, _resolve_frequency, _resolve_gain
-
-if TYPE_CHECKING:
-    from ..calibration import AntennaGain
+from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 
 __all__ = ["TimeOrderedData"]
 
@@ -74,7 +69,7 @@ class TimeOrderedData(BaseModel):
         sampling rate (:attr:`sample_rate`). The brightness temperature needs it (see
         :meth:`to`, which takes the one of the gain when it is not known). Defaults to
         ``None``: not known.
-    gain : :class:`~tolomeo.calibration.GainInfo`, optional
+    gain : :class:`~tolomeo.calibration.AntennaGain`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam`` by
         :meth:`to`, with its errors and its calibrator. Defaults to ``None``: no such
         conversion.
@@ -93,7 +88,7 @@ class TimeOrderedData(BaseModel):
     unit: str | None = "rad"
     temperature_type: TemperatureType | None = None
     frequency: float | None = None  # in GHz
-    gain: GainInfo | None = None
+    gain: AntennaGain | None = None
 
     @model_validator(mode="after")
     def _one_chunk(self) -> TimeOrderedData:
@@ -191,7 +186,7 @@ class TimeOrderedData(BaseModel):
         self,
         unit: str | u.UnitBase,
         *,
-        gain: float | str | u.Quantity | AntennaGain | GainInfo | None = None,
+        gain: float | str | u.Quantity | AntennaGain | None = None,
         temperature_type: TemperatureType | None = None,
     ) -> TimeOrderedData:
         r"""
@@ -219,14 +214,15 @@ class TimeOrderedData(BaseModel):
         unit : str or :class:`~astropy.units.UnitBase`
             The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string
             is read as a FITS unit string.
-        gain : float, str, Quantity, AntennaGain or GainInfo, optional
+        gain : float, str, Quantity or AntennaGain, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
             temperature and a flux density per beam. A number is in ``K/Jy``, a
             string or a :class:`~astropy.units.Quantity` is converted to ``K/Jy``. An
-            :class:`~tolomeo.calibration.AntennaGain` also gives its errors and its
-            calibrator, and a :class:`~tolomeo.calibration.GainInfo` (the ``gain`` of
-            other data) is used as it is. The copy stores it in ``gain``. Defaults to
-            ``None``: the gain already in ``gain``, if any.
+            :class:`~tolomeo.calibration.AntennaGain` (of
+            :func:`~tolomeo.calibration.antenna_gain`, of a gain file or the ``gain``
+            of other data) is used as it is, with its errors, its beam and its
+            calibrator. The copy stores it in ``gain``. Defaults to ``None``: the gain
+            already in ``gain``, if any.
         temperature_type : {"antenna", "brightness", "cmb"} or None, optional
             Temperature scale of the new unit, only when it is a temperature, in any
             case (``"CMB"`` is ``"cmb"``). None keeps the scale of the TOD, or gives
@@ -252,15 +248,15 @@ class TimeOrderedData(BaseModel):
             and ``gain`` has another value, or if the TOD and the gain have
             different frequencies.
         """
-        gain_info, _ = _resolve_gain(self.gain, gain)
-        frequency = _resolve_frequency(self.frequency, gain_info)
+        stored, _ = _resolve_gain(self.gain, gain)
+        frequency = _resolve_frequency(self.frequency, stored)
         target_type = _target_temperature_type(
             unit, temperature_type, self.temperature_type
         )
         factor, unit = _conversion_factor(
             self.unit,
             unit,
-            gain=gain_info,
+            gain=stored,
             temperature_type=self.temperature_type,
             target_type=target_type,
             frequency=frequency,
@@ -270,7 +266,7 @@ class TimeOrderedData(BaseModel):
             update={
                 "signal": factor * self.signal,
                 "unit": unit,
-                "gain": gain_info,
+                "gain": stored,
                 "frequency": frequency,
                 "temperature_type": target_type,
             }

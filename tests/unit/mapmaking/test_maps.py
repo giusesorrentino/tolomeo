@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_signal
-from tolomeo.calibration import GainInfo
+from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise, binned_map, estimate_inverse_noise, gls_map
 from tolomeo.mapmaking._pointing import _pointing_matrix
@@ -243,7 +243,7 @@ def test_gls_map_gain():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert scan.tod.gain == GainInfo(value=0.5)
+    assert scan.tod.gain == AntennaGain(value=0.5)
     assert result.gain == scan.tod.gain
     assert result.unit == "mJy beam-1"
 

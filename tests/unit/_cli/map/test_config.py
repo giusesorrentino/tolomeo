@@ -23,7 +23,7 @@ from tolomeo._cli.map.config import (
     NoiseConfig,
     PatchConfig,
 )
-from tolomeo.calibration import GainInfo
+from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.map import MapGeometry
@@ -594,26 +594,30 @@ def _map_yaml(unit=None, calibration=""):
     ids=["number", "string", "mapping"],
 )
 def test_calibration_gain_forms(tmp_path, gain):
-    # A number in K/Jy, a string with a unit and a mapping all become a GainInfo.
+    # A number in K/Jy, a string with a unit and a mapping all become an AntennaGain.
     text = _map_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
-    assert isinstance(config.calibration.gain, GainInfo)
+    assert isinstance(config.calibration.gain, AntennaGain)
     assert config.calibration.gain.value == pytest.approx(0.028, rel=1e-12)
 
 
 def test_calibration_gain_mapping_with_errors(tmp_path):
+    # The mapping as the gain block of a file of `tolomeo gain`, with the source.
     gain = (
         "\n    value: 0.02795\n    stat_error: 0.00035\n    model_error: 0.0014"
-        "\n    calibrator: MARS"
+        "\n    source:\n      name: MARS\n      flux: 60.0"
     )
     text = _map_yaml("mJy/beam", _CALIBRATION + f"  gain: {gain}\n")
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
-    assert config.calibration.gain == GainInfo(
-        value=0.02795, stat_error=0.00035, model_error=0.0014, calibrator="MARS"
+    assert config.calibration.gain == AntennaGain(
+        value=0.02795,
+        stat_error=0.00035,
+        model_error=0.0014,
+        source=Calibrator(name="MARS", flux=60.0),
     )
 
 

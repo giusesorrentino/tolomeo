@@ -15,7 +15,7 @@ from scipy.constants import c, h, k
 from .._lib.units import _ARCSEC_PER_RAD, _T_CMB, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates._ephemeris import body_ephemeris
-from ._gain import AntennaGain, antenna_gain
+from ._gain import AntennaGain, Calibrator, antenna_gain
 
 # map imports calibration (the gain): here the maps are only annotations
 if TYPE_CHECKING:
@@ -376,7 +376,7 @@ def planet_gain(
     temperature of the planet at ``mjd``, :func:`antenna_gain` fits the map with the
     first two. The error :math:`\sigma_T` of the brightness temperature goes into the
     gain through the flux density, :math:`\sigma_G / G = \sigma_S / S`, as
-    ``gain_model_error``:
+    ``model_error``:
 
     .. math::
 
@@ -420,14 +420,15 @@ def planet_gain(
     Returns
     -------
     AntennaGain
-        As from :func:`antenna_gain`, with ``gain_model_error``, the brightness
-        temperature ``t_b``, the name of the planet when the map has none, and
-        ``mjd``.
+        As from :func:`antenna_gain`, with ``model_error``, ``frequency`` and
+        ``mjd``, and in ``source`` the brightness temperature ``t_b`` and its error
+        ``t_b_error`` and the name of the planet when the map has none.
 
     Raises
     ------
     ValueError
-        As :func:`planet_flux` and :func:`antenna_gain`.
+        As :func:`planet_flux` and :func:`antenna_gain`, or if ``t_b_error`` is
+        negative.
     """
     flux, diameter, t_b_used = planet_flux(
         body, mjd, frequency=frequency, t_b=t_b, location=location, ephemeris=ephemeris
@@ -447,14 +448,23 @@ def planet_gain(
         xc = h * nu / (k * _T_CMB)
         num = x * np.exp(x) / np.expm1(x) ** 2
         den = 1 / np.expm1(x) - 1 / np.expm1(xc)
-        model_error = t_b_error * result.gain * num / (t_b_used * den)
+        model_error = float(t_b_error * result.value * num / (t_b_used * den))
+
+    # validated, unlike an update of model_copy: a negative t_b_error is refused
+    source = Calibrator.model_validate(
+        result.source.model_dump()
+        | {
+            "name": result.source.name or body,
+            "t_b": t_b_used,
+            "t_b_error": None if t_b_error is None else float(t_b_error),
+        }
+    )
 
     return result.model_copy(
         update={
-            "gain_model_error": model_error,
-            "source_name": result.source_name or body,
-            "mjd": float(mjd),
-            "t_b": t_b_used,
+            "model_error": model_error,
             "frequency": _to_unit(frequency, u.GHz),
+            "mjd": float(mjd),
+            "source": source,
         }
     )

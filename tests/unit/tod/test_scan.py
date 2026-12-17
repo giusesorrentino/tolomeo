@@ -18,7 +18,7 @@ from tests.common import (
     round_beam,
 )
 from tolomeo._lib.units import _ARCSEC_PER_RAD
-from tolomeo.calibration._gain import GainInfo
+from tolomeo.calibration import AntennaGain
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.tod import ScanSpec
@@ -162,7 +162,7 @@ def test_scan_to_passes_the_temperature_scale():
     scan = make_scan()
     tod = scan.tod.model_copy(update={"unit": "K", "frequency": 90.0})
     scan = scan.model_copy(update={"tod": tod})
-    gain = GainInfo(value=0.0603, beam=round_beam(379.0))
+    gain = AntennaGain(value=0.0603, beam=round_beam(379.0))
 
     converted = scan.to("K", gain=gain, temperature_type="brightness")
 

@@ -27,9 +27,9 @@ from scipy.constants import c, h, k
 
 from .._typing import TemperatureType
 
-# GainInfo imports this module: here it is only an annotation
+# calibration._gain imports this module: here the gain is only an annotation
 if TYPE_CHECKING:
-    from ..calibration._gain import GainInfo
+    from ..calibration._gain import AntennaGain
 
 # conversion factors between the units used across the package, defined only here.
 # Multiply by one to go to the unit on its left, divide to come back: the time of a
@@ -222,7 +222,7 @@ _FLUX_UNITS = (
 def _per_beam_factor(
     kind: TemperatureType | Literal["beam", "sr", "pixel"],
     *,
-    gain: GainInfo | None,
+    gain: AntennaGain | None,
     frequency: float | None,
     pixel_area: float | None = None,
 ) -> float:
@@ -272,7 +272,7 @@ def _per_beam_factor(
     ----------
     kind : {"antenna", "brightness", "cmb", "beam", "sr", "pixel"}
         A temperature scale, or the area of a flux density.
-    gain : GainInfo or None
+    gain : AntennaGain or None
         The antenna gain: its ``value`` for ``"antenna"``, the area of its ``beam``
         for every kind but ``"antenna"`` and ``"beam"``.
     frequency : float or None
@@ -368,7 +368,7 @@ def _conversion_factor(
     unit: str | None,
     target: str | u.UnitBase,
     *,
-    gain: GainInfo | None = None,
+    gain: AntennaGain | None = None,
     temperature_type: TemperatureType | None = None,
     target_type: TemperatureType | None = None,
     frequency: float | None = None,
@@ -405,7 +405,7 @@ def _conversion_factor(
         Unit of the data, a FITS unit string; None if it is not known.
     target : str or :class:`~astropy.units.UnitBase`
         The new unit. A string is read as a FITS unit string.
-    gain : GainInfo or None, optional
+    gain : AntennaGain or None, optional
         The antenna gain, for :func:`_per_beam_factor`: required when the conversion
         goes through ``Jy/beam``. Defaults to ``None``.
     temperature_type : {"antenna", "brightness", "cmb"} or None, optional

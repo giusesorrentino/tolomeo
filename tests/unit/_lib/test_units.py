@@ -20,7 +20,7 @@ from tolomeo._lib.units import (
     _target_temperature_type,
     _to_unit,
 )
-from tolomeo.calibration._gain import GainInfo
+from tolomeo.calibration import AntennaGain
 
 
 class _Model(BaseModel):
@@ -169,7 +169,7 @@ def test_is_temperature(unit, expected):
     ],
 )
 def test_conversion_factor(unit, target, factor, fits):
-    result = _conversion_factor(unit, target, gain=GainInfo(value=0.5))
+    result = _conversion_factor(unit, target, gain=AntennaGain(value=0.5))
 
     assert result[0] == pytest.approx(factor, rel=1e-3)
     assert result[1] == fits
@@ -190,8 +190,8 @@ def test_conversion_factor(unit, target, factor, fits):
     ],
 )
 def test_conversion_factor_invalid_raises(unit, target, kwargs, match):
-    # A gain that is not positive is refused by GainInfo, before any conversion.
-    arguments = {"gain": GainInfo(value=0.5, beam=round_beam(379.0))} | kwargs
+    # A gain that is not positive is refused by AntennaGain, before any conversion.
+    arguments = {"gain": AntennaGain(value=0.5, beam=round_beam(379.0))} | kwargs
     with pytest.raises(ValueError, match=match):
         _conversion_factor(unit, target, **arguments)
 
@@ -262,7 +262,7 @@ def test_target_temperature_type_of_a_unit_that_is_not_a_temperature_raises(targ
 # -----------------------------------------------------------------------------
 
 # the gain of Uranus on 15 December 2024: 60.3 mK/Jy, with a beam of 379 arcsec2
-GAIN_15DEC = GainInfo(value=0.0603, beam=round_beam(379.0))
+GAIN_15DEC = AntennaGain(value=0.0603, beam=round_beam(379.0))
 
 
 def test_per_beam_factor_antenna_is_the_inverse_of_the_gain():
@@ -288,7 +288,7 @@ def test_per_beam_factor_brightness_as_astropy():
 def test_per_beam_factor_brightness_scales_as_nu2_and_the_beam():
     # Twice the frequency gives four times the flux density, twice the beam twice.
     base = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=90.0)
-    wider = GainInfo(value=0.0603, beam=round_beam(2 * 379.0))
+    wider = AntennaGain(value=0.0603, beam=round_beam(2 * 379.0))
 
     assert _per_beam_factor(
         "brightness", gain=GAIN_15DEC, frequency=180.0
@@ -311,7 +311,7 @@ def test_per_beam_factor_antenna_and_brightness_of_15_december():
     [
         ("antenna", None, 90.0, r"requires the antenna `gain`"),
         ("brightness", None, 90.0, r"solid angle of the beam"),
-        ("brightness", GainInfo(value=0.0603), 90.0, r"solid angle of the beam"),
+        ("brightness", AntennaGain(value=0.0603), 90.0, r"solid angle of the beam"),
         ("brightness", GAIN_15DEC, None, r"frequency of the data"),
     ],
 )
@@ -337,7 +337,7 @@ def test_per_beam_factor_cmb_as_astropy():
     "gain, frequency, match",
     [
         (None, 90.0, r"solid angle of the beam"),
-        (GainInfo(value=0.0603), 90.0, r"solid angle of the beam"),
+        (AntennaGain(value=0.0603), 90.0, r"solid angle of the beam"),
         (GAIN_15DEC, None, r"frequency of the data"),
     ],
 )
@@ -451,7 +451,7 @@ def test_per_beam_factor_of_a_flux_density(kind, expected):
     "kind, gain, pixel_area, match",
     [
         ("sr", None, None, r"solid angle of the beam"),
-        ("pixel", GainInfo(value=0.0603), PIXEL_AREA, r"solid angle of the beam"),
+        ("pixel", AntennaGain(value=0.0603), PIXEL_AREA, r"solid angle of the beam"),
         ("pixel", GAIN_15DEC, None, r"area of the pixels"),
     ],
 )

@@ -117,7 +117,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from ..._lib.messages import _warn
 from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
 from ..._typing import ResidualNorm, SolarSystemBody, Solver
-from ...calibration._gain import GainInfo, _gain_info
+from ...calibration._gain import AntennaGain, _as_gain
 from ...io import read_scan
 from ...io._map import check_fits_suffix
 from ...map import MapGeometry
@@ -222,12 +222,13 @@ class CalibrationConfig(BaseModel):
         If True the signal is also divided by ``exp(-tau_atm * airmass)``, so that the
         map is the temperature of the source above the atmosphere; if False only by
         the responsivity. Defaults to ``True``.
-    gain : :class:`~tolomeo.calibration.GainInfo`, optional
-        Antenna gain that converts the map to a flux density per beam, used only with
-        an ``output.unit`` in Jy/beam. A number is in K/Jy; a string has a unit
-        (``"28 mK/Jy"``); a mapping has ``value`` and, if known, ``stat_error``,
-        ``model_error`` and ``calibrator``, written in the FITS header. It must come
-        from a calibrator mapped with the same calibration, the same
+    gain : :class:`~tolomeo.calibration.AntennaGain`, optional
+        Antenna gain that converts the map to a flux density per beam, used only with an
+        ``output.unit`` in Jy/beam. A number is in K/Jy; a string has a unit
+        (``"28 mK/Jy"``); a mapping has ``value`` and, if known, the other fields of an
+        :class:`~tolomeo.calibration.AntennaGain` (``stat_error``, ``model_error``,
+        ``source``, ``beam``, ...), as the ``gain`` block of a file of ``tolomeo gain``.
+        It must come from a calibrator mapped with the same calibration, the same
         ``correct_opacity`` above all (with and without it the maps differ by
         ``exp(-tau_atm * airmass)``), and from the same session: at 90 GHz the gain of
         SRT changes from one session to another. Defaults to ``None``.
@@ -239,7 +240,7 @@ class CalibrationConfig(BaseModel):
     T_atm: Kelvin = Field(default=267.0, gt=0)  # implicit unit: kelvin
     tau_atm: float = Field(default=0.16, ge=0)
     correct_opacity: bool = True
-    gain: GainInfo | None = None
+    gain: AntennaGain | None = None
 
     @field_validator("skydip", mode="before")
     @classmethod
@@ -251,12 +252,13 @@ class CalibrationConfig(BaseModel):
     @classmethod
     def _validate_gain(cls, gain: Any) -> Any:
         try:
-            return gain if isinstance(gain, dict) else _gain_info(gain)
+            return gain if isinstance(gain, dict) else _as_gain(gain)
         except TypeError as error:
             raise ValueError(
                 "`calibration.gain` must be a number in K/Jy, a string with a unit "
-                "('28 mK/Jy') or a mapping with `value` and, optionally, `stat_error`, "
-                f"`model_error` and `calibrator`: {error}"
+                "('28 mK/Jy') or a mapping with `value` and, optionally, the other "
+                "fields of a gain (`stat_error`, `model_error`, `source`, `beam`): "
+                f"{error}"
             ) from None
 
 

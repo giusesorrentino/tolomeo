@@ -6,7 +6,6 @@ from importlib.metadata import PackageNotFoundError, version
 from astropy.io import fits
 
 from ...calibration import AntennaGain, antenna_gain, planet_gain
-from ...calibration._gain import _gain_info
 from ...io import read_map, write_gain
 from .config import GainConfig
 
@@ -40,14 +39,11 @@ class GainPipeline:
         goes to :func:`~tolomeo.calibration.antenna_gain`, with its ``diameter``, 0
         (a point source) if it is not given.
 
-        With ``output.gain`` the gain is also written with
-        :func:`~tolomeo.io.write_gain`, with its provenance: the map, the source as
-        in the YAML file, the flux density, the diameter and the brightness
-        temperature (``t_b``, None for a source of known flux density) used, the
-        results of the fit and, if the map was calibrated on the skydips
-        by ``tolomeo map`` (``CALIB`` in its header), its calibration (``T_atm``,
-        ``tau_atm``, ``correct_opacity``). An existing file stops the run before the
-        map is read, unless ``output.overwrite``.
+        With ``output.gain`` the gain, with its source and its fit, is also written with
+        :func:`~tolomeo.io.write_gain`, with its provenance: the map and, if the map was
+        calibrated on the skydips by ``tolomeo map`` (``CALIB`` in its header), its
+        calibration (``T_atm``, ``tau_atm``, ``correct_opacity``). An existing file
+        stops the run before the map is read, unless ``output.overwrite``.
 
         Returns
         -------
@@ -110,28 +106,12 @@ class GainPipeline:
             # antenna_gain names the source from the map (OBJECT): the name in the
             # YAML file, if given, is the calibrator
             if source.name is not None:
-                gain = gain.model_copy(update={"source_name": source.name})
+                named = gain.source.model_copy(update={"name": source.name})
+                gain = gain.model_copy(update={"source": named})
 
         if config.output.gain is not None:
-            gain_info = _gain_info(gain)
-
             map_header = fits.getheader(config.map)
-            provenance = {
-                "map": str(config.map),
-                "source": config.source.model_dump(exclude_none=True),
-                "flux": gain.flux,
-                "diameter": gain.diameter,
-                "t_b": gain.t_b,
-                "fit": gain.model_dump(
-                    include={
-                        "x0",
-                        "y0",
-                        "dilution",
-                        "chi2_red",
-                        "n_pixels",
-                    }
-                ),
-            }
+            provenance = {"map": str(config.map)}
             if map_header.get("CALIB"):
                 calibration = {
                     "T_atm": map_header.get("TATM"),
@@ -146,7 +126,7 @@ class GainPipeline:
 
             write_gain(
                 config.output.gain,
-                gain_info,
+                gain,
                 provenance,
                 overwrite=config.output.overwrite,
             )

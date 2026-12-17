@@ -6,7 +6,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from tests.common import DEC0, RA0
-from tolomeo.calibration import BeamInfo, GainInfo
+from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
 from tolomeo.io import read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
@@ -151,8 +151,11 @@ def test_write_map_gain_keywords(tmp_path):
     # The gain is written with its errors and its calibrator, each only if known. A
     # comment longer than the card would be truncated with a VerifyWarning, an error
     # in the tests.
-    gain = GainInfo(
-        value=0.028, stat_error=3.5e-4, model_error=1.4e-3, calibrator="MARS"
+    gain = AntennaGain(
+        value=0.028,
+        stat_error=3.5e-4,
+        model_error=1.4e-3,
+        source=Calibrator(name="MARS"),
     )
     path, bare, none = (tmp_path / f"{name}.fits" for name in ("map", "bare", "none"))
 
@@ -173,8 +176,11 @@ def test_write_map_gain_keywords(tmp_path):
 
 def test_map_round_trip_gain(tmp_path):
     # Check that the gain, with its errors and its calibrator, is read back.
-    gain = GainInfo(
-        value=0.028, stat_error=3.5e-4, model_error=1.4e-3, calibrator="MARS"
+    gain = AntennaGain(
+        value=0.028,
+        stat_error=3.5e-4,
+        model_error=1.4e-3,
+        source=Calibrator(name="MARS"),
     )
     result = _map_result().to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
@@ -184,6 +190,28 @@ def test_map_round_trip_gain(tmp_path):
     read = read_map(path)
     _assert_same_map(read, result)
     assert read.gain == gain
+
+
+def test_map_round_trip_of_a_measured_gain(tmp_path):
+    # Of the calibrator the header keeps only the name, and the fit stays out: the
+    # gain read back has the value, the errors and the name.
+    fit = CalibratorFit(
+        x0=0.0, y0=0.0, offset=0.0, dilution=1.0, chi2_red=1.0, n_pixels=400
+    )
+    measured = AntennaGain(
+        value=0.028,
+        stat_error=3.5e-4,
+        source=Calibrator(name="3C84", flux=23.87, diameter=0.0),
+        fit=fit,
+    )
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().to("mJy/beam", gain=measured), path)
+
+    expected = AntennaGain(
+        value=0.028, stat_error=3.5e-4, source=Calibrator(name="3C84")
+    )
+    assert read_map(path).gain == expected
 
 
 def test_map_round_trip_source_name(tmp_path):
@@ -302,7 +330,7 @@ def test_write_map_extra_header_replaces_mjd(tmp_path):
 
 def test_map_round_trip_gain_mjd(tmp_path):
     # The date of the calibrator is written as GAINMJD and read back with the gain.
-    gain = GainInfo(value=0.028, calibrator="MARS", mjd=60765.9201)
+    gain = AntennaGain(value=0.028, source=Calibrator(name="MARS"), mjd=60765.9201)
     result = _map_result().to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
 
@@ -337,7 +365,12 @@ def test_write_map_without_mean_elevation(tmp_path):
 def test_map_round_trip_gain_elevation(tmp_path):
     # The elevation of the calibrator is written as GAINEL, apart from MEANEL, the
     # elevation of the map itself, and both are read back where they belong.
-    gain = GainInfo(value=0.028, calibrator="MARS", mjd=60765.9201, mean_elevation=35.0)
+    gain = AntennaGain(
+        value=0.028,
+        source=Calibrator(name="MARS"),
+        mjd=60765.9201,
+        mean_elevation=35.0,
+    )
     result = _map_result(mean_elevation=60.0).to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
 
@@ -394,10 +427,10 @@ def test_map_round_trip_gain_beam(tmp_path):
     # The beam of the gain is written as BMAJ, BMIN and BPA, in degrees as in AIPS and
     # CASA, with HALOAMP and HALOFWHM for its halo, and read back; the frequency of
     # the gain is not written: the map has its own.
-    beam = BeamInfo(
+    beam = Beam(
         fwhm_major=22.6, fwhm_minor=17.4, angle=30.0, halo_height=0.15, halo_fwhm=55.0
     )
-    gain = GainInfo(value=0.028, frequency=90.0, beam=beam)
+    gain = AntennaGain(value=0.028, frequency=90.0, beam=beam)
     result = _map_result().to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
 
@@ -422,8 +455,8 @@ def test_map_round_trip_gain_beam(tmp_path):
 def test_map_round_trip_gain_beam_without_halo(tmp_path):
     # A beam without halo writes neither HALOAMP nor HALOFWHM, and is read back with a
     # halo of height 0; a major axis along x, from East to West, has BPA -90.
-    beam = BeamInfo(fwhm_major=20.0, fwhm_minor=12.0)
-    gain = GainInfo(value=0.028, beam=beam)
+    beam = Beam(fwhm_major=20.0, fwhm_minor=12.0)
+    gain = AntennaGain(value=0.028, beam=beam)
     path = tmp_path / "map.fits"
 
     write_map(_map_result().to("mJy/beam", gain=gain), path)
@@ -438,7 +471,7 @@ def test_map_round_trip_gain_beam_without_halo(tmp_path):
 
 def test_write_map_gain_without_beam(tmp_path):
     # A gain without a beam writes none of its keywords and is read back without it.
-    gain = GainInfo(value=0.028)
+    gain = AntennaGain(value=0.028)
     path = tmp_path / "map.fits"
 
     write_map(_map_result().to("mJy/beam", gain=gain), path)
@@ -455,10 +488,11 @@ def test_write_map_gain_without_beam(tmp_path):
 def test_map_beam_position_angle(tmp_path, angle, bpa):
     # BPA goes from North towards East, the angle of the beam from x (West) towards y
     # (North): BPA is the angle minus 90 deg, between -90 and 90, and back.
-    beam = BeamInfo(fwhm_major=20.0, fwhm_minor=12.0, angle=angle)
+    beam = Beam(fwhm_major=20.0, fwhm_minor=12.0, angle=angle)
     path = tmp_path / "map.fits"
 
-    write_map(_map_result().to("mJy/beam", gain=GainInfo(value=0.028, beam=beam)), path)
+    gain = AntennaGain(value=0.028, beam=beam)
+    write_map(_map_result().to("mJy/beam", gain=gain), path)
 
     assert fits.getheader(path, 0)["BPA"] == pytest.approx(bpa)
     assert read_map(path).gain.beam.angle == pytest.approx(angle)

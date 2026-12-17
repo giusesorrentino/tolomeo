@@ -239,18 +239,21 @@ def test_planet_gain_of_a_synthetic_uranus():
 
     result = planet_gain(binned_map(image, 2.0, 0.005), "uranus", MJD)
 
-    assert abs(result.gain - gain) < 4 * result.gain_error
+    assert abs(result.value - gain) < 4 * result.stat_error
     # the error of the model of T_B, through the flux density: about 1.03 times the
     # relative one at 90 GHz, for the CMB behind the planet and the Planck function
     slope = _log_slope("uranus", t_b)
     assert slope == pytest.approx(1.027, abs=0.001)
-    assert result.gain_model_error == pytest.approx(
-        _brightness_error("uranus", 90.0) * slope * result.gain
+    assert result.model_error == pytest.approx(
+        _brightness_error("uranus", 90.0) * slope * result.value
     )
-    assert result.flux == pytest.approx(flux)
-    assert result.diameter == pytest.approx(diameter)
-    assert result.t_b == pytest.approx(t_b)
-    assert result.source_name == "uranus"
+    assert result.source.flux == pytest.approx(flux)
+    assert result.source.diameter == pytest.approx(diameter)
+    assert result.source.t_b == pytest.approx(t_b)
+    # the error of the model, in K, goes with the temperature
+    expected = _brightness_error("uranus", 90.0) * t_b
+    assert result.source.t_b_error == pytest.approx(expected)
+    assert result.source.name == "uranus"
     assert result.mjd == MJD
     assert "Gain:" in str(result)
     assert f"(T_B {t_b:.2f} K)" in str(result)
@@ -267,11 +270,11 @@ def test_planet_gain_at_another_frequency():
     )
 
     assert result.frequency == 150.0
-    assert abs(result.gain - gain) < 4 * result.gain_error
-    assert result.gain_model_error == pytest.approx(
+    assert abs(result.value - gain) < 4 * result.stat_error
+    assert result.model_error == pytest.approx(
         _brightness_error("uranus", 150.0)
         * _log_slope("uranus", t_b, 150.0)
-        * result.gain
+        * result.value
     )
 
 
@@ -285,8 +288,10 @@ def test_planet_gain_temperature_error_in_kelvin():
         binned_map(image, 2.0, 0.005), "uranus", MJD, t_b=130.0, t_b_error=2.6
     )
 
-    expected = 2.6 / 130.0 * _log_slope("uranus", 130.0) * result.gain
-    assert result.gain_model_error == pytest.approx(expected)
+    expected = 2.6 / 130.0 * _log_slope("uranus", 130.0) * result.value
+    assert result.model_error == pytest.approx(expected)
+    assert result.source.t_b == 130.0
+    assert result.source.t_b_error == 2.6
 
 
 def test_planet_gain_given_temperature_without_error():
@@ -296,4 +301,13 @@ def test_planet_gain_given_temperature_without_error():
 
     result = planet_gain(binned_map(image, 2.0, 0.005), "uranus", MJD, t_b=130.0)
 
-    assert result.gain_model_error is None
+    assert result.model_error is None
+    assert result.source.t_b_error is None
+
+
+def test_planet_gain_negative_temperature_error_raises():
+    flux, diameter, _ = planet_flux("uranus", MJD, t_b=130.0)
+    sky_map = binned_map(synthetic_map(model_params(0.03 * flux), diameter), 2.0, 0.005)
+
+    with pytest.raises(ValueError, match="t_b_error"):
+        planet_gain(sky_map, "uranus", MJD, t_b=130.0, t_b_error=-2.6)

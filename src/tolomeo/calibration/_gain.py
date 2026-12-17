@@ -29,7 +29,7 @@ _FWHM_RANGE = (0.4, 2.5)
 _HALO_RATIO_MIN = 1.5
 
 
-class BeamInfo(BaseModel):
+class Beam(BaseModel):
     """
     Beam an antenna gain was measured with: an elliptical Gaussian core and a round
     Gaussian halo with the same centre.
@@ -42,17 +42,14 @@ class BeamInfo(BaseModel):
     ----------
     fwhm_major : float
         FWHM of the core along its major axis, in arcsec, without the disc of the
-        calibrator and the pixels: the ``fwhm_major`` of
-        :class:`~tolomeo.calibration.AntennaGain`. Positive.
+        calibrator and the pixels. Positive.
     fwhm_minor : float
-        FWHM of the core along its minor axis, in arcsec, as ``fwhm_major``: the
-        ``fwhm_minor`` of :class:`~tolomeo.calibration.AntennaGain`. Positive.
+        FWHM of the core along its minor axis, in arcsec, as ``fwhm_major``. Positive.
     angle : float
         Angle of the major axis of the core from the x axis of the map towards the y
-        axis, in degrees, between -90 (included) and 90 (excluded): the ``angle`` of
-        :class:`~tolomeo.calibration.AntennaGain`, and the convention of the ``beam``
-        of :func:`~tolomeo.plotting.plot_map`. It is measured on the axes of the map
-        of the calibrator. Not determined for a round core.
+        axis, in degrees, between -90 (included) and 90 (excluded): the convention of
+        the ``beam`` of :func:`~tolomeo.plotting.plot_map`. It is measured on the axes
+        of the map of the calibrator. Not determined for a round core.
         Defaults to ``0``.
     halo_height : float
         Height of the halo over the peak of the beam, between 0 and 1; 0 for a beam
@@ -154,96 +151,56 @@ class BeamInfo(BaseModel):
         return result[0], result[1]
 
 
-class GainInfo(BaseModel):
+class Calibrator(BaseModel):
     """
-    Antenna gain of a conversion between an antenna temperature and ``Jy/beam``.
+    Source an antenna gain was measured on, and the model of its flux density.
 
-    The ``to`` methods of :class:`~tolomeo.tod.TimeOrderedData` and
-    :class:`~tolomeo.map.MapResult` store it in their ``gain`` field, and
-    :func:`~tolomeo.io.write_map` writes it in the FITS header.
+    :func:`~tolomeo.calibration.antenna_gain` gives ``name`` (the ``source_name`` of
+    the map), ``flux``, ``flux_error`` and ``diameter``;
+    :func:`~tolomeo.calibration.planet_gain` also ``t_b`` and ``t_b_error``. A gain
+    read from the FITS header of a map has only ``name``, from ``GAINCAL``.
 
     Attributes
     ----------
-    value : float
-        Antenna gain :math:`G = T_A / S`, in ``K/Jy``. Positive.
-    stat_error : float, optional
-        Statistical error of ``value`` (1 sigma), absolute, in ``K/Jy``: the
-        ``gain_error`` of :class:`~tolomeo.calibration.AntennaGain`. Defaults to
+    name : str, optional
+        Name of the source. Defaults to ``None``: not known.
+    flux : float, optional
+        Flux density of the source, in Jy. Positive. Defaults to ``None``: not known.
+    flux_error : float, optional
+        Error of ``flux``, in Jy. Defaults to ``None``: not known.
+    diameter : float, optional
+        Apparent diameter of the source, in arcsec: 0 for a point source. Defaults to
         ``None``: not known.
-    model_error : float, optional
-        Error of ``value`` from the model of the calibrator (its brightness
-        temperature or its flux density), absolute, in ``K/Jy``: the
-        ``gain_model_error`` of :class:`~tolomeo.calibration.AntennaGain`. It does not
-        include the other systematic errors (beam, opacity, pointing). Defaults to
-        ``None``: not known.
-    calibrator : str, optional
-        Name of the source the gain was measured on. Defaults to ``None``: not known.
-    mjd : float, optional
-        Modified Julian date of the observation of the calibrator: the gain of SRT at
-        90 GHz changes from one session to another, so it tells which session the
-        gain belongs to. The ``mjd`` of :class:`~tolomeo.calibration.AntennaGain`.
-        Defaults to ``None``: not known.
-    mean_elevation : float, optional
-        Mean elevation of the observation of the calibrator, in degrees: the gain
-        changes with the elevation, so it tells how far it is from that of a map it
-        is applied to. The ``mean_elevation`` of
-        :class:`~tolomeo.calibration.AntennaGain`, the ``MEANEL`` of the map of the
-        calibrator. Not the elevation of the map that carries the gain, which is
-        :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
-        Defaults to ``None``: not known.
-    frequency : float, optional
-        Frequency at which the gain and its beam were measured, in GHz: the
-        ``frequency`` of :class:`~tolomeo.calibration.AntennaGain`. It goes with the
-        gain in its YAML file, but not in the FITS header of a map, which is at the
-        frequency of the gain: the ``to`` methods give it to data without a
-        frequency. Defaults to ``None``: not known.
-    beam : BeamInfo, optional
-        The beam the gain was measured with. With the frequency of the map, its solid
-        angle (``beam.area``) converts a flux density per beam to a brightness
-        temperature. It goes with the gain in its YAML file and in the FITS header of
-        a map (see :func:`~tolomeo.io.write_map`). Defaults to ``None``: not known.
+    t_b : float, optional
+        Brightness temperature of the planet behind ``flux``, in K. Defaults to
+        ``None``: not a planet, or not known.
+    t_b_error : float, optional
+        Error of ``t_b``, in K. Defaults to ``None``: not known.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    value: float = Field(gt=0)  # in K/Jy
-    stat_error: float | None = None  # in K/Jy
-    model_error: float | None = None  # in K/Jy
-    calibrator: str | None = None
-    mjd: float | None = None
-    mean_elevation: float | None = None  # in deg
-    frequency: float | None = None  # in GHz
-    beam: BeamInfo | None = None
+    name: str | None = None
+    flux: float | None = Field(default=None, gt=0)  # in Jy
+    flux_error: float | None = Field(default=None, ge=0)  # in Jy
+    diameter: float | None = Field(default=None, ge=0)  # in arcsec
+    t_b: float | None = Field(default=None, gt=0)  # in K
+    t_b_error: float | None = Field(default=None, ge=0)  # in K
 
 
-class AntennaGain(BaseModel):
+class CalibratorFit(BaseModel):
     """
-    Gain of the antenna from the map of a source of known flux density.
-
-    The gain is the peak temperature that a point source of 1 Jy gives in the map,
-    :math:`G = T_A / S`: :meth:`tolomeo.map.MapResult.to` converts a map in
-    temperature to ``Jy/beam`` with it.
+    Fit of the map of the calibrator by :func:`~tolomeo.calibration.antenna_gain`,
+    beyond the gain and the beam: the position of the source, the level around it and
+    the quality of the fit.
 
     Attributes
     ----------
-    gain : float
-        The gain, in K/Jy.
-    gain_error : float
-        Statistical error of the gain, from the fit, in K/Jy.
-    gain_model_error : float or None
-        Error of the gain from the model of the flux density (the brightness
-        temperature of a planet), in K/Jy. None if not known. Defaults to ``None``.
-    frequency : float or None
-        Frequency of the observation of the calibrator, in GHz, when known: the one
-        given to :func:`antenna_gain` or :func:`planet_gain`. Defaults to ``None``.
-    flux : float
-        Flux density of the source, in Jy.
-    diameter : float
-        Apparent diameter of the source, in arcsec: 0 for a point source.
-    t_b : float or None
-        Brightness temperature of the planet behind ``flux``, in K, from
-        :func:`planet_gain`. None when the flux density was given. Defaults to
-        ``None``.
+    x0, y0 : float
+        Position of the source from the centre of the map, along its x and y axes
+        (its columns and rows), in arcsec.
+    offset : float
+        Constant level of the map around the source, in the units of the map.
     dilution : float
         Peak of the source in the map over the peak of a point source of the same
         flux density: below 1 because the disc of the planet and the pixels spread
@@ -252,27 +209,6 @@ class AntennaGain(BaseModel):
         with :math:`x = \\ln 2\\,(\\theta_p/\\theta_b)^2`, times the window of the
         pixels; with a halo it comes from the fitted model. It does not enter the
         gain, which the model already corrects.
-    fwhm_major, fwhm_minor : float
-        FWHM of the core of the beam along its major and minor axis, in arcsec,
-        without the disc and the pixels.
-    angle : float
-        Angle of the major axis of the core from the x axis of the map towards the y
-        axis, in degrees, between -90 and 90. Not determined for a round core.
-    halo_height : float
-        Height of the halo of the beam over its peak, between 0 and 1; 0 for a beam
-        without halo. It is not the fraction of the power in the halo, which grows
-        as the square of its width,
-        :math:`\\eta\\sigma_h^2 / [(1 - \\eta)\\sigma_x\\sigma_y + \\eta\\sigma_h^2]`,
-        with :math:`\\eta` the height and :math:`\\sigma` the standard deviations of
-        the core and the halo.
-    halo_fwhm : float
-        FWHM of the halo, a round Gaussian with the centre of the core, in arcsec. Not
-        determined when ``halo_height`` is 0.
-    x0, y0 : float
-        Position of the source from the centre of the map, along its x and y axes
-        (its columns and rows), in arcsec.
-    offset : float
-        Constant level of the map around the source, in the units of the map.
     chi2_red : float
         Reduced chi-squared of the fit. It is meaningful for a
         :class:`~tolomeo.map.BinnedMapResult`; the weights of a
@@ -280,120 +216,153 @@ class AntennaGain(BaseModel):
         of the fit take from it.
     n_pixels : int
         Number of pixels in the fit.
-    source_name : str or None
-        Name of the source. Defaults to ``None``.
-    mjd : float or None
-        Time of the map, MJD (UTC), when known: the ``mjd`` of the map, or the time
-        given to :func:`planet_gain`. Defaults to ``None``.
-    mean_elevation : float or None
-        Mean elevation of the map, in degrees, when known: its ``mean_elevation``.
-        Defaults to ``None``.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    gain: float
-    gain_error: float
-    gain_model_error: float | None = None
-    frequency: float | None = None
-    flux: float
-    diameter: float
-    t_b: float | None = None
-    dilution: float
-    fwhm_major: float
-    fwhm_minor: float
-    angle: float
-    halo_height: float
-    halo_fwhm: float
-    x0: float
-    y0: float
+    x0: float  # in arcsec
+    y0: float  # in arcsec
     offset: float
+    dilution: float
     chi2_red: float
     n_pixels: int
-    source_name: str | None = None
+
+
+class AntennaGain(BaseModel):
+    """
+    Antenna gain: the conversion between an antenna temperature and ``Jy/beam``, and
+    how it was measured.
+
+    The gain is the peak temperature that a point source of 1 Jy gives in the map,
+    :math:`G = T_A / S`. :func:`~tolomeo.calibration.antenna_gain` and
+    :func:`~tolomeo.calibration.planet_gain` measure it on the map of a calibrator.
+    The ``to`` methods of :class:`~tolomeo.tod.TimeOrderedData` and
+    :class:`~tolomeo.map.MapResult` store it in their ``gain`` field (a gain given as
+    a number has only ``value``), :func:`~tolomeo.io.write_map` writes it in the FITS
+    header and :func:`~tolomeo.io.write_gain` in a YAML file.
+
+    Attributes
+    ----------
+    value : float
+        Antenna gain :math:`G = T_A / S`, in ``K/Jy``. Positive.
+    stat_error : float, optional
+        Statistical error of ``value`` (1 sigma), from the fit, in ``K/Jy``. Defaults
+        to ``None``: not known.
+    model_error : float, optional
+        Error of ``value`` from the model of the calibrator (its brightness
+        temperature or its flux density), in ``K/Jy``. It does not include the other
+        systematic errors (beam, opacity, pointing). Defaults to ``None``: not known.
+    frequency : float, optional
+        Frequency at which the gain and its beam were measured, in GHz: the one given
+        to :func:`~tolomeo.calibration.antenna_gain` or
+        :func:`~tolomeo.calibration.planet_gain`. It goes with the gain in its YAML
+        file, but not in the FITS header of a map, which is at the frequency of the
+        gain: the ``to`` methods give it to data without a frequency. Defaults to
+        ``None``: not known.
+    mjd : float, optional
+        Modified Julian date of the observation of the calibrator: the ``mjd`` of its
+        map, or the time given to :func:`~tolomeo.calibration.planet_gain`. The gain
+        of SRT at 90 GHz changes from one session to another, so it tells which
+        session the gain belongs to. Defaults to ``None``: not known.
+    mean_elevation : float, optional
+        Mean elevation of the observation of the calibrator, in degrees, the
+        ``mean_elevation`` (``MEANEL``) of its map: the gain changes with the
+        elevation, so it tells how far it is from that of a map it is applied to. Not
+        the elevation of the map that carries the gain, which is
+        :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
+        Defaults to ``None``: not known.
+    beam : Beam, optional
+        The beam fitted on the map of the calibrator. With the frequency of the map,
+        its solid angle (``beam.area``) converts a flux density per beam to a
+        brightness temperature. It goes with the gain in its YAML file and in the FITS
+        header of a map (see :func:`~tolomeo.io.write_map`). Defaults to ``None``:
+        not known.
+    source : Calibrator, optional
+        The source the gain was measured on, and the model of its flux density.
+        Defaults to ``None``: not known.
+    fit : CalibratorFit, optional
+        The fit of the map of the calibrator. It goes with the gain in its YAML file,
+        not in the FITS header of a map. Defaults to ``None``: not known, as for a
+        gain given as a number or read from the FITS header of a map.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    value: float = Field(gt=0)  # in K/Jy
+    stat_error: float | None = None  # in K/Jy
+    model_error: float | None = None  # in K/Jy
+    frequency: float | None = None  # in GHz
     mjd: float | None = None
-    mean_elevation: float | None = None
+    mean_elevation: float | None = None  # in deg
+    beam: Beam | None = None
+    source: Calibrator | None = None
+    fit: CalibratorFit | None = None
 
     def __str__(self) -> str:
-        """Summary of the calibration, one line per fact."""
+        """Summary of the gain, one line per fact; what is not known is left out."""
         lines = []
-        if self.source_name is not None:
+        source, fit = self.source, self.fit
+        if source is not None and source.name is not None:
             when = [] if self.mjd is None else [f"MJD {self.mjd:.4f}"]
             if self.mean_elevation is not None:
                 when.append(f"elevation {self.mean_elevation:.1f} deg")
             when = f" ({', '.join(when)})" if when else ""
-            lines.append(f"Source: {self.source_name}{when}")
-        gain = f"Gain: {self.gain:.4g} +/- {self.gain_error:.2g} (stat)"
-        if self.gain_model_error is not None:
-            gain += f" +/- {self.gain_model_error:.2g} (model)"
+            lines.append(f"Source: {source.name}{when}")
+        gain = f"Gain: {self.value:.4g}"
+        if self.stat_error is not None:
+            gain += f" +/- {self.stat_error:.2g} (stat)"
+        if self.model_error is not None:
+            gain += f" +/- {self.model_error:.2g} (model)"
         lines.append(gain + " K/Jy")
-        flux = f"Flux density: {self.flux:.4g} Jy"
-        if self.t_b is not None:
-            flux += f" (T_B {self.t_b:.2f} K)"
-        lines.append(
-            f'{flux}, diameter {self.diameter:.2f}", dilution {self.dilution:.3f}'
-        )
-        lines.append(
-            f'Beam core: FWHM {self.fwhm_major:.2f}" x {self.fwhm_minor:.2f}", '
-            f"major axis at {self.angle:.1f} deg from x"
-        )
-        lines.append(
-            f"Halo: height {self.halo_height:.3g} of the peak, FWHM "
-            f'{self.halo_fwhm:.1f}"'
-        )
-        lines.append(
-            f'Position: ({self.x0:.2f}", {self.y0:.2f}") from the centre of the map'
-        )
-        lines.append(f"Fit: {self.n_pixels} pixels, reduced chi2 {self.chi2_red:.3g}")
+        if source is not None and source.flux is not None:
+            flux = f"Flux density: {source.flux:.4g}"
+            if source.flux_error is not None:
+                flux += f" +/- {source.flux_error:.2g}"
+            flux += " Jy"
+            if source.t_b is not None:
+                flux += f" (T_B {source.t_b:.2f} K)"
+            if source.diameter is not None:
+                flux += f', diameter {source.diameter:.2f}"'
+            if fit is not None:
+                flux += f", dilution {fit.dilution:.3f}"
+            lines.append(flux)
+        if self.beam is not None:
+            beam = self.beam
+            lines.append(
+                f'Beam core: FWHM {beam.fwhm_major:.2f}" x {beam.fwhm_minor:.2f}", '
+                f"major axis at {beam.angle:.1f} deg from x"
+            )
+            lines.append(
+                f"Halo: height {beam.halo_height:.3g} of the peak, FWHM "
+                f'{beam.halo_fwhm:.1f}"'
+            )
+        if fit is not None:
+            lines.append(
+                f'Position: ({fit.x0:.2f}", {fit.y0:.2f}") from the centre of the map'
+            )
+            lines.append(f"Fit: {fit.n_pixels} pixels, reduced chi2 {fit.chi2_red:.3g}")
         return "\n".join(lines)
 
     def info(self) -> None:
-        """Print the summary of the calibration, the same text as ``str(result)``."""
+        """Print the summary of the gain, the same text as ``str(gain)``."""
         print(self)
 
-    @property
-    def beam_area(self) -> float:
-        r"""
-        Solid angle of the fitted beam, core and halo, in square arcsec.
 
-        The integral of the beam, 1 at its peak:
-
-        .. math::
-
-            \Omega_B = 2\pi\left[(1 - \eta)\,\sigma_x\sigma_y + \eta\,\sigma_h^2\right],
-
-        with :math:`\eta` the ``halo_height`` and :math:`\sigma = \mathrm{FWHM} /
-        \sqrt{8 \ln 2}` the standard deviations of the core (``fwhm_major``,
-        ``fwhm_minor``) and of the halo (``halo_fwhm``). Without a halo it is
-        :math:`\pi\,\mathrm{FWHM}_\mathrm{maj}\mathrm{FWHM}_\mathrm{min} / (4\ln 2)`.
-        """
-        sx = self.fwhm_major * _FWHM2SIGMA
-        sy = self.fwhm_minor * _FWHM2SIGMA
-        sh = self.halo_fwhm * _FWHM2SIGMA
-
-        return 2 * np.pi * ((1 - self.halo_height) * sx * sy + self.halo_height * sh**2)
-
-
-def _gain_info(gain: Any) -> GainInfo | None:
+def _as_gain(gain: Any) -> AntennaGain | None:
     """
     The gain to store on the data, from the ``gain`` argument of a ``to`` method.
 
     Parameters
     ----------
-    gain : float, str, Quantity, GainInfo, AntennaGain or None
-        ``None`` gives ``None``, and a :class:`GainInfo` is returned as it is. An
-        object with a ``gain`` attribute, as
-        :class:`~tolomeo.calibration.AntennaGain`, gives its value, its errors, the
-        frequency, its beam, its calibrator and the time and elevation of its
-        observation (``gain``, ``gain_error``, ``gain_model_error``, ``frequency``,
-        ``fwhm_major``, ``fwhm_minor``, ``angle``, ``halo_height``, ``halo_fwhm``,
-        ``source_name``, ``mjd`` and
-        ``mean_elevation``). Anything else is read by :func:`_to_unit` in ``K/Jy``,
-        without errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
+    gain : float, str, Quantity, AntennaGain or None
+        ``None`` gives ``None``, and an :class:`AntennaGain` is returned as it is:
+        the one of :func:`~tolomeo.calibration.antenna_gain`, of a gain file or of
+        other data. Anything else is read by :func:`_to_unit` in ``K/Jy``, without
+        errors: a number is in ``K/Jy``, ``"28 mK/Jy"`` is converted.
 
     Returns
     -------
-    GainInfo or None
+    AntennaGain or None
         The gain, or ``None`` if ``gain`` is ``None``.
 
     Raises
@@ -406,61 +375,34 @@ def _gain_info(gain: Any) -> GainInfo | None:
     """
     if gain is None:
         return None
-    if isinstance(gain, GainInfo):
+    if isinstance(gain, AntennaGain):
         return gain
-    if hasattr(gain, "gain"):
-        value = gain.gain
-        stat_error = gain.gain_error
-        model_error = gain.gain_model_error
-        frequency = gain.frequency
-        calibrator = gain.source_name
-        mjd = gain.mjd
-        mean_elevation = gain.mean_elevation
 
-        beam = BeamInfo(
-            fwhm_major=gain.fwhm_major,
-            fwhm_minor=gain.fwhm_minor,
-            angle=gain.angle,
-            halo_height=gain.halo_height,
-            halo_fwhm=gain.halo_fwhm,
-        )
-
-        return GainInfo(
-            value=value,
-            stat_error=stat_error,
-            model_error=model_error,
-            frequency=frequency,
-            calibrator=calibrator,
-            mjd=mjd,
-            mean_elevation=mean_elevation,
-            beam=beam,
-        )
-
-    return GainInfo(value=_to_unit(gain, u.K / u.Jy))
+    return AntennaGain(value=_to_unit(gain, u.K / u.Jy))
 
 
 def _resolve_gain(
-    current: GainInfo | None, gain: Any
-) -> tuple[GainInfo | None, float | None]:
+    current: AntennaGain | None, gain: Any
+) -> tuple[AntennaGain | None, float | None]:
     """
     The gain of a conversion, and the one to store on the converted data.
 
     Parameters
     ----------
-    current : GainInfo or None
+    current : AntennaGain or None
         Gain already stored on the data, by an earlier conversion.
     gain : Any
-        The ``gain`` argument of the ``to`` method, read by :func:`_gain_info`.
+        The ``gain`` argument of the ``to`` method, read by :func:`_as_gain`.
         ``None`` keeps ``current``: a conversion that does not need a gain (``K`` to
         ``mK``, ``Jy/beam`` to ``mJy/beam``) does not change the calibration of the
         data, and the way back to ``K`` uses the gain the data were converted with.
 
     Returns
     -------
-    gain_info : GainInfo or None
+    stored : AntennaGain or None
         The gain to store on the converted data.
     value : float or None
-        ``gain_info.value``, in ``K/Jy``, for :func:`_conversion_factor`; ``None`` if
+        ``stored.value``, in ``K/Jy``, for :func:`_conversion_factor`; ``None`` if
         no gain is known.
 
     Raises
@@ -469,24 +411,24 @@ def _resolve_gain(
         If the data already have a gain and ``gain`` has another value: going back to
         ``K`` with another gain would give temperatures wrong by the ratio of the two.
     """
-    gain_info = current if gain is None else _gain_info(gain)
+    stored = current if gain is None else _as_gain(gain)
 
-    if (current is not None and gain_info is not None) and not isclose(
-        gain_info.value, current.value
+    if (current is not None and stored is not None) and not isclose(
+        stored.value, current.value
     ):
         raise ValueError(
             f"The data were converted with a gain of {current.value:.6g} K/Jy, not "
-            f"{gain_info.value:.6g} K/Jy: convert them with the same gain. A map "
+            f"{stored.value:.6g} K/Jy: convert them with the same gain. A map "
             "smoothed after the conversion still stores the gain at its original "
             "resolution: remove it with `model_copy(update={'gain': None})` first."
         )
 
-    value = gain_info.value if gain_info is not None else None
+    value = stored.value if stored is not None else None
 
-    return gain_info, value
+    return stored, value
 
 
-def _resolve_frequency(current: float | None, gain: GainInfo | None) -> float | None:
+def _resolve_frequency(current: float | None, gain: AntennaGain | None) -> float | None:
     """
     Frequency of a conversion, and the one to store on the converted data.
 
@@ -499,7 +441,7 @@ def _resolve_frequency(current: float | None, gain: GainInfo | None) -> float | 
     ----------
     current : float or None
         Frequency of the data, in GHz; None if not known.
-    gain : GainInfo or None
+    gain : AntennaGain or None
         The gain of the conversion, from :func:`_resolve_gain`.
 
     Returns
@@ -771,7 +713,7 @@ def antenna_gain(
         measure of the same days for a variable source like 3C84.
     flux_error : float or None, optional
         Error of ``flux``, in Jy. Its relative value is that of the gain,
-        :math:`\sigma_G = G\,\sigma_S / S`: the ``gain_model_error`` of the result.
+        :math:`\sigma_G = G\,\sigma_S / S`: the ``model_error`` of the result.
         Defaults to ``None``: not known.
     diameter : float, str or :class:`~astropy.units.Quantity`, optional
         Apparent diameter of the source. A number is in arcsec. Defaults to ``0``: a
@@ -792,8 +734,9 @@ def antenna_gain(
     Returns
     -------
     AntennaGain
-        The gain in K/Jy, its error, the fitted beam (core and halo) and position,
-        and the quality of the fit.
+        The gain in K/Jy and its errors, the fitted beam (core and halo), the source
+        (its name, the one of the map, its flux density and diameter), and the
+        position of the source and the quality of the fit.
 
     Raises
     ------
@@ -801,9 +744,9 @@ def antenna_gain(
         If the map is not in a temperature, if ``flux`` is not positive or
         ``flux_error`` is negative, if the map has no data, if the source is too close
         to the edge of the map, if the map has no source above its median, if the square
-        of the fit has no room for a halo, if the fit fails, if a fitted FWHM of the
-        core is at its limit, or if the fit finds a halo (its height above three times
-        its error) with its FWHM at a limit.
+        of the fit has no room for a halo, if the fit fails, if the fitted amplitude is
+        0, if a fitted FWHM of the core is at its limit, or if the fit finds a halo (its
+        height above three times its error) with its FWHM at a limit.
     """
     unit = getattr(sky_map, "unit", None)
     if unit is not None and not _is_temperature(unit):
@@ -862,6 +805,12 @@ def antenna_gain(
         raise ValueError(f"The fit failed: {fit.message}")
 
     amplitude, x0, y0, fwhm_x, fwhm_y, phi, offset, eta, rho = fit.x
+    # at its lower bound: no source, and no gain (it must be positive)
+    if amplitude <= 0:
+        raise ValueError(
+            "The fitted amplitude is 0: the fit sees no source. Is the source in the "
+            "map, and is `fwhm` right?"
+        )
 
     # the errors from the inverse of J^T J, scaled by the reduced chi2: right also
     # when the noise is known up to a constant. pinv: for a round beam the angle is
@@ -904,28 +853,39 @@ def antenna_gain(
         fwhm_x, fwhm_y, phi = fwhm_y, fwhm_x, phi + np.pi / 2
     angle = (np.rad2deg(phi) + 90) % 180 - 90
 
-    gain = float(amplitude * to_kelvin / flux)
-    gain_model_error = None if flux_error is None else gain * flux_error / flux
+    value = float(amplitude * to_kelvin / flux)
+    model_error = None if flux_error is None else value * flux_error / flux
 
-    return AntennaGain(
-        gain=gain,
-        gain_error=float(errors[0] * to_kelvin / flux),
-        gain_model_error=gain_model_error,
-        frequency=None if frequency is None else _to_unit(frequency, u.GHz),
-        flux=float(flux),
-        diameter=float(diameter),
-        dilution=dilution,
+    beam = Beam(
         fwhm_major=float(fwhm_x),
         fwhm_minor=float(fwhm_y),
         angle=float(angle),
         halo_height=float(eta),
         halo_fwhm=float(rho * np.sqrt(fwhm_x * fwhm_y)),
+    )
+    source = Calibrator(
+        name=getattr(sky_map, "source_name", None),
+        flux=float(flux),
+        flux_error=None if flux_error is None else float(flux_error),
+        diameter=float(diameter),
+    )
+    quality = CalibratorFit(
         x0=float(x0 + origin[0]),
         y0=float(y0 + origin[1]),
         offset=float(offset),
+        dilution=dilution,
         chi2_red=chi2_red,
         n_pixels=n_pixels,
-        source_name=getattr(sky_map, "source_name", None),
+    )
+
+    return AntennaGain(
+        value=value,
+        stat_error=float(errors[0] * to_kelvin / flux),
+        model_error=model_error,
+        frequency=None if frequency is None else _to_unit(frequency, u.GHz),
         mjd=getattr(sky_map, "mjd", None),
         mean_elevation=getattr(sky_map, "mean_elevation", None),
+        beam=beam,
+        source=source,
+        fit=quality,
     )

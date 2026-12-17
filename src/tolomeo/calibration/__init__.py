@@ -6,18 +6,19 @@ The responsivity of every detector comes from a calibration (for now the skydips
 of the antenna, which turns a temperature into a flux density, comes from the map of a
 planet (:func:`planet_gain`) or of a source of known flux density
 (:func:`antenna_gain`); the conversions between a temperature and ``Jy/beam`` store it
-on the data as a :class:`GainInfo`.
+on the data as an :class:`AntennaGain`.
 """
 
 from ._calibrate import antenna_temperature
-from ._gain import AntennaGain, BeamInfo, GainInfo, antenna_gain
+from ._gain import AntennaGain, Beam, Calibrator, CalibratorFit, antenna_gain
 from ._planetary import brightness_temperature, planet_flux, planet_gain
 from ._skydip import skydip_responsivity
 
 __all__ = [
     "AntennaGain",
-    "BeamInfo",
-    "GainInfo",
+    "Beam",
+    "Calibrator",
+    "CalibratorFit",
     "antenna_gain",
     "antenna_temperature",
     "brightness_temperature",

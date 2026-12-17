@@ -2,15 +2,15 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from tolomeo.calibration import BeamInfo, GainInfo
+from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
 from tolomeo.io import read_gain, write_gain
 
-GAIN = GainInfo(
+GAIN = AntennaGain(
     value=0.02795,
     stat_error=3.5e-4,
     model_error=1.4e-3,
-    calibrator="MARS",
     mjd=60765.92,
+    source=Calibrator(name="MARS"),
 )
 PROVENANCE = {
     "map": "maps/mars.fits",
@@ -33,7 +33,7 @@ def test_gain_round_trip(tmp_path):
 def test_gain_round_trip_with_beam(tmp_path):
     # The beam is written as a mapping with the names of its fields, and read back.
     path = tmp_path / "gain.yaml"
-    beam = BeamInfo(
+    beam = Beam(
         fwhm_major=22.6, fwhm_minor=17.37, angle=17.2, halo_height=0.1, halo_fwhm=55.0
     )
     gain = GAIN.model_copy(update={"beam": beam})
@@ -54,11 +54,36 @@ def test_gain_file_has_two_blocks(tmp_path):
     # The gain block holds only the known fields, and the order of the keys is kept.
     path = tmp_path / "gain.yaml"
 
-    write_gain(path, GainInfo(value=0.028, calibrator="MARS"), PROVENANCE)
+    write_gain(
+        path, AntennaGain(value=0.028, source=Calibrator(name="MARS")), PROVENANCE
+    )
 
     data = yaml.safe_load(path.read_text())
     assert list(data) == ["gain", "provenance"]
-    assert data["gain"] == {"value": 0.028, "calibrator": "MARS"}
+    assert data["gain"] == {"value": 0.028, "source": {"name": "MARS"}}
+
+
+def test_gain_round_trip_of_a_measured_gain(tmp_path):
+    # The source and the fit of antenna_gain are written with the gain, as mappings,
+    # and read back.
+    path = tmp_path / "gain.yaml"
+    source = Calibrator(name="3C84", flux=23.87, flux_error=0.35, diameter=0.0)
+    fit = CalibratorFit(
+        x0=1.2, y0=-0.4, offset=0.003, dilution=0.98, chi2_red=1.07, n_pixels=3721
+    )
+    gain = GAIN.model_copy(update={"source": source, "fit": fit})
+
+    write_gain(path, gain, PROVENANCE)
+
+    block = yaml.safe_load(path.read_text())["gain"]
+    assert block["source"] == {
+        "name": "3C84",
+        "flux": 23.87,
+        "flux_error": 0.35,
+        "diameter": 0.0,
+    }
+    assert block["fit"]["n_pixels"] == 3721
+    assert read_gain(path) == gain
 
 
 def test_gain_without_provenance(tmp_path):
