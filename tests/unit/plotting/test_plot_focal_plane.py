@@ -1,9 +1,12 @@
 import matplotlib.pyplot as plt
 import numpy as np
+import pytest
+from matplotlib.collections import PatchCollection
 from matplotlib.figure import Figure
 
 from tolomeo.beammap import BeamMap, ChannelFlag
 from tolomeo.plotting import plot_focal_plane
+from tolomeo.plotting._focal_plane import _hex_geometry
 
 ARCMIN = np.deg2rad(1 / 60)
 
@@ -102,3 +105,53 @@ def test_plot_focal_plane_new_file_lists_every_reason():
     ]
 
     plt.close(fig)
+
+
+def test_plot_focal_plane_good_only():
+    # Only the good channels, as hexagons: one per channel with a position, and the
+    # legend counts them.
+    beammap = BeamMap(
+        channel_ids=np.arange(5),
+        flags=np.array([0, 0, 0, ChannelFlag.LOW_SNR, ChannelFlag.FIT_FAILED]),
+        lat=np.array([0.0, 0.0, 0.3, 0.2, np.nan]) * ARCMIN,
+        lon=np.array([0.0, 0.35, 0.17, 1.0, np.nan]) * ARCMIN,
+    )
+
+    fig = plot_focal_plane(beammap, good_only=True)
+
+    ax = fig.axes[0]
+    texts = [text.get_text() for text in ax.get_legend().get_texts()]
+    assert texts == ["good: 3"]
+    (hexagons,) = [c for c in ax.collections if isinstance(c, PatchCollection)]
+    assert len(hexagons.get_paths()) == 3
+
+    plt.close(fig)
+
+
+# -----------------------------------------------------------------------------
+# _hex_geometry
+# -----------------------------------------------------------------------------
+
+
+def test_hex_geometry_of_a_hexagonal_lattice():
+    # A lattice of pitch 2 turned by 10 degrees: hexagons of circumradius 2 / sqrt(3),
+    # turned by 10 degrees.
+    pitch, turn = 2.0, np.deg2rad(10.0)
+    i, j = np.meshgrid(np.arange(-3, 4), np.arange(-3, 4))
+    a = pitch * (i + j / 2)
+    b = pitch * j * np.sqrt(3) / 2
+    x = a * np.cos(turn) - b * np.sin(turn)
+    y = a * np.sin(turn) + b * np.cos(turn)
+
+    radius, orientation = _hex_geometry(x.ravel(), y.ravel(), fallback_radius=1.0)
+
+    assert radius == pytest.approx(pitch / np.sqrt(3), rel=1e-12)
+    assert orientation == pytest.approx(turn, abs=1e-12)
+
+
+def test_hex_geometry_without_two_positions():
+    # One channel with a position: no pitch, the fallback radius.
+    x = np.array([0.0, np.nan])
+    y = np.array([0.0, np.nan])
+
+    assert _hex_geometry(x, y, fallback_radius=0.3) == (0.3, 0.0)
