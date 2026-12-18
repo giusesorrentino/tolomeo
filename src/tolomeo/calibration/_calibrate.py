@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.units import _is_temperature
+from ._skydip import Responsivity
 
 # tod imports calibration (the gain): here Scan is only an annotation
 if TYPE_CHECKING:
@@ -16,7 +17,7 @@ __all__ = ["antenna_temperature"]
 
 def antenna_temperature(
     scan: Scan,
-    responsivity: NDArray[np.float64],
+    responsivity: Responsivity,
     *,
     tau_atm: float | None = None,
 ) -> Scan:
@@ -33,9 +34,10 @@ def antenna_temperature(
     ----------
     scan : :class:`~tolomeo.tod.Scan`
         Data to convert. It is not modified.
-    responsivity : :class:`~numpy.ndarray`
-        For example from :func:`~tolomeo.calibration.skydip_responsivity`, in the
-        order of ``scan.channel_ids``: for MISTRAL in rad/K. Shape ``(n_det,)``.
+    responsivity : :class:`~tolomeo.calibration.Responsivity`
+        For example from :func:`~tolomeo.calibration.skydip_responsivity`: for MISTRAL
+        in rad/K. The value of each detector of the scan is taken by its id; the
+        detectors of ``responsivity`` that the scan does not have are ignored.
     tau_atm : float, optional
         If given, the signal is also divided by ``exp(-tau_atm * airmass)``, the
         transmission of the atmosphere at the elevation of each sample, so that the
@@ -51,9 +53,9 @@ def antenna_temperature(
     Raises
     ------
     ValueError
-        If the TOD is already in a temperature unit (converted twice), if
-        ``responsivity`` does not have one value per detector, or if one of them is
-        zero or not finite.
+        If the TOD is already in a temperature unit (converted twice), if a detector
+        of the scan has no value in ``responsivity`` (the message gives their ids), or
+        if the value of a detector of the scan is zero or not finite.
 
     Notes
     -----
@@ -84,15 +86,26 @@ def antenna_temperature(
             f"The TOD is already in {scan.tod.unit!r}: it has been calibrated."
         )
 
-    n_det = scan.tod.n_det
-    responsivity = np.asarray(responsivity, dtype=np.float64)
+    # the position of every id in the responsivity, whose order can differ
+    positions = {
+        channel_id: k for k, channel_id in enumerate(responsivity.channel_ids.tolist())
+    }
 
-    if responsivity.shape != (n_det,):
+    missing = [
+        channel_id for channel_id in scan.channel_ids if channel_id not in positions
+    ]
+    if missing:
         raise ValueError(
-            f"`responsivity` has shape {responsivity.shape}, expected ({n_det},)."
+            f"{len(missing)} detectors of the scan have no responsivity (ids: "
+            f"{missing}): the skydips do not have them."
         )
 
-    invalid = ~np.isfinite(responsivity) | (responsivity == 0)
+    n_det = scan.tod.n_det
+    values = responsivity.values[
+        [positions[channel_id] for channel_id in scan.channel_ids]
+    ]
+
+    invalid = ~np.isfinite(values) | (values == 0)
     if invalid.any():
         ids = [scan.channel_ids[i] for i in np.flatnonzero(invalid)]
         raise ValueError(
@@ -100,7 +113,7 @@ def antenna_temperature(
             f"responsivity (ids: {ids[:10]}{'...' if len(ids) > 10 else ''})."
         )
 
-    signal = scan.tod.signal / responsivity[None, :]
+    signal = scan.tod.signal / values[None, :]
 
     if tau_atm is not None:
         signal /= _transmission(scan.pointing.el, tau_atm)[:, None]

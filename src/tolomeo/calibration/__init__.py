@@ -12,13 +12,14 @@ on the data as an :class:`AntennaGain`.
 from ._calibrate import antenna_temperature
 from ._gain import AntennaGain, Beam, Calibrator, CalibratorFit, antenna_gain
 from ._planetary import brightness_temperature, planet_flux, planet_gain
-from ._skydip import skydip_responsivity
+from ._skydip import Responsivity, skydip_responsivity
 
 __all__ = [
     "AntennaGain",
     "Beam",
     "Calibrator",
     "CalibratorFit",
+    "Responsivity",
     "antenna_gain",
     "antenna_temperature",
     "brightness_temperature",

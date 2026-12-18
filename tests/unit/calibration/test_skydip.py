@@ -1,19 +1,47 @@
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
-from tolomeo.calibration import skydip_responsivity
+from tolomeo.calibration import Responsivity, skydip_responsivity
 from tolomeo.io import SkyDip
 
 T_ATM = 267.0
 TAU_ATM = 0.16
+CHANNEL_IDS = np.array([3, 7, 12, 20])
 RESPONSIVITY = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin
 
 
-def _skydip(responsivity=RESPONSIVITY, el=None, offset=5.0):
+def _skydip(responsivity=RESPONSIVITY, el=None, offset=5.0, channel_ids=CHANNEL_IDS):
     """A skydip whose signal is exactly ``offset + responsivity * T_sky``."""
     el = np.linspace(np.deg2rad(20), np.deg2rad(80), 200) if el is None else el
     t_sky = T_ATM * (1 - np.exp(-TAU_ATM / np.sin(el)))
-    return SkyDip(el=el, signal=offset + t_sky[:, None] * responsivity[None, :])
+    return SkyDip(
+        el=el,
+        signal=offset + t_sky[:, None] * responsivity[None, :],
+        channel_ids=channel_ids,
+    )
+
+
+# -----------------------------------------------------------------------------
+# Responsivity
+# -----------------------------------------------------------------------------
+
+
+def test_responsivity_shapes_must_match():
+    with pytest.raises(ValueError, match=r"same length"):
+        Responsivity(channel_ids=CHANNEL_IDS, values=RESPONSIVITY[:3])
+
+
+def test_responsivity_ids_must_be_unique():
+    with pytest.raises(ValueError, match=r"more than once: \[3\]"):
+        Responsivity(channel_ids=np.array([3, 3, 12, 20]), values=RESPONSIVITY)
+
+
+def test_responsivity_is_frozen():
+    responsivity = Responsivity(channel_ids=CHANNEL_IDS, values=RESPONSIVITY)
+
+    with pytest.raises(ValidationError):
+        responsivity.values = -RESPONSIVITY
 
 
 # -----------------------------------------------------------------------------
@@ -24,7 +52,8 @@ def _skydip(responsivity=RESPONSIVITY, el=None, offset=5.0):
 def test_skydip_responsivity_recovers_the_slope():
     responsivity = skydip_responsivity([_skydip()], T_atm=T_ATM, tau_atm=TAU_ATM)
 
-    np.testing.assert_allclose(responsivity, RESPONSIVITY)
+    np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+    np.testing.assert_array_equal(responsivity.channel_ids, CHANNEL_IDS)
 
 
 def test_skydip_responsivity_median_of_the_skydips():
@@ -33,7 +62,15 @@ def test_skydip_responsivity_median_of_the_skydips():
 
     responsivity = skydip_responsivity(skydips, T_atm=T_ATM, tau_atm=TAU_ATM)
 
-    np.testing.assert_allclose(responsivity, RESPONSIVITY)
+    np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+
+
+def test_skydip_responsivity_different_detectors_raises():
+    # The median is taken detector by detector: the skydips must have the same ids.
+    other = _skydip(channel_ids=np.array([3, 7, 12, 21]))
+
+    with pytest.raises(ValueError, match=r"channel_ids"):
+        skydip_responsivity([_skydip(), other])
 
 
 def test_skydip_responsivity_constant_elevation_warns():
@@ -45,7 +82,7 @@ def test_skydip_responsivity_constant_elevation_warns():
             [flat, _skydip()], T_atm=T_ATM, tau_atm=TAU_ATM
         )
 
-    np.testing.assert_allclose(responsivity, RESPONSIVITY)
+    np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
 
 
 def test_skydip_responsivity_no_usable_skydip_raises():

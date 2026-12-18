@@ -119,7 +119,7 @@ def write_roma_fits(
         # TOD in kelvin, with the skydip of the same night. Without a usable skydip
         # read_skydip raises FileNotFoundError: skip these three lines, and the TOD
         # stays in the units of the instrument (rad)
-        skydips = read_skydip("path/to/gain_cal/", scan.channel_ids)
+        skydips = read_skydip("path/to/gain_cal/")
         responsivity = skydip_responsivity(skydips)
         scan = antenna_temperature(scan, responsivity, tau_atm=0.16)
 

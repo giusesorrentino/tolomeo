@@ -2,10 +2,16 @@ import numpy as np
 import pytest
 
 from tests.common import make_scan
-from tolomeo.calibration import antenna_temperature
+from tolomeo.calibration import Responsivity, antenna_temperature
 
 TAU_ATM = 0.16
-RESPONSIVITY = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin
+VALUES = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin, one per detector
+
+
+def _responsivity(scan, values=VALUES):
+    """The responsivity of the detectors of ``scan``, in its order."""
+    ids = np.array(scan.channel_ids, dtype=np.int64)
+    return Responsivity(channel_ids=ids, values=values)
 
 
 # -----------------------------------------------------------------------------
@@ -16,9 +22,9 @@ RESPONSIVITY = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin
 def test_antenna_temperature_divides_by_the_responsivity():
     scan = make_scan()
 
-    calibrated = antenna_temperature(scan, RESPONSIVITY)
+    calibrated = antenna_temperature(scan, _responsivity(scan))
 
-    np.testing.assert_allclose(calibrated.tod.signal, scan.tod.signal / RESPONSIVITY)
+    np.testing.assert_allclose(calibrated.tod.signal, scan.tod.signal / VALUES)
     assert calibrated.tod.unit == "K"
     assert calibrated.tod.temperature_type == "antenna"  # the T_A* of the skydips
 
@@ -27,7 +33,7 @@ def test_antenna_temperature_does_not_modify_the_input():
     scan = make_scan()
     original = scan.tod.signal.copy()
 
-    antenna_temperature(scan, RESPONSIVITY)
+    antenna_temperature(scan, _responsivity(scan))
 
     np.testing.assert_array_equal(scan.tod.signal, original)
     assert scan.tod.unit == "rad"
@@ -41,7 +47,7 @@ def test_antenna_temperature_twice_raises(unit):
     scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": unit})})
 
     with pytest.raises(ValueError, match=r"already in"):
-        antenna_temperature(scan, RESPONSIVITY)
+        antenna_temperature(scan, _responsivity(scan))
 
 
 def test_antenna_temperature_opacity_correction():
@@ -49,23 +55,45 @@ def test_antenna_temperature_opacity_correction():
     # atmosphere at the elevation of every sample.
     scan = make_scan()
 
-    calibrated = antenna_temperature(scan, RESPONSIVITY, tau_atm=TAU_ATM)
+    calibrated = antenna_temperature(scan, _responsivity(scan), tau_atm=TAU_ATM)
 
     transmission = np.exp(-TAU_ATM / np.sin(scan.pointing.el))[:, None]
     np.testing.assert_allclose(
-        calibrated.tod.signal, scan.tod.signal / RESPONSIVITY / transmission
+        calibrated.tod.signal, scan.tod.signal / VALUES / transmission
     )
 
 
-def test_antenna_temperature_wrong_shape_raises():
-    with pytest.raises(ValueError, match=r"`responsivity` has shape"):
-        antenna_temperature(make_scan(), RESPONSIVITY[:3])
+def test_antenna_temperature_takes_the_values_by_id():
+    # The responsivity in another order, with a detector that the scan does not have:
+    # the value of every detector is found by its id, and the other one is ignored,
+    # also if it is not valid.
+    scan = make_scan()
+    ids = np.array(scan.channel_ids, dtype=np.int64)
+    responsivity = Responsivity(
+        channel_ids=np.append(ids[::-1], 999), values=np.append(VALUES[::-1], 0.0)
+    )
+
+    calibrated = antenna_temperature(scan, responsivity)
+
+    np.testing.assert_allclose(calibrated.tod.signal, scan.tod.signal / VALUES)
+
+
+def test_antenna_temperature_missing_detector_raises():
+    scan = make_scan()
+    full = _responsivity(scan)
+    responsivity = Responsivity(
+        channel_ids=full.channel_ids[:-1], values=full.values[:-1]
+    )
+
+    with pytest.raises(ValueError, match=rf"\b{scan.channel_ids[-1]}\b"):
+        antenna_temperature(scan, responsivity)
 
 
 @pytest.mark.parametrize("bad", [0.0, np.nan, np.inf])
 def test_antenna_temperature_invalid_responsivity_raises(bad):
-    responsivity = RESPONSIVITY.copy()
-    responsivity[1] = bad
+    scan = make_scan()
+    values = VALUES.copy()
+    values[1] = bad
 
     with pytest.raises(ValueError, match=r"zero or non-finite responsivity"):
-        antenna_temperature(make_scan(), responsivity)
+        antenna_temperature(scan, _responsivity(scan, values))
