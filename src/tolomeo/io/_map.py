@@ -3,13 +3,17 @@
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import astropy.units as u
 import numpy as np
+from astropy.coordinates import EarthLocation
 from astropy.io import fits
 from astropy.time import Time
 
+from .._lib.messages import _warn
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
 from .._typing import IfExists
 from ..calibration._gain import AntennaGain, Beam, Calibrator
+from ..coordinates._ephemeris import _SRT_LOCATION
 from ..map import MapGeometry, MapResult
 from ._output import output_path
 
@@ -30,6 +34,7 @@ def write_map(
     *,
     extra_header: dict | None = None,
     config: str | None = None,
+    location: EarthLocation | None = _SRT_LOCATION,
     if_exists: IfExists = "error",
 ) -> None:
     """
@@ -50,7 +55,8 @@ def write_map(
       ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
       ``PROJ`` (frame, centre in degrees and projection of the geometry, which
       :func:`read_map` needs for an ``"azel"`` map, whose WCS has neither the centre
-      nor the projection).
+      nor the projection), and for an ``"azel"`` map ``OBSGEO-X``, ``OBSGEO-Y`` and
+      ``OBSGEO-Z`` (``location``).
     * ``"HITS"``: ``result.hits``, with the WCS and ``BUNIT = "count"``.
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
     * ``"CONFIG"``: a table with one column, ``LINE``, that holds the lines of
@@ -71,6 +77,13 @@ def write_map(
         Text that says how the map was made, for example the YAML file of the run. It
         is stored line by line, so that the FITS file is enough to know it. Characters
         that are not ASCII are written as escape sequences (``\\xe8``).
+    location : :class:`~astropy.coordinates.EarthLocation`, optional
+        Position of the telescope, written for an ``"azel"`` map as ``OBSGEO-X``,
+        ``OBSGEO-Y`` and ``OBSGEO-Z``, geocentric (ITRS) in metres: horizontal
+        coordinates depend on where they are measured. Not written for a ``"radec"``
+        map. None writes nothing. Defaults to the Sardinia Radio Telescope, the
+        position that the ephemerides of tolomeo use (``_SRT_LOCATION`` of
+        ``coordinates/_ephemeris.py``).
     if_exists : {"error", "overwrite", "number", "timestamp"}
         What to do if ``path`` exists (see :func:`output_path`): raise
         :class:`FileExistsError`, replace it, or write next to it with ``_001``,
@@ -83,6 +96,12 @@ def write_map(
         If ``path`` exists and ``if_exists`` is ``"error"``.
     ValueError
         If ``path`` does not end with a FITS suffix.
+
+    Warns
+    -----
+    RuntimeWarning
+        If ``location`` is None for an ``"azel"`` map, which then does not say where
+        it was measured.
     """
     path = output_path(Path(path), if_exists)
     check_fits_suffix(path)
@@ -111,6 +130,27 @@ def write_map(
     base["OBSRA"] = (np.rad2deg(geometry.center[0]), "[deg] RA of the map centre")
     base["OBSDEC"] = (np.rad2deg(geometry.center[1]), "[deg] Dec of the map centre")
     base["PROJ"] = (geometry.projection, "Projection of the map")
+
+    if geometry.frame == "azel":
+        if location is None:
+            _warn(
+                f"No `location` for the azel map {path.name}: OBSGEO-X/Y/Z are not "
+                "written, so the map does not say where it was measured.",
+                RuntimeWarning,
+            )
+        else:
+            base["OBSGEO-X"] = (
+                location.x.to_value(u.m),
+                "[m] Observatory geocentric X (ITRS)",
+            )
+            base["OBSGEO-Y"] = (
+                location.y.to_value(u.m),
+                "[m] Observatory geocentric Y (ITRS)",
+            )
+            base["OBSGEO-Z"] = (
+                location.z.to_value(u.m),
+                "[m] Observatory geocentric Z (ITRS)",
+            )
 
     try:
         base["TOLOMEO"] = (version("tolomeo"), "Version of tolomeo")

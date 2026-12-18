@@ -1,12 +1,15 @@
 from pathlib import Path
 
+import astropy.units as u
 import numpy as np
 import pytest
+from astropy.coordinates import EarthLocation
 from astropy.io import fits
 from astropy.time import Time
 
 from tests.common import DEC0, RA0
 from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
+from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.io import read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
@@ -113,6 +116,42 @@ def test_map_round_trip_radec(tmp_path, projection):
     write_map(result, path)
 
     _assert_same_map(read_map(path), result)
+
+
+def test_write_map_azel_location(tmp_path):
+    # An azel map gives the position of the telescope, SRT by default: horizontal
+    # coordinates depend on where they are measured.
+    elsewhere = EarthLocation.from_geodetic(
+        lon=-79.84 * u.deg, lat=38.43 * u.deg, height=800 * u.m
+    )
+    default, other = tmp_path / "default.fits", tmp_path / "other.fits"
+    write_map(_map_result(frame="azel"), default)
+    write_map(_map_result(frame="azel"), other, location=elsewhere)
+
+    for path, location in [(default, _SRT_LOCATION), (other, elsewhere)]:
+        header = fits.getheader(path)
+        for axis in "XYZ":
+            expected = getattr(location, axis.lower()).to_value(u.m)
+            assert header[f"OBSGEO-{axis}"] == pytest.approx(expected)
+
+
+def test_write_map_azel_without_location_warns(tmp_path):
+    path = tmp_path / "map.fits"
+
+    with pytest.warns(RuntimeWarning, match="location"):
+        write_map(_map_result(frame="azel"), path, location=None)
+
+    assert "OBSGEO-X" not in fits.getheader(path)
+
+
+@pytest.mark.parametrize("location", [_SRT_LOCATION, None])
+def test_write_map_radec_has_no_location(tmp_path, location):
+    # A radec map does not depend on where it was measured: no position, and no
+    # warning without one.
+    path = tmp_path / "map.fits"
+    write_map(_map_result(), path, location=location)
+
+    assert "OBSGEO-X" not in fits.getheader(path)
 
 
 def test_map_round_trip_azel(tmp_path):
