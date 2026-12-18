@@ -79,16 +79,20 @@ def test_to_wcs_projection(projection):
     assert wcs.wcs.ctype[0] == f"RA---{projection.upper()}"
 
 
-def test_to_wcs_azel():
-    # Check the linear WCS of an azel map: offsets from the centre, x growing with
-    # the azimuth.
-    wcs = _geometry(frame="azel").to_wcs()
+@pytest.mark.parametrize("projection", ["sin", "tan", "zea"])
+def test_to_wcs_azel(projection):
+    # Check the WCS of an azel map: a frame centred on the source, ALON and ALAT with
+    # the projection of the map, and the longitude equal to minus the azimuth offset,
+    # so that x grows with the azimuth and CDELT1 is negative.
+    wcs = _geometry(frame="azel", projection=projection).to_wcs()
+    proj = projection.upper()
 
-    assert list(wcs.wcs.ctype) == ["AZOFFSET", "ELOFFSET"]
-    np.testing.assert_allclose(wcs.wcs.cdelt, [PIXEL_SIZE / 3600, PIXEL_SIZE / 3600])
+    assert list(wcs.wcs.ctype) == [f"ALON-{proj}", f"ALAT-{proj}"]
+    np.testing.assert_allclose(wcs.wcs.cdelt, [-PIXEL_SIZE / 3600, PIXEL_SIZE / 3600])
     np.testing.assert_allclose(wcs.wcs.crval, [0.0, 0.0])
+    assert wcs.has_celestial  # angles on the sphere, not linear axes
 
-    # the axes are not celestial: no equatorial frame
+    # no equatorial frame
     header = wcs.to_header()
     assert "RADESYS" not in header
     assert "EQUINOX" not in header

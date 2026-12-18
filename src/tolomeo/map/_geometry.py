@@ -71,10 +71,14 @@ class MapGeometry(BaseModel):
             of the ``raj2000`` and ``decj2000`` columns of the MISTRAL files. ``CDELT1``
             is negative: x grows toward the west, so the east is on the left of the
             image, as in the pixelization.
-            ``"azel"``: two linear axes, ``AZOFFSET`` and ``ELOFFSET``, in degrees from
-            the centre. x grows with the azimuth, so ``CDELT1`` is positive. The
-            orientation of the map on the sky changes along the scan, so this WCS
-            cannot give RA and Dec.
+            ``"azel"``: two celestial axes of a frame centred on the source and aligned
+            with azimuth and elevation, ``ALON`` and ``ALAT`` with the projection of
+            the map, and ``CRVAL = (0, 0)``: the offsets from the centre, in degrees.
+            As for an azimuth in FITS (Calabretta & Greisen 2002, A&A 395, 1077,
+            Sect. 3), the longitude is minus the azimuth offset: x grows with the
+            azimuth, so ``CDELT1`` is negative. A longitude comes in ``[0, 360)``: a
+            small negative offset reads as just below 360. The orientation of the map
+            on the sky changes along the scan, so this WCS cannot give RA and Dec.
         """
         step = self.pixel_size / _ARCSEC_PER_DEG  # deg
         ra0, dec0 = np.rad2deg(self.center)
@@ -100,11 +104,12 @@ class MapGeometry(BaseModel):
             wcs.wcs.crval = [ra0, dec0]
             wcs.wcs.crpix = crpix
         else:
-            # offsets from the centre: not celestial types, so astropy treats them as
-            # linear axes
-            wcs.wcs.ctype = ["AZOFFSET", "ELOFFSET"]
+            # offsets from the centre, as the celestial axes of a frame of their own
+            # (ALON/ALAT, Calabretta & Greisen 2002): the longitude is minus the
+            # azimuth offset, as RA grows to the east
+            wcs.wcs.ctype = [f"ALON-{proj}", f"ALAT-{proj}"]
             wcs.wcs.cunit = ["deg", "deg"]
-            wcs.wcs.cdelt = [step, step]  # positive: x grows with azimuth
+            wcs.wcs.cdelt = [-step, step]  # negative: x still grows with azimuth
             wcs.wcs.crval = [0.0, 0.0]  # the source is at offset 0
             wcs.wcs.crpix = crpix  # same as for radec
 
