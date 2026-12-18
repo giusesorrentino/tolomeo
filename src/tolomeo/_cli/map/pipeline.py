@@ -295,9 +295,12 @@ class MapPipeline:
         1. Create the folder of ``config.output.path`` if it does not exist
            (``mkdir(parents=True, exist_ok=True)``).
         2. ``write_map(result, path, extra_header=header, config=config.yaml_text,
-           if_exists=config.output.if_exists)``, with ``header`` from ``_header`` and
-           ``path`` from :func:`~tolomeo.io.output_path`, so that the log names the
-           file written (free, ``write_map`` keeps it).
+           location=location, if_exists=config.output.if_exists)``, with ``header``
+           from ``_header``, ``path`` from :func:`~tolomeo.io.output_path`, so that the
+           log names the file written (free, ``write_map`` keeps it), and ``location``
+           the :class:`~astropy.coordinates.EarthLocation` of ``config.location``, or
+           None without it: ``write_map`` then writes no ``OBSGEO-X/Y/Z`` and warns for
+           an ``"azel"`` map.
         3. If ``config.output.plot`` is set: ``plot_map(result)``, ``fig.savefig(...)``
            to the file of :func:`~tolomeo.io.output_path`
            and ``plt.close(fig)`` so the figure does not stay in memory. The command
@@ -310,11 +313,18 @@ class MapPipeline:
         map_path.parent.mkdir(parents=True, exist_ok=True)
         logger.info(f"[OUTPUT] Writing the map to {map_path}")
 
+        location = (
+            None
+            if self.config.location is None
+            else self.config.location.to_earth_location()
+        )
+
         write_map(
             result=result,
             path=map_path,
             extra_header=header,
             config=self.config.yaml_text,
+            location=location,
             if_exists=out.if_exists,
         )
 

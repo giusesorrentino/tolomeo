@@ -23,6 +23,15 @@ Example::
                                      #   beammap is optional: without it, it is at zero
                                      #   offset
 
+    location: srt                    # optional, default srt: the telescope, for the
+                                     #   ephemerides of `comoving` and the OBSGEO-X/Y/Z
+                                     #   of an azel map. Also a site of astropy (its
+                                     #   list is downloaded), null for none, or:
+    # location:
+    #   lon: 9.2451601               # degrees, positive to the east
+    #   lat: 39.4930382              # degrees
+    #   height: 650                  # metres, above the WGS84 ellipsoid
+
     geometry:                        # MapGeometry
       nx: 384
       ny: 384
@@ -98,9 +107,10 @@ directory where ``tolomeo`` is launched.
 
 Units: the name of a key never carries a unit. A key with a physical dimension has an
 implicit unit (written in the comments above: arcsec for ``pixel_size`` and the offsets,
-arcmin for ``radius``, degrees for ``center``, kelvin for ``T_atm``, Hz for the
-frequencies of the filters). A plain number is in that unit; a string with a number and a
-unit is converted to it with :mod:`astropy.units`. These lines are the same::
+arcmin for ``radius``, degrees for ``center``, ``lon`` and ``lat``, metres for
+``height``, kelvin for ``T_atm``, Hz for the frequencies of the filters). A plain number
+is in that unit; a string with a number and a unit is converted to it with
+:mod:`astropy.units`. These lines are the same::
 
     pixel_size: 4.0
     pixel_size: 4 arcsec
@@ -115,13 +125,22 @@ from typing import Any, Literal, Self, get_args
 
 import astropy.units as u
 import yaml
+from astropy.coordinates import EarthLocation, UnknownSiteException
 from numpy import deg2rad
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..._lib.messages import _warn
-from ..._lib.units import Kelvin, _conversion_factor, _is_flux_per_beam, _to_unit
+from ..._lib.units import (
+    Degrees,
+    Kelvin,
+    Meters,
+    _conversion_factor,
+    _is_flux_per_beam,
+    _to_unit,
+)
 from ..._typing import IfExists, ResidualNorm, SolarSystemBody, Solver
 from ...calibration._gain import AntennaGain, _as_gain
+from ...coordinates._ephemeris import _SRT_LOCATION
 from ...io import read_scan
 from ...io._map import check_fits_suffix
 from ...map import MapGeometry
@@ -129,6 +148,41 @@ from ...masks._masks import Mask
 from ...processing import FilteringConfig, FrequencyFilter
 from ...tod import Scan, ScanSpec
 from .._yaml import _check_keys, _required, _resolve
+
+
+class LocationConfig(BaseModel):
+    """
+    The position of a telescope on the Earth, in geodetic coordinates on the WGS84
+    ellipsoid.
+
+    ``lon`` is positive to the east, from -180 to 360 deg, so that both conventions are
+    accepted; ``lat`` is from -90 to 90 deg; ``height`` is above the ellipsoid. A number
+    is in degrees for ``lon`` and ``lat`` and in metres for ``height``; a string with a
+    unit (``"9.245 deg"``, ``"0.65 km"``) is converted. All three are required, and an
+    unknown key is an error.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    lon: Degrees = Field(ge=-180.0, le=360.0)
+    lat: Degrees = Field(ge=-90.0, le=90.0)
+    height: Meters
+
+    def to_earth_location(self) -> EarthLocation:
+        """
+        The position as an :class:`~astropy.coordinates.EarthLocation`.
+
+        It is what :meth:`~tolomeo.tod.Scan.make_comoving` and
+        :func:`~tolomeo.io.write_map` take as ``location``.
+
+        Returns
+        -------
+        :class:`~astropy.coordinates.EarthLocation`
+            The telescope at ``lon``, ``lat`` and ``height`` on the WGS84 ellipsoid.
+        """
+        return EarthLocation.from_geodetic(
+            lon=self.lon, lat=self.lat, height=self.height
+        )
 
 
 class NoiseConfig(BaseModel):
@@ -370,15 +424,15 @@ class MapConfig(BaseModel):
 
     Every section is a field, with the arguments of one step of the pipeline: only
     ``scan`` and ``output`` are required. An unknown key is an error, inside a section
-    and at the top level, so that a typo does not go unnoticed; a section with an old
-    name (``cleaning``, ``gls``) raises with its new one. A relative path in the file is
-    resolved from the folder of the YAML file, not from the directory where ``tolomeo``
-    is launched.
+    and at the top level, so that a typo does not go unnoticed. A relative path in the
+    file is resolved from the folder of the YAML file, not from the directory where
+    ``tolomeo`` is launched.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     scan: Scan
+    location: LocationConfig | None = Field(default="srt", validate_default=True)
     output: MapOutputConfig
     geometry: MapGeometry
     calibration: CalibrationConfig | None = None
@@ -429,6 +483,29 @@ class MapConfig(BaseModel):
 
         return self
 
+    @field_validator("location", mode="before")
+    @classmethod
+    def _validate_location(cls, location: Any) -> Any:
+        if isinstance(location, str):
+            if location.lower() == "srt":
+                site = _SRT_LOCATION
+            else:
+                try:
+                    site = EarthLocation.of_site(location)
+                except UnknownSiteException as err:
+                    raise ValueError(
+                        f"unknown site {location!r}: give `srt`, a site of "
+                        "`EarthLocation.get_site_names()`, or `lon`, `lat` and "
+                        "`height`."
+                    ) from err
+
+            return {
+                "lon": site.lon.deg,
+                "lat": site.lat.deg,
+                "height": site.height.to_value(u.m),
+            }
+        return location
+
     @classmethod
     def from_dict(
         cls: type[MapConfig],
@@ -477,24 +554,9 @@ class MapConfig(BaseModel):
         raw = copy.deepcopy(raw)
         folder = Path(folder).expanduser().resolve()
 
-        if "cleaning" in raw:
-            raise ValueError(
-                f"{name}: the `cleaning` section is now called `filtering`."
-            )
-        if "gls" in raw:
-            raise ValueError(f"{name}: the `gls` section is now called `mapmaking`.")
-
         # a section that is not a field would be ignored: a typo in its name must
         # not go unnoticed
         _check_keys(raw, set(cls.model_fields) - {"yaml_text"}, None, name)
-
-        # old keys: n_freqs is now nperseg = 2 * (n_freqs - 1), in `noise`
-        for section in ("mapmaking", "noise"):
-            if isinstance(raw.get(section), dict) and "n_freqs" in raw[section]:
-                raise ValueError(
-                    f"{name}: `{section}.n_freqs` is now `noise.nperseg`, "
-                    "with nperseg = 2 * (n_freqs - 1) (4097 -> 8192)."
-                )
 
         raw_scan = _required(raw, "scan", "scan", name)
         _check_keys(raw_scan, {"tods", "beammap", "channels", "comoving"}, "scan", name)
@@ -618,13 +680,28 @@ class MapConfig(BaseModel):
 
         output = MapOutputConfig(**raw_output)
 
+        raw_location = raw.get("location", "srt")
+        raw_location = cls._validate_location(raw_location)
+        location = (
+            None
+            if raw_location is None
+            else LocationConfig.model_validate(raw_location)
+        )
+
+        if comoving is not None and location is None:
+            raise ValueError(
+                f"{name}: `scan.comoving` needs the position of the telescope for the "
+                "ephemerides, but `location` is null: give `srt` or `lon`, `lat` and "
+                "`height`."
+            )
+
         # the slow part (it reads the data) comes after what does not need it
         scan = read_scan(tods=specs, beammap=beammap, channels=raw_scan.get("channels"))
 
         # the body still at its position at the middle of the scan, which is also the
         # new `scan.source`: `center: auto` and the masks follow it
         if comoving is not None:
-            scan = scan.make_comoving(comoving)
+            scan = scan.make_comoving(comoving, location=location.to_earth_location())
 
         # the `geometry` field is optional (uses the default values)
         raw_geometry = raw.get("geometry") or {}
@@ -662,6 +739,7 @@ class MapConfig(BaseModel):
 
         return cls(
             scan=scan,
+            location=location,
             geometry=geometry,
             calibration=calibration,
             filtering=filtering,

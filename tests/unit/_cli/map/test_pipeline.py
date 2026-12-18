@@ -1,7 +1,9 @@
 import warnings
 
+import astropy.units as u
 import numpy as np
 import pytest
+from astropy.coordinates import EarthLocation
 from astropy.io import fits
 from astropy.time import Time
 
@@ -18,6 +20,7 @@ from tests.common import (
 )
 from tolomeo._cli.map.config import (
     CalibrationConfig,
+    LocationConfig,
     MapConfig,
     MapMakingConfig,
     MapOutputConfig,
@@ -26,6 +29,7 @@ from tolomeo._cli.map.config import (
 )
 from tolomeo._cli.map.pipeline import MapPipeline
 from tolomeo.calibration import AntennaGain, Calibrator
+from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.io import read_map
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
@@ -124,6 +128,43 @@ def test_run_numbers_the_map_when_asked(tmp_path):
     np.testing.assert_array_equal(
         read_map(tmp_path / "map_001.fits").image, result.image
     )
+
+
+_GBT = EarthLocation.from_geodetic(-79.8398, 38.4331, 807.0)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({}, _SRT_LOCATION),
+        (
+            {"location": LocationConfig(lon=-79.8398, lat=38.4331, height=807.0)},
+            _GBT,
+        ),
+        ({"location": None}, None),
+    ],
+    ids=["default", "other", "none"],
+)
+def test_run_passes_the_location_to_write_map(tmp_path, monkeypatch, kwargs, expected):
+    # write_map gets the EarthLocation of `config.location` (SRT by default), or None
+    # without it: OBSGEO-X/Y/Z of an azel map, or its warning, are tested with
+    # write_map.
+    received = {}
+    monkeypatch.setattr(
+        "tolomeo._cli.map.pipeline.write_map", lambda **kw: received.update(kw)
+    )
+
+    MapPipeline(_config(tmp_path, **kwargs)).run()
+
+    if expected is None:
+        assert received["location"] is None
+    else:
+        np.testing.assert_allclose(
+            [c.to_value(u.m) for c in received["location"].geocentric],
+            [c.to_value(u.m) for c in expected.geocentric],
+            rtol=0,
+            atol=1e-6,
+        )
 
 
 def test_header(tmp_path):

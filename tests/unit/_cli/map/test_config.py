@@ -1,9 +1,11 @@
 import copy
 import warnings
 
+import astropy.units as u
 import numpy as np
 import pytest
 import yaml
+from astropy.coordinates import EarthLocation, UnknownSiteException
 from pydantic import ValidationError
 
 from tests.common import (
@@ -17,6 +19,7 @@ from tests.common import (
 )
 from tolomeo._cli.map.config import (
     CalibrationConfig,
+    LocationConfig,
     MapConfig,
     MapMakingConfig,
     MapOutputConfig,
@@ -24,7 +27,7 @@ from tolomeo._cli.map.config import (
     PatchConfig,
 )
 from tolomeo.calibration import AntennaGain, Calibrator
-from tolomeo.coordinates._ephemeris import body_ephemeris
+from tolomeo.coordinates._ephemeris import _SRT_LOCATION, body_ephemeris
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.map import MapGeometry
 from tolomeo.masks import RadiusMask
@@ -188,6 +191,53 @@ def test_output_config_invalid_suffix_raises(tmp_path):
 
 
 # -----------------------------------------------------------------------------
+# LocationConfig
+# -----------------------------------------------------------------------------
+
+# Green Bank: west of Greenwich, so with a negative longitude
+_GBT = {"lon": -79.8398, "lat": 38.4331, "height": 807.0}
+_SRT = {
+    "lon": _SRT_LOCATION.lon.deg,
+    "lat": _SRT_LOCATION.lat.deg,
+    "height": _SRT_LOCATION.height.to_value(u.m),
+}
+
+
+def test_location_config_units():
+    # A number is in degrees (lon, lat) or metres (height); a string with a unit is
+    # converted.
+    location = LocationConfig(lon="9.2451601 deg", lat=39.4930382, height="0.65 km")
+
+    assert location.model_dump() == pytest.approx(
+        {"lon": 9.2451601, "lat": 39.4930382, "height": 650.0}
+    )
+
+
+def test_location_config_to_earth_location():
+    location = LocationConfig(**_GBT).to_earth_location()
+
+    assert isinstance(location, EarthLocation)
+    assert location.lon.deg == pytest.approx(_GBT["lon"])
+    assert location.lat.deg == pytest.approx(_GBT["lat"])
+    assert location.height.to_value(u.m) == pytest.approx(_GBT["height"])
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        (_GBT | {"lat": 100.0}, r"less than or equal to 90"),
+        (_GBT | {"lon": -200.0}, r"greater than or equal to -180"),
+        ({"lon": 0.0, "lat": 0.0}, r"height\n  Field required"),
+        (_GBT | {"lng": 0.0}, r"lng\n  Extra inputs are not permitted"),
+    ],
+    ids=["lat", "lon", "no_height", "unknown_key"],
+)
+def test_location_config_invalid_raises(kwargs, match):
+    with pytest.raises(ValidationError, match=match):
+        LocationConfig(**kwargs)
+
+
+# -----------------------------------------------------------------------------
 # MapConfig.from_yaml
 # -----------------------------------------------------------------------------
 
@@ -291,6 +341,125 @@ def test_from_yaml_comoving_unknown_body_raises(tmp_path):
     path.write_text(MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving: venere\n"))
 
     with pytest.raises(ValueError, match=r"`scan.comoving` must be a body .* 'venere'"):
+        MapConfig.from_yaml(path)
+
+
+def test_from_yaml_comoving_seen_from_the_location(tmp_path):
+    # The ephemerides of `comoving` are computed from `location`: from Green Bank the
+    # parallax moves Venus with respect to SRT, and the centre of the map with it. The
+    # boresight barely changes: it is the same sky, referred to the body and back.
+    text = (
+        MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving: venus\n")
+        + "location:\n  lon: -79.8398\n  lat: 38.4331\n  height: 807\n"
+    )
+    scan = _scan_on_venus()
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text, scan=scan))
+
+    expected = scan.make_comoving(
+        "venus", location=LocationConfig(**_GBT).to_earth_location()
+    )
+    np.testing.assert_allclose(config.scan.pointing.ra, expected.pointing.ra)
+    np.testing.assert_allclose(config.scan.pointing.dec, expected.pointing.dec)
+    np.testing.assert_allclose(config.scan.source, expected.source)
+    np.testing.assert_allclose(config.geometry.center, expected.source)
+    (ra, dec), (ra_srt, dec_srt) = expected.source, scan.make_comoving("venus").source
+    assert np.hypot((ra - ra_srt) * np.cos(dec), dec - dec_srt) > ARCSEC
+
+
+def test_from_yaml_comoving_without_location_raises(tmp_path):
+    # Checked before the data are read: here there are none, and the error is still
+    # the one of the location.
+    path = tmp_path / "map.yaml"
+    path.write_text(
+        MAP_YAML.replace(_COMOVING, _COMOVING + "  comoving: venus\n")
+        + "location: null\n"
+    )
+
+    with pytest.raises(
+        ValueError, match=r"`scan.comoving` needs .* `location` is null"
+    ):
+        MapConfig.from_yaml(path)
+
+
+@pytest.mark.parametrize(
+    "line", ["", "location: srt\n", "location: SRT\n"], ids=["default", "srt", "SRT"]
+)
+def test_from_yaml_location_srt(tmp_path, line):
+    # Without `location`, or with `srt`, the telescope is the SRT of the ephemerides.
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, MAP_YAML + line))
+
+    assert config.location.model_dump() == pytest.approx(_SRT)
+
+
+def test_from_yaml_location_coordinates(tmp_path):
+    # As for every other key: numbers in the implicit unit, or strings with a unit.
+    text = MAP_YAML + (
+        "location:\n  lon: -79.8398\n  lat: 38.4331 deg\n  height: 0.807 km\n"
+    )
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.location.model_dump() == pytest.approx(_GBT)
+
+
+def test_from_yaml_location_null(tmp_path):
+    config = MapConfig.from_yaml(
+        write_map_yaml(tmp_path, MAP_YAML + "location: null\n")
+    )
+
+    assert config.location is None
+
+
+def test_from_yaml_location_site_of_astropy(tmp_path, monkeypatch):
+    # Any other name is a site of astropy. EarthLocation.of_site is replaced, so that
+    # the test does not download the list of the sites.
+    def of_site(name):
+        assert name == "gbt"
+        return EarthLocation.from_geodetic(_GBT["lon"], _GBT["lat"], _GBT["height"])
+
+    monkeypatch.setattr(EarthLocation, "of_site", staticmethod(of_site))
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, MAP_YAML + "location: gbt\n"))
+
+    assert config.location.model_dump() == pytest.approx(_GBT)
+
+
+def test_from_yaml_location_unknown_site_raises(tmp_path, monkeypatch):
+    def of_site(name):
+        raise UnknownSiteException(name, "EarthLocation.get_site_names")
+
+    monkeypatch.setattr(EarthLocation, "of_site", staticmethod(of_site))
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML + "location: nowhere\n")
+
+    with pytest.raises(ValueError, match=r"unknown site 'nowhere'"):
+        MapConfig.from_yaml(path)
+
+
+@pytest.mark.parametrize(
+    ("line", "match"),
+    [
+        (
+            "location:\n  lon: 0\n  lat: 100\n  height: 0\n",
+            r"less than or equal to 90",
+        ),
+        ("location:\n  lon: 0\n  lat: 0\n", r"height\n  Field required"),
+        (
+            "location:\n  lon: 0\n  lat: 0\n  height: 0\n  lng: 0\n",
+            r"lng\n  Extra inputs are not permitted",
+        ),
+        # three numbers without their names: not a mapping
+        ("location: [9.2, 39.5, 650]\n", r"valid dictionary"),
+    ],
+    ids=["lat", "no_height", "unknown_key", "list"],
+)
+def test_from_yaml_location_invalid_raises(tmp_path, line, match):
+    # Errors of the YAML file: ValueError, before the data are read.
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML + line)
+
+    with pytest.raises(ValueError, match=match):
         MapConfig.from_yaml(path)
 
 
@@ -482,9 +651,6 @@ def test_from_yaml_sections(tmp_path):
             MAP_YAML.replace("  path: out/map.fits\n", "  if_exists: overwrite\n"),
             "output.path",
         ),
-        (MAP_YAML + "cleaning:\n  steps: []\n", r"now called `filtering`"),
-        (MAP_YAML + "gls:\n  tol: 1.0e-3\n", r"now called `mapmaking`"),
-        (MAP_YAML.replace("nperseg: 128", "n_freqs: 4097"), r"is now `noise.nperseg`"),
         (MAP_YAML.replace("nperseg: 128", "nperseg: 127"), r"must be even"),
         (MAP_YAML + "geometry:\n  nx: 40\n", r"both numbers or both `auto`"),
         (
@@ -499,9 +665,6 @@ def test_from_yaml_sections(tmp_path):
         "no_beammap",
         "no_tod_path",
         "no_output_path",
-        "cleaning",
-        "gls",
-        "n_freqs",
         "odd_nperseg",
         "only_nx",
         "bad_center",
