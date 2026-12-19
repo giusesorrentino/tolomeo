@@ -146,7 +146,7 @@ def test_mapmaking_config_invalid_value_raises(kwargs):
 
 
 def test_calibration_config_temperature_in_kelvin(tmp_path):
-    config = CalibrationConfig(skydip=tmp_path, T_atm="300 K")
+    config = CalibrationConfig(skydip=tmp_path, T_atm="300 K", tau_atm=0.16)
 
     assert config.skydip == [tmp_path]  # a single path becomes a list of one
     assert config.T_atm == 300.0
@@ -157,15 +157,25 @@ def test_calibration_config_temperature_in_kelvin(tmp_path):
 
 @pytest.mark.parametrize(
     "correct_opacity, tau_scan, expected",
-    [(True, None, 0.16), (True, 0.12, 0.12), (True, 0.0, 0.0), (False, None, None)],
+    [
+        (True, None, 0.16),
+        (True, 0.12, 0.12),
+        (True, 0.0, 0.0),
+        (True, [0.12, 0.13], [0.12, 0.13]),
+        (False, None, None),
+    ],
 )
 def test_calibration_config_tau_correction(
     tmp_path, correct_opacity, tau_scan, expected
 ):
-    # The opacity of the correction is the one during the scan, the one of the
-    # skydips without it, none without the correction.
+    # The opacity of the correction is the one during the scan (or one per scan),
+    # the one of the skydips without it, none without the correction.
     config = CalibrationConfig(
-        skydip=tmp_path, correct_opacity=correct_opacity, tau_scan=tau_scan
+        skydip=tmp_path,
+        T_atm=267.0,
+        tau_atm=0.16,
+        correct_opacity=correct_opacity,
+        tau_scan=tau_scan,
     )
 
     assert config.tau_correction == expected
@@ -175,13 +185,24 @@ def test_calibration_config_tau_correction(
     "kwargs, match",
     [
         ({"tau_scan": -0.1}, "greater than or equal to 0"),
+        ({"tau_scan": [0.1, -0.1]}, "greater than or equal to 0"),
         ({"tau_scan": 0.12, "correct_opacity": False}, "needs `correct_opacity: true`"),
         ({"correct_opacity": 0.12}, "valid boolean"),  # an opacity is `tau_scan`
     ],
-    ids=["negative", "without_correction", "opacity_as_bool"],
+    ids=["negative", "negative_in_list", "without_correction", "opacity_as_bool"],
 )
 def test_calibration_config_tau_scan_invalid_raises(tmp_path, kwargs, match):
     with pytest.raises(ValidationError, match=match):
+        CalibrationConfig(skydip=tmp_path, T_atm=267.0, tau_atm=0.16, **kwargs)
+
+
+@pytest.mark.parametrize("missing", ["T_atm", "tau_atm"])
+def test_calibration_config_needs_the_atmosphere_of_the_skydips(tmp_path, missing):
+    # T_atm and tau_atm have no default: they are those of the night of the skydips.
+    kwargs = {"T_atm": 267.0, "tau_atm": 0.16}
+    del kwargs[missing]
+
+    with pytest.raises(ValidationError, match=rf"{missing}\n  Field required"):
         CalibrationConfig(skydip=tmp_path, **kwargs)
 
 
@@ -575,7 +596,10 @@ def test_from_yaml_automatic_size_with_center(tmp_path):
 def test_from_yaml_several_skydips(tmp_path):
     # Check that a list of skydip directories and files is resolved against the folder
     # of the YAML file.
-    text = MAP_YAML + "calibration:\n  skydip:\n    - cal\n    - more/skydip.fits\n"
+    text = MAP_YAML + (
+        "calibration:\n  skydip:\n    - cal\n    - more/skydip.fits\n"
+        "  T_atm: 267\n  tau_atm: 0.16\n"
+    )
 
     config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
@@ -595,6 +619,36 @@ def test_from_yaml_invalid_skydip_raises(tmp_path, value, match):
         MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
+_TWO_SCANS = MAP_YAML.replace("  tods: tod\n", "  tods: [tod, second/tod]\n")
+_TAU_SCAN = "calibration:\n  skydip: cal\n  T_atm: 267\n  tau_atm: 0.16\n  tau_scan: "
+
+
+def test_from_yaml_tau_scan_one_per_scan(tmp_path):
+    text = _TWO_SCANS + _TAU_SCAN + "[0.12, 0.13]\n"
+    path = write_map_yaml(tmp_path, text)
+    write_scan_dir(tmp_path / "second", make_scan(seed=1))
+
+    config = MapConfig.from_yaml(path)
+
+    assert config.calibration.tau_scan == [0.12, 0.13]
+    assert config.calibration.tau_correction == [0.12, 0.13]
+
+
+@pytest.mark.parametrize(
+    "tau_scan", ["[0.12]", "[0.12, 0.13, 0.14]", "[]"], ids=["fewer", "more", "empty"]
+)
+def test_from_yaml_tau_scan_wrong_number_raises(tmp_path, tau_scan):
+    # One value per entry of scan.tods, checked before the data are read: here there
+    # are none, and the error is still the one of tau_scan.
+    path = tmp_path / "map.yaml"
+    path.write_text(_TWO_SCANS + _TAU_SCAN + f"{tau_scan}\n")
+
+    with pytest.raises(
+        ValueError, match=r"tau_scan` has \d+ values, but `scan.tods` has 2"
+    ):
+        MapConfig.from_yaml(path)
+
+
 def test_from_yaml_sections(tmp_path):
     text = (
         "scan:\n"
@@ -603,6 +657,7 @@ def test_from_yaml_sections(tmp_path):
         "calibration:\n"
         "  skydip: cal\n"
         "  T_atm: 270\n"
+        "  tau_atm: 0.16\n"
         "filtering:\n"
         "  steps:\n"
         "    - type: baseline\n"
@@ -751,7 +806,10 @@ def test_from_dict_changed_keys(tmp_path):
 def test_from_dict_does_not_modify_raw(tmp_path):
     # The same dictionary is used for several maps: its paths must not be resolved,
     # nor nx and ny removed from `geometry`, in place.
-    text = MAP_YAML + "calibration:\n  skydip: cal\ngeometry:\n  nx: 40\n  ny: 40\n"
+    text = MAP_YAML + (
+        "calibration:\n  skydip: cal\n  T_atm: 267\n  tau_atm: 0.16\n"
+        "geometry:\n  nx: 40\n  ny: 40\n"
+    )
     write_map_yaml(tmp_path, text)
     raw = yaml.safe_load(text)
     before = copy.deepcopy(raw)
@@ -773,7 +831,7 @@ def test_from_dict_name_in_errors(tmp_path):
 # calibration.gain and output.unit
 # -----------------------------------------------------------------------------
 
-_CALIBRATION = "calibration:\n  skydip: cal\n"
+_CALIBRATION = "calibration:\n  skydip: cal\n  T_atm: 267\n  tau_atm: 0.16\n"
 
 
 def _map_yaml(unit=None, calibration=""):

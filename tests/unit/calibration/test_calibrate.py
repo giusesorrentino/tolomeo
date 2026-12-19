@@ -63,6 +63,50 @@ def test_antenna_temperature_opacity_correction():
     )
 
 
+def _two_chunks(scan):
+    """``scan`` split in two chunks, as two directories of `tods`, at a subscan."""
+    chunks = np.array([0, scan.tod.segments[4], scan.tod.n_samples])
+    tod = scan.tod.model_copy(update={"chunks": chunks})
+    return scan.model_copy(update={"tod": tod})
+
+
+def test_antenna_temperature_one_opacity_per_chunk():
+    # A sequence gives one opacity per chunk: every scan is corrected with its own.
+    scan = _two_chunks(make_scan())
+    taus = [0.1, 0.2]
+
+    calibrated = antenna_temperature(scan, _responsivity(scan), tau_atm=taus)
+
+    first = np.arange(scan.tod.n_samples) < scan.tod.chunks[1]
+    tau = np.where(first, taus[0], taus[1])
+    transmission = np.exp(-tau / np.sin(scan.pointing.el))[:, None]
+    np.testing.assert_allclose(
+        calibrated.tod.signal, scan.tod.signal / VALUES / transmission
+    )
+
+
+def test_antenna_temperature_one_opacity_in_a_list():
+    # With one chunk, a list of one value is the same as the value.
+    scan = make_scan()
+    responsivity = _responsivity(scan)
+
+    np.testing.assert_allclose(
+        antenna_temperature(scan, responsivity, tau_atm=[TAU_ATM]).tod.signal,
+        antenna_temperature(scan, responsivity, tau_atm=TAU_ATM).tod.signal,
+    )
+
+
+@pytest.mark.parametrize("taus", [[0.1], [0.1, 0.2, 0.3]], ids=["fewer", "more"])
+def test_antenna_temperature_wrong_number_of_opacities_raises(taus):
+    # A list needs one value per chunk: a list of one is not used for all of them.
+    scan = _two_chunks(make_scan())
+
+    with pytest.raises(
+        ValueError, match=rf"`tau_atm` has {len(taus)} values, but the scan has 2"
+    ):
+        antenna_temperature(scan, _responsivity(scan), tau_atm=taus)
+
+
 def test_antenna_temperature_takes_the_values_by_id():
     # The responsivity in another order, with a detector that the scan does not have:
     # the value of every detector is found by its id, and the other one is ignored,

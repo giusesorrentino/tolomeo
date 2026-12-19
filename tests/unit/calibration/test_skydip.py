@@ -70,7 +70,7 @@ def test_skydip_responsivity_different_detectors_raises():
     other = _skydip(channel_ids=np.array([3, 7, 12, 21]))
 
     with pytest.raises(ValueError, match=r"channel_ids"):
-        skydip_responsivity([_skydip(), other])
+        skydip_responsivity([_skydip(), other], T_atm=T_ATM, tau_atm=TAU_ATM)
 
 
 def test_skydip_responsivity_constant_elevation_warns():
@@ -92,4 +92,4 @@ def test_skydip_responsivity_no_usable_skydip_raises():
         pytest.warns(RuntimeWarning),
         pytest.raises(ValueError, match=r"No usable skydip"),
     ):
-        skydip_responsivity([flat])
+        skydip_responsivity([flat], T_atm=T_ATM, tau_atm=TAU_ATM)

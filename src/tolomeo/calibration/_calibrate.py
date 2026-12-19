@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from .._lib.units import _is_temperature
 from ._skydip import Responsivity
@@ -19,7 +19,7 @@ def antenna_temperature(
     scan: Scan,
     responsivity: Responsivity,
     *,
-    tau_atm: float | None = None,
+    tau_atm: ArrayLike | None = None,
 ) -> Scan:
     r"""
     Antenna temperature of a scan: its signal divided by the responsivity of every
@@ -38,12 +38,18 @@ def antenna_temperature(
         For example from :func:`~tolomeo.calibration.skydip_responsivity`: for MISTRAL
         in rad/K. The value of each detector of the scan is taken by its id; the
         detectors of ``responsivity`` that the scan does not have are ignored.
-    tau_atm : float, optional
-        If given, the signal is also divided by ``exp(-tau_atm * airmass)``, the
-        transmission of the atmosphere at the elevation of each sample, so that the
-        result is the temperature of the source above the atmosphere. A sample whose
-        elevation is not valid (not finite or not positive) is only divided by the
-        responsivity.
+    tau_atm : float or array_like, optional
+        Zenith opacity of the atmosphere during the scan, not the one of the skydips:
+        the opacity changes during a night. For a long scan, a value that represents
+        it, as the mean or the median of the measurements taken during it. A single
+        value is used for every sample; a sequence gives one value per chunk of
+        ``scan.tod.chunks``, that is one per directory of the ``tods`` of
+        :func:`~tolomeo.io.read_scan`, in their order, so that every scan has its own
+        opacity. If given, the signal is also divided by ``exp(-tau_atm * airmass)``,
+        the transmission of the atmosphere at the elevation of each sample, so that
+        the result is the temperature of the source above the atmosphere. A sample
+        whose elevation is not valid (not finite or not positive) is only divided by
+        the responsivity. Defaults to ``None``: no correction.
 
     Returns
     -------
@@ -54,8 +60,9 @@ def antenna_temperature(
     ------
     ValueError
         If the TOD is already in a temperature unit (converted twice), if a detector
-        of the scan has no value in ``responsivity`` (the message gives their ids), or
-        if the value of a detector of the scan is zero or not finite.
+        of the scan has no value in ``responsivity`` (the message gives their ids), if
+        the value of a detector of the scan is zero or not finite, or if ``tau_atm``
+        is a sequence whose length is not the number of chunks of the scan.
 
     Notes
     -----
@@ -116,6 +123,18 @@ def antenna_temperature(
     signal = scan.tod.signal / values[None, :]
 
     if tau_atm is not None:
+        tau_atm = np.asarray(tau_atm, dtype=float)
+        if tau_atm.ndim == 1:
+            chunk_lengths = np.diff(scan.tod.chunks)
+            n_chunks = len(chunk_lengths)
+            if len(tau_atm) != n_chunks:
+                raise ValueError(
+                    f"`tau_atm` has {len(tau_atm)} values, but the scan has "
+                    f"{n_chunks} chunks (one per directory of `tods`): give one "
+                    "value, or one per chunk."
+                )
+            tau_atm = np.repeat(tau_atm, chunk_lengths)
+
         signal /= _transmission(scan.pointing.el, tau_atm)[:, None]
 
     tod = scan.tod.model_copy(
@@ -124,10 +143,14 @@ def antenna_temperature(
     return scan.model_copy(update={"tod": tod})
 
 
-def _transmission(el: NDArray[np.float64], tau_atm: float) -> NDArray[np.float64]:
+def _transmission(
+    el: NDArray[np.float64], tau_atm: float | NDArray[np.float64]
+) -> NDArray[np.float64]:
     """
     Transmission of the atmosphere at every sample, ``exp(-tau_atm / sin(el))``.
 
+    ``tau_atm`` is one opacity for all the samples, or one per sample (shape
+    ``(n_samples,)``).
     Where the elevation is not valid (not finite, or not positive) it is 1: there is
     nothing to correct. ``el`` is in radians. Shape ``(n_samples,)``.
     """

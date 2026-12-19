@@ -47,7 +47,8 @@ Example::
       tau_atm: 0.16                  # zenith opacity of the skydips
       correct_opacity: true          # also divide by exp(-tau * airmass)
       tau_scan: 0.12                 # optional: zenith opacity during the scan, the tau
-                                     #   of the correction; tau_atm without it
+                                     #   of the correction; tau_atm without it. A list
+                                     #   gives one per entry of scan.tods, in order
       gain: 28 mK/Jy                 # optional, for an output.unit in Jy/beam: K/Jy, a
                                      #   string with a unit, or a mapping as the `gain`
                                      #   block of a file of `tolomeo gain`
@@ -124,10 +125,17 @@ from pathlib import Path
 from typing import Any, Literal, Self, get_args
 
 import astropy.units as u
+import numpy as np
 import yaml
 from astropy.coordinates import EarthLocation, UnknownSiteException
-from numpy import deg2rad
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeFloat,
+    field_validator,
+    model_validator,
+)
 
 from ..._lib.messages import _warn
 from ..._lib.units import (
@@ -272,21 +280,23 @@ class CalibrationConfig(BaseModel):
         the same night: the responsivity is the median over all their skydips, and it
         changes by tens of percent from one night to another.
     T_atm : float
-        Temperature of the atmosphere at the time of the skydips, for the
+        Physical temperature of the atmosphere during the skydips, for the
         responsivity. A number is in kelvin; ``"267 K"`` or an
-        :class:`~astropy.units.Quantity` is converted to kelvin. Defaults to ``267``.
+        :class:`~astropy.units.Quantity` is converted to kelvin. Required.
     tau_atm : float
-        Zenith opacity of the atmosphere at the time of the skydips, for the
-        responsivity. Defaults to ``0.16``.
+        Zenith opacity of the atmosphere during the skydips, for the responsivity.
+        Required.
     correct_opacity : bool
         If True the signal is also divided by ``exp(-tau * airmass)``, with ``tau``
         the opacity during the scan (:attr:`tau_correction`), so that the map is the
         temperature of the source above the atmosphere; if False only by the
         responsivity. Defaults to ``True``.
-    tau_scan : float, optional
+    tau_scan : float or list of float, optional
         Zenith opacity of the atmosphere during the scan of the source, for the
         correction of ``correct_opacity``: the opacity changes during a night, and the
-        one of the skydips is not the one of the scan. Defaults to ``None``:
+        one of the skydips is not the one of the scan. A single value is used for all
+        the scans; a list gives one value per entry of ``scan.tods``, in their order,
+        and must have as many. Every value is non-negative. Defaults to ``None``:
         ``tau_atm``.
     gain : :class:`~tolomeo.calibration.AntennaGain`, optional
         Antenna gain that converts the map to a flux density per beam, used only with an
@@ -303,10 +313,10 @@ class CalibrationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skydip: list[Path] = Field(min_length=1)
-    T_atm: Kelvin = Field(default=267.0, gt=0)  # implicit unit: kelvin
-    tau_atm: float = Field(default=0.16, ge=0)
+    T_atm: Kelvin = Field(gt=0)  # implicit unit: kelvin
+    tau_atm: float = Field(ge=0)
     correct_opacity: bool = True
-    tau_scan: float | None = Field(default=None, ge=0)
+    tau_scan: NonNegativeFloat | list[NonNegativeFloat] | None = None
     gain: AntennaGain | None = None
 
     @field_validator("skydip", mode="before")
@@ -339,10 +349,11 @@ class CalibrationConfig(BaseModel):
         return self
 
     @property
-    def tau_correction(self) -> float | None:
+    def tau_correction(self) -> float | list[float] | None:
         """
-        Zenith opacity of the correction: ``tau_scan``, or ``tau_atm`` without it.
-        None without the correction (``correct_opacity`` False).
+        Zenith opacity of the correction: ``tau_scan`` (a value, or one per scan), or
+        ``tau_atm`` without it. None without the correction (``correct_opacity``
+        False).
         """
         if not self.correct_opacity:
             return None
@@ -638,6 +649,14 @@ class MapConfig(BaseModel):
             raw_calibration["skydip"] = skydips
             calibration = CalibrationConfig(**raw_calibration)
 
+            tau_scan = calibration.tau_scan
+            if isinstance(tau_scan, list) and len(tau_scan) != len(specs):
+                raise ValueError(
+                    f"{name}: `calibration.tau_scan` has "
+                    f"{len(calibration.tau_scan)} values, but `scan.tods` has "
+                    f"{len(specs)} scans: give one value, or one per scan."
+                )
+
         # the `filtering` field is optional (uses the default values)
         raw_filtering = raw.get("filtering") or {}
         filtering = FilteringConfig(**raw_filtering)
@@ -716,7 +735,7 @@ class MapConfig(BaseModel):
                     f"got {center!r}."
                 )
             # numbers are degrees; "83.6 deg", "5.57 hourangle", ... are converted
-            center = tuple(deg2rad(_to_unit(c, u.deg)) for c in center)
+            center = tuple(np.deg2rad(_to_unit(c, u.deg)) for c in center)
 
         raw_geometry["center"] = center
 

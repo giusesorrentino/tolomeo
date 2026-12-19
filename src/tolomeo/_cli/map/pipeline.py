@@ -3,6 +3,7 @@ import time
 
 import matplotlib
 import matplotlib.pyplot as plt
+import numpy as np
 
 from ..._lib.messages import _warn
 from ...calibration import antenna_temperature, skydip_responsivity
@@ -103,9 +104,13 @@ class MapPipeline:
                 "Divided by the transmission",
             )
             if config.calibration.correct_opacity:
+                tau_correction = config.calibration.tau_correction
+                comment = (
+                    "Mean zenith" if isinstance(tau_correction, list) else "Zenith"
+                )
                 header["TAUSCAN"] = (
-                    config.calibration.tau_correction,
-                    "Zenith opacity of the transmission",
+                    np.mean(tau_correction),
+                    comment + " opacity of the transmission",
                 )
 
         header["PATCH"] = (config.patch is not None, "Holes of the TOD filled")

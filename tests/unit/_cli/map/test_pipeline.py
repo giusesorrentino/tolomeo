@@ -64,6 +64,10 @@ def _skydip_dir(tmp_path):
     return folder
 
 
+# the atmosphere of the skydips of _skydip_dir
+_ATMOSPHERE = {"T_atm": 267.0, "tau_atm": 0.16}
+
+
 # -----------------------------------------------------------------------------
 # MapPipeline
 # -----------------------------------------------------------------------------
@@ -225,7 +229,7 @@ def test_header_with_calibration(tmp_path):
 def test_header_opacity_of_the_correction(tmp_path, kwargs, expected):
     # TAUSCAN is the opacity the correction used; without the correction there is
     # none.
-    calibration = CalibrationConfig(skydip=tmp_path, tau_atm=0.1, **kwargs)
+    calibration = CalibrationConfig(skydip=tmp_path, T_atm=267.0, tau_atm=0.1, **kwargs)
     config = _config(tmp_path, calibration=calibration)
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
@@ -236,6 +240,20 @@ def test_header_opacity_of_the_correction(tmp_path, kwargs, expected):
         assert "TAUSCAN" not in header
     else:
         assert header["TAUSCAN"][0] == expected
+
+
+def test_header_mean_opacity_of_the_scans(tmp_path):
+    # With one opacity per scan TAUSCAN is their mean, and its comment says so.
+    calibration = CalibrationConfig(
+        skydip=tmp_path, T_atm=267.0, tau_atm=0.1, tau_scan=[0.05, 0.07]
+    )
+    config = _config(tmp_path, calibration=calibration)
+    inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
+
+    header = MapPipeline(config)._header(config.scan, inv_noise)
+
+    assert header["TAUSCAN"][0] == pytest.approx(0.06)
+    assert header["TAUSCAN"][1].startswith("Mean zenith opacity")
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):
@@ -343,7 +361,9 @@ def test_calibrate_without_calibration_returns_the_scan(tmp_path):
 
 def test_calibrate_with_skydips(tmp_path):
     # The skydips give a responsivity of -2 per kelvin for every detector.
-    calibration = CalibrationConfig(skydip=_skydip_dir(tmp_path), correct_opacity=False)
+    calibration = CalibrationConfig(
+        skydip=_skydip_dir(tmp_path), correct_opacity=False, **_ATMOSPHERE
+    )
     config = _config(tmp_path, calibration=calibration)
 
     scan = MapPipeline(config)._calibrate(config.scan)
@@ -357,7 +377,7 @@ def test_calibrate_with_the_opacity_of_the_scan(tmp_path):
     # _skydip_dir), the correction uses the one of the scan: with 0 the transmission
     # is 1, as without the correction.
     skydips = _skydip_dir(tmp_path)
-    calibration = CalibrationConfig(skydip=skydips, tau_atm=0.16, tau_scan=0.0)
+    calibration = CalibrationConfig(skydip=skydips, tau_scan=0.0, **_ATMOSPHERE)
     config = _config(tmp_path, calibration=calibration)
 
     scan = MapPipeline(config)._calibrate(config.scan)
@@ -365,8 +385,10 @@ def test_calibrate_with_the_opacity_of_the_scan(tmp_path):
     np.testing.assert_allclose(scan.tod.signal, config.scan.tod.signal / -2.0)
 
 
-def test_calibrate_passes_the_opacity_of_the_scan(tmp_path, monkeypatch):
-    # antenna_temperature gets tau_scan, not the tau_atm of the skydips.
+@pytest.mark.parametrize("tau_scan", [0.07, [0.07, 0.08]], ids=["one", "per_scan"])
+def test_calibrate_passes_the_opacity_of_the_scan(tmp_path, monkeypatch, tau_scan):
+    # antenna_temperature gets tau_scan, not the tau_atm of the skydips, also when it
+    # gives one value per scan.
     received = {}
 
     def spy(scan, responsivity, tau_atm=None):
@@ -374,12 +396,14 @@ def test_calibrate_passes_the_opacity_of_the_scan(tmp_path, monkeypatch):
         return scan
 
     monkeypatch.setattr("tolomeo._cli.map.pipeline.antenna_temperature", spy)
-    calibration = CalibrationConfig(skydip=_skydip_dir(tmp_path), tau_scan=0.07)
+    calibration = CalibrationConfig(
+        skydip=_skydip_dir(tmp_path), tau_scan=tau_scan, **_ATMOSPHERE
+    )
     config = _config(tmp_path, calibration=calibration)
 
     MapPipeline(config)._calibrate(config.scan)
 
-    assert received["tau"] == 0.07
+    assert received["tau"] == tau_scan
 
 
 def test_estimate_noise_uses_the_mask_of_filtering(tmp_path):
@@ -464,11 +488,11 @@ def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     gain = AntennaGain(value=0.5, stat_error=0.01, source=Calibrator(name="MARS"))
     skydips = _skydip_dir(tmp_path)
     in_kelvin, _ = _run_in(
-        tmp_path / "k", calibration=CalibrationConfig(skydip=skydips)
+        tmp_path / "k", calibration=CalibrationConfig(skydip=skydips, **_ATMOSPHERE)
     )
     in_jy, header = _run_in(
         tmp_path / "jy",
-        calibration=CalibrationConfig(skydip=skydips, gain=gain),
+        calibration=CalibrationConfig(skydip=skydips, gain=gain, **_ATMOSPHERE),
         output={"unit": "Jy/beam"},
     )
 
@@ -497,7 +521,7 @@ def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
     # The whole way, as from a notebook: a calibrated map written by the pipeline,
     # without a frequency, read back and converted to T_b with the gain of 15
     # December, which has the solid angle of its beam and its frequency.
-    skydips = CalibrationConfig(skydip=_skydip_dir(tmp_path))
+    skydips = CalibrationConfig(skydip=_skydip_dir(tmp_path), **_ATMOSPHERE)
     _run_in(tmp_path, calibration=skydips)
     gain = AntennaGain(value=0.0603, frequency=90.0, beam=round_beam(379.0))
 

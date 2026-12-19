@@ -120,7 +120,9 @@ def write_roma_fits(
         # read_skydip raises FileNotFoundError: skip these three lines, and the TOD
         # stays in the units of the instrument (rad)
         skydips = read_skydip("path/to/gain_cal/")
-        responsivity = skydip_responsivity(skydips)
+        # temperature and opacity of the atmosphere during the skydips
+        responsivity = skydip_responsivity(skydips, T_atm=267.0, tau_atm=0.16)
+        # opacity during the scans: one value, or one per scan
         scan = antenna_temperature(scan, responsivity, tau_atm=0.16)
 
         # grid of the pixels: centre, pixel size, projection and frame can be chosen,

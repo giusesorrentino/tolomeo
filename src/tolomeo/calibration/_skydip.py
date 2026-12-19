@@ -55,8 +55,8 @@ class Responsivity(BaseModel):
 def skydip_responsivity(
     skydips: Sequence[SkyDip],
     *,
-    T_atm: float = 267.0,
-    tau_atm: float = 0.16,
+    T_atm: float,
+    tau_atm: float,
 ) -> Responsivity:
     """
     Responsivity of every detector from skydips.
@@ -72,9 +72,12 @@ def skydip_responsivity(
         From :func:`~tolomeo.io.read_skydip`. They must have the same
         ``channel_ids``: the median is taken detector by detector.
     T_atm : float
-        Temperature of the atmosphere, in kelvin. Defaults to ``267``.
+        Physical temperature of the atmosphere during the skydips, in kelvin: the
+        temperature of the sky at infinite airmass.
     tau_atm : float
-        Zenith opacity of the atmosphere. Defaults to ``0.16``.
+        Zenith opacity of the atmosphere during the skydips. It is not the opacity
+        during the scan of the source, which changes during a night: that one is the
+        ``tau_atm`` of :func:`~tolomeo.calibration.antenna_temperature`.
 
     Returns
     -------
