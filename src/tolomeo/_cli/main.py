@@ -4,9 +4,11 @@ import sys
 import traceback
 import warnings
 from pathlib import Path
+from typing import get_args
 
 from yaml import YAMLError
 
+from .._typing import IfExists
 from .gain import GainConfig, GainPipeline
 from .map import MapConfig, MapPipeline
 
@@ -92,7 +94,39 @@ def _parser() -> argparse.ArgumentParser:
         description="Measure the antenna gain on the map of a calibrator.",
     )
     gain_parser.add_argument(
-        "config", type=Path, help="Path to the YAML file of the calibration."
+        "input",
+        type=Path,
+        help="YAML file of the calibration, or FITS map of the calibrator with the "
+        "options below.",
+    )
+    # with a FITS map: the keys of the YAML file as options. The values stay strings,
+    # converted with their unit by GainConfig as in the YAML file ("20 arcsec")
+    source = gain_parser.add_argument_group(
+        "calibrator", "With a FITS map instead of a YAML file."
+    )
+    source.add_argument("--body", help="A planet, as mars or uranus.")
+    source.add_argument("--flux", help="Flux density of a source, in Jy.")
+    source.add_argument("--flux-error", help="Error of --flux, in Jy.")
+    source.add_argument(
+        "--diameter",
+        help="Diameter of the source of --flux, a uniform disc, in arcsec.",
+    )
+    source.add_argument("--name", help="Name of the source of --flux.")
+    source.add_argument(
+        "--t-b", dest="t_b", help="Brightness temperature of the planet, in K."
+    )
+    source.add_argument("--t-b-error", dest="t_b_error", help="Error of --t-b, in K.")
+    source.add_argument("--frequency", help="Frequency, in GHz (default 90).")
+    source.add_argument("--mjd", help="MJD of the observation (default: MJD-OBS).")
+    source.add_argument("--fwhm", help="Starting FWHM of the beam, in arcsec.")
+    source.add_argument(
+        "--radius", help="Half side of the square in the fit, in arcsec."
+    )
+    source.add_argument("--output", type=Path, help="YAML file of the gain to write.")
+    source.add_argument(
+        "--if-exists",
+        choices=get_args(IfExists),
+        help="What to do if the file of --output exists (default error).",
     )
 
     return parser
@@ -134,14 +168,16 @@ def _gain(args: argparse.Namespace) -> int:
     Run the subcommand ``tolomeo gain``: measure the antenna gain on a calibrator.
 
     It prints the summary of the result (the gain, the source, the beam and the fit)
-    and, with ``output.gain`` in the YAML file, writes the file of the gain (see
-    :class:`~tolomeo._cli.gain_pipeline.GainPipeline`).
+    and, with ``output.gain`` in the YAML file or ``--output``, writes the file of the
+    gain (see :class:`~tolomeo._cli.gain.pipeline.GainPipeline`).
 
     Parameters
     ----------
     args : :class:`argparse.Namespace`
-        The parsed command line: ``args.config`` is the path to the YAML file of the
-        calibration and ``args.verbose`` whether to show the traceback of an error.
+        The parsed command line: ``args.input`` is the YAML file of the calibration,
+        or the FITS map of the calibrator with the options of the calibrator (see
+        :func:`_gain_config`), and ``args.verbose`` whether to show the traceback of
+        an error.
 
     Returns
     -------
@@ -150,7 +186,7 @@ def _gain(args: argparse.Namespace) -> int:
         configuration cannot be read, 1 if the measurement or the writing fails.
     """
     try:
-        config = GainConfig.from_yaml(args.config)
+        config = _gain_config(args)
     except (ValueError, YAMLError, FileNotFoundError, NotADirectoryError) as e:
         _report(e, verbose=args.verbose)
         return 2
@@ -163,6 +199,86 @@ def _gain(args: argparse.Namespace) -> int:
         return 1
 
     return 0
+
+
+def _gain_config(args: argparse.Namespace) -> GainConfig:
+    """
+    The configuration of ``tolomeo gain``, from its YAML file or from the options.
+
+    * ``args.input`` is a ``.yaml`` or ``.yml`` file:
+      :meth:`GainConfig.from_yaml <tolomeo._cli.gain.config.GainConfig.from_yaml>`.
+      The options of the calibrator (``--body``, ``--flux``, ...) are refused, so
+      that the YAML file alone describes the measurement and repeats it.
+    * Otherwise ``args.input`` is the FITS map of the calibrator, and the options
+      build the same configuration: ``source`` from ``--body``, ``--flux``,
+      ``--flux-error``, ``--diameter``, ``--name``, ``--t-b`` and ``--t-b-error``;
+      ``fit`` from
+      ``--fwhm`` and ``--radius``; ``output`` from ``--output`` and ``--if-exists``;
+      ``frequency`` and ``mjd`` from ``--frequency`` and ``--mjd``. An option that is
+      not given takes the default of the configuration, and a value with a unit
+      (``"20 arcsec"``) is converted as in the YAML file. A relative path is relative
+      to the directory where ``tolomeo`` is launched.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        The parsed command line of ``tolomeo gain``.
+
+    Returns
+    -------
+    :class:`~tolomeo._cli.gain.config.GainConfig`
+        The validated configuration.
+
+    Raises
+    ------
+    ValueError
+        If options of the calibrator come with a YAML file, or if the configuration
+        is not valid (a :class:`~pydantic.ValidationError` is a ``ValueError``).
+    FileNotFoundError
+        If the YAML file does not exist.
+    yaml.YAMLError
+        If the YAML file cannot be read.
+    """
+    options = vars(args)
+
+    source_names = (
+        "body",
+        "t_b",
+        "t_b_error",
+        "flux",
+        "flux_error",
+        "diameter",
+        "name",
+    )
+    fit_names = ("fwhm", "radius")
+    top_names = ("frequency", "mjd")
+
+    if args.input.suffix.lower() in (".yaml", ".yml"):
+        names = source_names + fit_names + top_names + ("output", "if_exists")
+        given = [name for name in names if options[name] is not None]
+        if given:
+            flags = ", ".join("--" + name.replace("_", "-") for name in given)
+            raise ValueError(
+                f"{args.input}: {flags} only go with a FITS map: with a YAML file, "
+                "write them in the file."
+            )
+        return GainConfig.from_yaml(args.input)
+
+    source = {name: options[name] for name in source_names if options[name] is not None}
+    fit = {name: options[name] for name in fit_names if options[name] is not None}
+    top = {name: options[name] for name in top_names if options[name] is not None}
+
+    raw = {"map": args.input.expanduser().resolve(), "source": source, "fit": fit}
+    raw.update(top)
+
+    output = {}
+    if args.output is not None:
+        output["gain"] = args.output.expanduser().resolve()
+    if args.if_exists is not None:
+        output["if_exists"] = args.if_exists
+    raw["output"] = output
+
+    return GainConfig(**raw)
 
 
 def _report(error: Exception, *, verbose: bool) -> None:

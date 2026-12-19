@@ -1,9 +1,12 @@
 import logging
+from pathlib import Path
 
 import pytest
 
 from tests.common import MAP_YAML, write_calibrator_map, write_map_yaml
 from tolomeo._cli import main
+from tolomeo._cli.gain.config import FitConfig, GainOutputConfig
+from tolomeo._cli.main import _gain_config, _parser
 from tolomeo.calibration import planet_flux
 from tolomeo.io import read_gain
 
@@ -205,3 +208,216 @@ def test_main_gain_missing_map_fails(tmp_path, capsys):
     _, err = capsys.readouterr()
     assert code == 1
     assert err.startswith("ERROR: ")
+
+
+# -----------------------------------------------------------------------------
+# options of tolomeo gain
+# -----------------------------------------------------------------------------
+
+
+def test_gain_options_are_parsed_as_strings():
+    # The values stay strings: GainConfig converts them with their unit.
+    args = _parser().parse_args(
+        ["gain", "mars.fits", "--body", "mars", "--t-b", "200 K", "--fwhm", "20"]
+    )
+
+    assert args.command == "gain"
+    assert args.input == Path("mars.fits")
+    assert args.body == "mars"
+    assert args.t_b == "200 K"
+    assert args.fwhm == "20"
+
+
+def test_gain_options_default_to_none():
+    # An option that is not given is None, so that the configuration takes its
+    # default.
+    args = _parser().parse_args(["gain", "gain.yaml"])
+
+    for name in (
+        "body",
+        "flux",
+        "flux_error",
+        "diameter",
+        "name",
+        "t_b",
+        "t_b_error",
+        "frequency",
+        "mjd",
+        "fwhm",
+        "radius",
+        "output",
+        "if_exists",
+    ):
+        assert getattr(args, name) is None, name
+
+
+def test_gain_output_option_is_a_path():
+    args = _parser().parse_args(
+        [
+            "gain",
+            "src.fits",
+            "--flux",
+            "2.1 Jy",
+            "--output",
+            "gain.yaml",
+            "--if-exists",
+            "number",
+        ]
+    )
+
+    assert args.output == Path("gain.yaml")
+    assert args.if_exists == "number"
+
+
+def test_gain_if_exists_refuses_other_values():
+    with pytest.raises(SystemExit) as exc:
+        _parser().parse_args(["gain", "src.fits", "--if-exists", "append"])
+
+    assert exc.value.code == 2
+
+
+def test_gain_options_belong_to_gain():
+    # The options of the calibrator are not options of `tolomeo map`.
+    with pytest.raises(SystemExit) as exc:
+        _parser().parse_args(["map", "map.yaml", "--body", "mars"])
+
+    assert exc.value.code == 2
+
+
+# -----------------------------------------------------------------------------
+# _gain_config
+# -----------------------------------------------------------------------------
+
+
+def _gain_args(*argv):
+    """The parsed command line ``tolomeo gain *argv``."""
+    return _parser().parse_args(["gain", *argv])
+
+
+def test_gain_config_from_a_yaml_file(tmp_path):
+    path = _gain_yaml(tmp_path)
+
+    config = _gain_config(_gain_args(str(path)))
+
+    assert config.map == (tmp_path / "uranus.fits").resolve()
+    assert config.source.body == "uranus"
+    assert config.output.gain == (tmp_path / "gain.yaml").resolve()
+
+
+@pytest.mark.parametrize(
+    ("options", "flags"),
+    [
+        (["--body", "mars"], "--body"),
+        (["--t-b", "200", "--fwhm", "20"], "--t-b, --fwhm"),
+        (["--if-exists", "overwrite"], "--if-exists"),
+    ],
+    ids=["source", "two", "output"],
+)
+def test_gain_config_yaml_file_refuses_the_options(tmp_path, options, flags):
+    # The YAML file alone describes the measurement: the options are refused, and
+    # the message names them.
+    path = _gain_yaml(tmp_path)
+
+    with pytest.raises(ValueError, match=f"{flags} only go with a FITS map"):
+        _gain_config(_gain_args(str(path), *options))
+
+
+def test_gain_config_from_the_options(tmp_path):
+    # With a FITS map the options build the same configuration as a YAML file;
+    # their values are converted with their unit.
+    args = _gain_args(
+        str(tmp_path / "mars.fits"),
+        "--body",
+        "mars",
+        "--t-b",
+        "200 K",
+        "--t-b-error",
+        "4",
+        "--fwhm",
+        "20 arcsec",
+        "--radius",
+        "1 arcmin",
+        "--frequency",
+        "86 GHz",
+        "--mjd",
+        "60765.92",
+        "--output",
+        str(tmp_path / "gain.yaml"),
+        "--if-exists",
+        "overwrite",
+    )
+
+    config = _gain_config(args)
+
+    assert config.map == (tmp_path / "mars.fits").resolve()
+    assert config.source.body == "mars"
+    assert config.source.t_b == 200.0
+    assert config.source.t_b_error == 4.0
+    assert config.fit.fwhm == 20.0
+    assert config.fit.radius == pytest.approx(60.0)
+    assert config.frequency == 86.0
+    assert config.mjd == 60765.92
+    assert config.output.gain == (tmp_path / "gain.yaml").resolve()
+    assert config.output.if_exists == "overwrite"
+
+
+def test_gain_config_options_not_given_take_the_defaults(tmp_path):
+    config = _gain_config(_gain_args(str(tmp_path / "src.fits"), "--flux", "2.1 Jy"))
+
+    assert config.source.flux == 2.1
+    assert config.source.body is None
+    assert config.fit == FitConfig()
+    assert config.output == GainOutputConfig()  # no file of the gain
+    assert config.frequency == 90.0
+    assert config.mjd is None
+
+
+def test_gain_config_relative_paths_from_the_working_directory(tmp_path, monkeypatch):
+    # With the options there is no YAML file: a relative path starts from the
+    # directory where tolomeo is launched.
+    monkeypatch.chdir(tmp_path)
+
+    config = _gain_config(
+        _gain_args("maps/mars.fits", "--body", "mars", "--output", "gains/mars.yaml")
+    )
+
+    assert config.map == (tmp_path / "maps" / "mars.fits").resolve()
+    assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
+
+
+def test_gain_config_without_a_source_raises(tmp_path):
+    # Neither --body nor --flux: SourceConfig refuses it, as in a YAML file.
+    with pytest.raises(ValueError, match="exactly one of"):
+        _gain_config(_gain_args(str(tmp_path / "src.fits"), "--fwhm", "20"))
+
+
+def test_main_gain_from_a_fits_map(tmp_path, capsys):
+    # The whole way with a FITS map and the options, without a YAML file.
+    flux, diameter, _ = planet_flux("uranus", 60600.9)
+    write_calibrator_map(tmp_path / "uranus.fits", 0.03 * flux, diameter)
+
+    code = main(
+        [
+            "gain",
+            str(tmp_path / "uranus.fits"),
+            "--body",
+            "uranus",
+            "--output",
+            str(tmp_path / "gain.yaml"),
+        ]
+    )
+
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "Gain:" in out
+    assert err == ""
+    assert read_gain(tmp_path / "gain.yaml").source.name == "uranus"
+
+
+def test_main_gain_yaml_file_with_options_exits_2(tmp_path, capsys):
+    code = main(["gain", str(_gain_yaml(tmp_path)), "--body", "mars"])
+
+    _, err = capsys.readouterr()
+    assert code == 2
+    assert err.startswith("ERROR: ")
+    assert "--body only go with a FITS map" in err
