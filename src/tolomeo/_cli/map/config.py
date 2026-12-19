@@ -53,7 +53,9 @@ Example::
                                      #   string with a unit, or a mapping as the `gain`
                                      #   block of a file of `tolomeo gain`
 
-    filtering:                       # FilteringConfig, same keys as in its own YAML
+    filtering:                       # optional: FilteringConfig, same keys as in its
+                                     #   own YAML. Without it, or empty, the TOD is not
+                                     #   filtered; without `steps`, no step is run
       mask:
         type: radius
         radius: 3.5                  # arcmin
@@ -67,7 +69,7 @@ Example::
       side: previous                 # previous | next: the subscan the new samples join
       seed: 0                        # seed of the noise of the fill
       mask:                          # optional, out of the spectrum of the fill (not
-                                     #   used by spline); default: the mask of filtering
+                                     #   used by spline); default: none
         type: radius
         radius: 3.5                  # arcmin
 
@@ -75,8 +77,8 @@ Example::
       nperseg: 8192                  # samples per block (even); optional, default: auto
       leave_one_out: false           # optional, default true: the source out without a
                                      #   mask; false to use the mask below
-      mask:                          # optional, with leave_one_out false; default: the
-                                     #   mask of filtering
+      mask:                          # optional, with leave_one_out false; default:
+                                     #   none, the source stays in the spectra
         type: radius
         radius: 3.5                  # arcmin
       filters:                       # optional: filters of the inverse spectra, not of the TOD
@@ -204,14 +206,16 @@ class NoiseConfig(BaseModel):
     ``filters`` are applied to the inverse noise spectra, not to the TOD: the same
     ``lowpass``, ``highpass`` and ``bandpass`` steps as in ``filtering``, with the same
     keys. ``mask`` leaves samples out of the spectra, with the same keys as
-    ``filtering.mask``; without it the mask of ``filtering`` is used. ``background``
-    and ``cross_spectra`` are not exposed yet; the threads are ``mapmaking.workers``.
+    ``filtering.mask``; without it no sample is left out, and a bright source enters
+    the spectra (the mask of ``filtering`` is not used: give it here too).
+    ``background`` and ``cross_spectra`` are not exposed yet; the threads are
+    ``mapmaking.workers``.
 
     ``leave_one_out`` removes the source from the TOD of the spectra with the binned
     map of the other half of the scans, instead of a mask (see
-    ``estimate_inverse_noise``). It excludes ``mask``, and the mask of ``filtering``
-    is not used either. With a single scan it cannot be done: a warning says so and
-    the spectra are estimated without a mask. Defaults to ``true``.
+    ``estimate_inverse_noise``). It excludes ``mask``. With a single scan it cannot
+    be done: a warning says so and the spectra are estimated without a mask. Defaults
+    to ``true``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -371,7 +375,8 @@ class PatchConfig(BaseModel):
     join, the one before it or the one after it, and ``seed`` the seed of the noise of
     the fill. ``mask``, with the same keys as ``filtering.mask``, keeps the source out
     of the spectrum of the constrained realization (``background`` of
-    ``Scan.patch``); without it the mask of ``filtering`` is used. The fill is still
+    ``Scan.patch``); without it there is no mask (the mask of ``filtering`` is not
+    used: give it here too). The fill is still
     consistent with all the known samples, the source included. With ``spline`` no
     spectrum is estimated, so the mask is not built, and ``patch.mask`` gives a
     warning. The threads are ``mapmaking.workers``. Without the section the scan is
@@ -447,7 +452,7 @@ class MapConfig(BaseModel):
     output: MapOutputConfig
     geometry: MapGeometry
     calibration: CalibrationConfig | None = None
-    filtering: FilteringConfig = Field(default_factory=FilteringConfig)
+    filtering: FilteringConfig | None = None
     patch: PatchConfig | None = None
     noise: NoiseConfig = Field(default_factory=NoiseConfig)
     mapmaking: MapMakingConfig = Field(default_factory=MapMakingConfig)
@@ -657,10 +662,15 @@ class MapConfig(BaseModel):
                     f"{len(specs)} scans: give one value, or one per scan."
                 )
 
-        # the `filtering` field is optional (uses the default values)
-        raw_filtering = raw.get("filtering") or {}
-        filtering = FilteringConfig(**raw_filtering)
-        if single:
+        # the `filtering` field is optional: without it, or empty, the TOD is not
+        # filtered; without `steps` no step is run (no default steps)
+        raw_filtering = raw.get("filtering")
+        if not raw_filtering:
+            filtering = None
+        else:
+            raw_filtering.setdefault("steps", [])
+            filtering = FilteringConfig(**raw_filtering)
+        if single and filtering is not None:
             for step in filtering.steps:
                 if step.type == "common_mode":
                     if step.method in ("mean", "median"):

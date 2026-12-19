@@ -38,7 +38,9 @@ class MapPipeline:
         """
         Clean and map ``config.scan``, save the results and return the map.
 
-        Call it once: the cleaning is done in place on ``config.scan``. If the map or
+        The TOD is filtered (:meth:`_clean`) only if ``config.filtering`` has steps:
+        without the section, or without steps, nothing is run and nothing is printed.
+        Call it once: the filtering is done in place on ``config.scan``. If the map or
         its image exists and ``output.if_exists`` is ``"error"`` it stops at once,
         before the slow part.
 
@@ -53,7 +55,9 @@ class MapPipeline:
         if out.plot is not None:
             output_path(out.plot, out.if_exists)
 
-        scan = self._clean(self.config.scan, self.config.geometry)
+        scan = self.config.scan
+        if self.config.filtering is not None and self.config.filtering.steps:
+            scan = self._clean(scan, self.config.geometry)
         scan = self._calibrate(scan)
         scan = self._patch(scan)
         inv_noise = self._estimate_noise(scan)
@@ -171,6 +175,7 @@ class MapPipeline:
 
         ``geometry`` is needed only by a ``RadiusMask``. With ``overwrite_scan=True`` the
         signal of ``scan`` is cleaned in place and the returned scan has the same arrays.
+        :meth:`run` calls it only when ``config.filtering`` has steps.
         """
         t0 = time.perf_counter()
         logger.info("[PROCESSING] Starting to process the TOD")
@@ -195,9 +200,10 @@ class MapPipeline:
 
         ``mode``, ``where``, ``side`` and ``seed`` map one to one onto its arguments
         (same names); the threads are ``config.mapmaking.workers``. ``background`` is
-        ``patch.mask``, or without it the mask of ``config.filtering``, built on
-        ``scan``: the cleaned scan, whose samples are the ones that the patch sees (the
-        cleaning drops those with no pointing). With no mask there is no background.
+        ``patch.mask`` built on ``scan``: the cleaned scan, whose samples are the ones
+        that the patch sees (the cleaning drops those with no pointing). Without
+        ``patch.mask`` there is no background: the mask of ``config.filtering`` is
+        not used.
         With ``mode: spline`` the mask would be ignored, so it is not built, to save
         memory: a warning says so when ``patch.mask`` is given. Without a ``patch``
         section it returns ``scan`` itself.
@@ -212,7 +218,7 @@ class MapPipeline:
             f"where {patch.where})"
         )
 
-        mask = patch.mask if patch.mask is not None else self.config.filtering.mask
+        mask = patch.mask
         background = None
         if patch.mode == "spline":
             # the spline does not estimate a spectrum: building the mask, an array as
@@ -242,9 +248,9 @@ class MapPipeline:
 
         ``nperseg``, ``filters``, ``mask`` and ``leave_one_out`` map one to one onto
         its arguments (same names; ``nperseg`` None is the automatic choice). Without
-        ``noise.mask`` the mask of ``config.filtering`` is used, so that the source
-        stays out of the spectra, unless ``noise.leave_one_out`` removes it without a
-        mask. When the leave-one-out cannot be done (a single scan), a warning says so
+        ``noise.mask`` no sample is left out (the mask of ``config.filtering`` is not
+        used), unless ``noise.leave_one_out`` removes the source without a mask. When
+        the leave-one-out cannot be done (a single scan), a warning says so
         and the spectra are estimated on all the good samples, without a mask. The
         threads are ``config.mapmaking.workers``.
         """
@@ -252,7 +258,7 @@ class MapPipeline:
         if noise.leave_one_out:
             mask = None  # NoiseConfig refuses noise.mask with the leave-one-out
         else:
-            mask = noise.mask if noise.mask is not None else self.config.filtering.mask
+            mask = noise.mask
         arguments = {
             "nperseg": noise.nperseg,
             "filters": noise.filters,

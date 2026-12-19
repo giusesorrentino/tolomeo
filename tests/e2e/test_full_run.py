@@ -54,6 +54,9 @@ filtering:
 noise:
   nperseg: 128
   leave_one_out: false  # a single scan
+  mask:  # the one of filtering is not used by the noise
+    type: radius
+    radius: 1.0
 mapmaking:
   workers: 1
 output:

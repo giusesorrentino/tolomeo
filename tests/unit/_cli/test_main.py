@@ -44,7 +44,8 @@ def test_main_quiet(tmp_path, capsys):
 
 def test_main_verbose(tmp_path, capsys):
     # `-v` adds the detailed messages, for example the time of every cleaning step.
-    code = main(["map", "-v", str(write_map_yaml(tmp_path))])
+    text = MAP_YAML + "filtering:\n  steps:\n    - type: baseline\n"
+    code = main(["map", "-v", str(write_map_yaml(tmp_path, text))])
 
     out, _ = capsys.readouterr()
     assert code == 0

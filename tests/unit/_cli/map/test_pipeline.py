@@ -34,7 +34,7 @@ from tolomeo.io import read_map
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
 from tolomeo.masks import RadiusMask
-from tolomeo.processing import FilteringConfig
+from tolomeo.processing import Baseline, FilteringConfig
 
 GEOMETRY = MapGeometry(nx=36, ny=30, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
 
@@ -82,6 +82,37 @@ def test_run_writes_the_map(tmp_path):
     with fits.open(config.output.path) as hdul:
         assert [hdu.name for hdu in hdul] == ["SCI", "HITS", "WEIGHTS", "CONFIG"]
         np.testing.assert_array_equal(hdul["SCI"].data, result.image)
+
+
+@pytest.mark.parametrize(
+    "filtering",
+    [None, FilteringConfig(steps=[], mask=RadiusMask(radius=0.5))],
+    ids=["none", "no_steps"],
+)
+def test_run_without_steps_does_not_filter(tmp_path, monkeypatch, filtering):
+    # Without the section, or without steps, _clean is not called: no filtering,
+    # and none of its messages.
+    monkeypatch.setattr(
+        MapPipeline, "_clean", lambda *args: pytest.fail("the TOD was filtered")
+    )
+
+    MapPipeline(_config(tmp_path, filtering=filtering)).run()
+
+
+def test_run_with_steps_filters(tmp_path, monkeypatch):
+    calls = []
+    clean = MapPipeline._clean
+
+    def spy(self, scan, geometry):
+        calls.append(scan)
+        return clean(self, scan, geometry)
+
+    monkeypatch.setattr(MapPipeline, "_clean", spy)
+    config = _config(tmp_path, filtering=FilteringConfig(steps=[Baseline()]))
+
+    MapPipeline(config).run()
+
+    assert len(calls) == 1
 
 
 def test_run_uses_the_solver_of_the_config(tmp_path):
@@ -299,27 +330,36 @@ def _received_by_patch(config, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "patch_mask, filtering_mask, used",
-    [
-        (RadiusMask(radius=0.5), None, RadiusMask(radius=0.5)),
-        (None, RadiusMask(radius=0.7), RadiusMask(radius=0.7)),
-        (RadiusMask(radius=0.5), RadiusMask(radius=0.7), RadiusMask(radius=0.5)),
-    ],
-    ids=["patch", "filtering", "patch-wins"],
+    "filtering_mask", [None, RadiusMask(radius=0.7)], ids=["alone", "with_filtering"]
 )
-def test_patch_builds_the_mask(tmp_path, monkeypatch, patch_mask, filtering_mask, used):
-    # Check that the background of Scan.patch is patch.mask, or without it the mask
-    # of the filtering, built on the scan that _patch receives.
+def test_patch_builds_the_mask(tmp_path, monkeypatch, filtering_mask):
+    # Check that the background of Scan.patch is patch.mask, built on the scan that
+    # _patch receives, whatever the mask of the filtering.
+    mask = RadiusMask(radius=0.5)
     config = _config(
         tmp_path,
-        patch=PatchConfig(mask=patch_mask),
+        patch=PatchConfig(mask=mask),
         filtering=FilteringConfig(mask=filtering_mask),
     )
 
     received = _received_by_patch(config, monkeypatch)
 
-    expected = used.build(config.scan, GEOMETRY)
-    np.testing.assert_array_equal(received["background"], expected)
+    np.testing.assert_array_equal(
+        received["background"], mask.build(config.scan, GEOMETRY)
+    )
+
+
+def test_patch_does_not_borrow_the_mask_of_filtering(tmp_path, monkeypatch):
+    # Without patch.mask there is no background, also with a mask in the filtering.
+    config = _config(
+        tmp_path,
+        patch=PatchConfig(),
+        filtering=FilteringConfig(mask=RadiusMask(radius=0.7)),
+    )
+
+    received = _received_by_patch(config, monkeypatch)
+
+    assert received["background"] is None
 
 
 def test_patch_spline_does_not_build_the_mask(tmp_path, monkeypatch):
@@ -338,8 +378,8 @@ def test_patch_spline_does_not_build_the_mask(tmp_path, monkeypatch):
 
 
 def test_patch_spline_with_the_mask_of_filtering_does_not_warn(tmp_path, monkeypatch):
-    # Check that the mask of the filtering, not asked for the patch, is skipped
-    # silently with mode spline.
+    # Check that a mask in the filtering does not make the spline warn: only
+    # patch.mask does.
     config = _config(
         tmp_path,
         patch=PatchConfig(mode="spline"),
@@ -406,16 +446,15 @@ def test_calibrate_passes_the_opacity_of_the_scan(tmp_path, monkeypatch, tau_sca
     assert received["tau"] == tau_scan
 
 
-def test_estimate_noise_uses_the_mask_of_filtering(tmp_path):
-    # Without noise.mask, the mask of the filtering keeps the source out of the
-    # spectra too.
-    mask = RadiusMask(radius=0.5)
-    config = _config(tmp_path, filtering=FilteringConfig(mask=mask))
+def test_estimate_noise_does_not_borrow_the_mask_of_filtering(tmp_path):
+    # Without noise.mask no sample is left out of the spectra, also with a mask in
+    # the filtering.
+    config = _config(tmp_path, filtering=FilteringConfig(mask=RadiusMask(radius=0.5)))
 
     inv_noise = MapPipeline(config)._estimate_noise(config.scan)
 
     expected = estimate_inverse_noise(
-        config.scan, nperseg=128, mask=mask, geometry=GEOMETRY, workers=1
+        config.scan, nperseg=128, geometry=GEOMETRY, workers=1
     )
     np.testing.assert_allclose(inv_noise.inv_noiseps, expected.inv_noiseps)
 

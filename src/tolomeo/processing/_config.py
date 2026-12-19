@@ -249,8 +249,8 @@ class FilteringConfig(BaseModel):
     Attributes
     ----------
     steps : list of step
-        Defaults to ``[CommonMode(), Baseline()]``. The list replaces the default, it
-        does not extend it: to keep the common mode and the baseline, list them.
+        Defaults to ``[Baseline(), CommonMode()]``. The list replaces the default, it
+        does not extend it: to keep the baseline and the common mode, list them.
     mask : ``RadiusMask``, ``SigmaClipMask``, ``EdgeMask`` or None
         Leaves the source out of the fits of the steps that work subscan by subscan.
         The masks are in :mod:`~tolomeo.masks`.

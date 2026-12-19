@@ -489,14 +489,12 @@ _BEAMMAP = "  beammap: beammap.dat\n"
 
 def test_from_yaml_one_detector_without_beammap(tmp_path):
     # Without a beammap one detector is read at zero offset: its map is in the
-    # coordinates of the boresight, as to measure a beammap. The default filtering
-    # has the common mode `corr`, which removes nothing with one detector.
+    # coordinates of the boresight, as to measure a beammap.
     scan = make_scan()
     detector = scan.channel_ids[1]
     text = MAP_YAML.replace(_BEAMMAP, f"  channels: [{detector}]\n")
 
-    with pytest.warns(UserWarning, match="removes nothing"):
-        config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     assert list(config.scan.channel_ids) == [detector]
     np.testing.assert_array_equal(config.scan.offsets["lon"], [0.0])
@@ -510,8 +508,7 @@ def test_from_yaml_one_detector_with_beammap(tmp_path):
     detector = scan.channel_ids[1]
     text = MAP_YAML.replace(_BEAMMAP, _BEAMMAP + f"  channels: [{detector}]\n")
 
-    with pytest.warns(UserWarning, match="removes nothing"):
-        config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
     lon, lat = scan.offsets["lon"][1:2], scan.offsets["lat"][1:2]
     assert np.any(lon != 0) or np.any(lat != 0)
@@ -617,6 +614,27 @@ def test_from_yaml_invalid_skydip_raises(tmp_path, value, match):
 
     with pytest.raises(ValueError, match=match):
         MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "section", ["", "filtering:\n", "filtering: {}\n"], ids=["missing", "null", "empty"]
+)
+def test_from_yaml_without_filtering(tmp_path, section):
+    # Without the section, or with an empty one, the TOD is not filtered: there are
+    # no default steps.
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, MAP_YAML + section))
+
+    assert config.filtering is None
+
+
+def test_from_yaml_filtering_without_steps(tmp_path):
+    # A section with only the mask runs no step: the default steps are not added.
+    text = MAP_YAML + "filtering:\n  mask:\n    type: radius\n    radius: 1.0\n"
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.filtering.steps == []
+    assert config.filtering.mask == RadiusMask(radius=1.0)
 
 
 _TWO_SCANS = MAP_YAML.replace("  tods: tod\n", "  tods: [tod, second/tod]\n")
@@ -749,7 +767,7 @@ def test_from_yaml_invalid_file_raises(tmp_path, text, match):
 )
 def test_from_yaml_unknown_key_raises(tmp_path, text, match):
     # The docstring of MapConfig: unknown keys are an error, so that a typo does not
-    # go unnoticed (here the misspelled section would leave the default filtering).
+    # go unnoticed (here the misspelled section would leave the TOD unfiltered).
     with pytest.raises(ValueError, match=match):
         MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
