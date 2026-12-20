@@ -31,6 +31,7 @@ from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION, body_ephemeris
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.instrument import Bandpass as Passband
+from tolomeo.io import write_gain
 from tolomeo.map import MapGeometry
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Bandpass, Lowpass
@@ -967,6 +968,28 @@ def test_calibration_gain_mapping_with_errors(tmp_path):
         model_error=0.0014,
         source=Calibrator(name="MARS", flux=60.0),
     )
+
+
+def test_calibration_gain_from_its_file(tmp_path, monkeypatch):
+    # The path of a file of `tolomeo gain`, relative to the folder of the YAML file
+    # and not to the working directory.
+    gain = AntennaGain(value=0.0535, stat_error=5e-4, source=Calibrator(name="URANUS"))
+    (tmp_path / "gain").mkdir()
+    write_gain(tmp_path / "gain" / "uranus.yaml", gain)
+    text = _map_yaml("mJy/beam", _CALIBRATION + "  gain: gain/uranus.yaml\n")
+    path = write_map_yaml(tmp_path, text)
+    monkeypatch.chdir(tmp_path / "gain")
+
+    config = MapConfig.from_yaml(path)
+
+    assert config.calibration.gain == gain
+
+
+def test_calibration_gain_missing_file_raises(tmp_path):
+    text = _map_yaml("mJy/beam", _CALIBRATION + "  gain: missing.yaml\n")
+
+    with pytest.raises(FileNotFoundError):
+        MapConfig.from_yaml(write_map_yaml(tmp_path, text))
 
 
 @pytest.mark.parametrize(

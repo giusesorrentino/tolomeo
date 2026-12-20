@@ -1,9 +1,13 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._cli._yaml import BandpassConfig
+from tolomeo._cli._yaml import BandpassConfig, _load_gain
+from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.instrument import Bandpass
+from tolomeo.io import write_gain
 
 
 def _band_file(folder):
@@ -34,3 +38,28 @@ def test_bandpass_config_unknown_key_raises(tmp_path):
 def test_bandpass_config_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         BandpassConfig(path=tmp_path / "nothing.dat").to_bandpass()
+
+
+@pytest.mark.parametrize("suffix", [".yaml", ".yml"])
+def test_load_gain_reads_the_file(tmp_path, suffix):
+    # A path that ends with .yaml or .yml is a file of `tolomeo gain`, relative to the
+    # folder.
+    gain = AntennaGain(value=0.0535, stat_error=5e-4, source=Calibrator(name="URANUS"))
+    (tmp_path / "gains").mkdir()
+    write_gain(tmp_path / "gains" / f"uranus{suffix}", gain)
+
+    assert _load_gain(f"gains/uranus{suffix}", tmp_path) == gain
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0.028, "28 mK/Jy", {"value": 0.028}, None],
+    ids=["number", "string", "mapping", "none"],
+)
+def test_load_gain_leaves_the_other_values(value):
+    assert _load_gain(value, Path("/nowhere")) == value
+
+
+def test_load_gain_missing_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        _load_gain("missing.yml", tmp_path)

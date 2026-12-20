@@ -58,8 +58,9 @@ Example::
                                      #   of the correction; tau_atm without it. A list
                                      #   gives one per entry of scan.tods, in order
       gain: 28 mK/Jy                 # optional, for an output.unit in Jy/beam: K/Jy, a
-                                     #   string with a unit, or a mapping as the `gain`
-                                     #   block of a file of `tolomeo gain`
+                                     #   string with a unit, a mapping as the `gain`
+                                     #   block of a file of `tolomeo gain`, or the path
+                                     #   of that file (.yaml or .yml)
 
     filtering:                       # optional: FilteringConfig, same keys as in its
                                      #   own YAML. Without it, or empty, the TOD is not
@@ -167,7 +168,14 @@ from ...map import MapGeometry
 from ...masks._masks import Mask
 from ...processing import FilteringConfig, FrequencyFilter
 from ...tod import Scan, ScanSpec
-from .._yaml import BandpassConfig, Frequency, _check_keys, _required, _resolve
+from .._yaml import (
+    BandpassConfig,
+    Frequency,
+    _check_keys,
+    _load_gain,
+    _required,
+    _resolve,
+)
 
 
 class LocationConfig(BaseModel):
@@ -317,7 +325,10 @@ class CalibrationConfig(BaseModel):
         ``output.unit`` in Jy/beam. A number is in K/Jy; a string has a unit
         (``"28 mK/Jy"``); a mapping has ``value`` and, if known, the other fields of an
         :class:`~tolomeo.calibration.AntennaGain` (``stat_error``, ``model_error``,
-        ``source``, ``beam``, ...), as the ``gain`` block of a file of ``tolomeo gain``.
+        ``source``, ``beam``, ...), as the ``gain`` block of a file of ``tolomeo gain``;
+        in the YAML file, the path of that file (a string that ends with ``.yaml`` or
+        ``.yml``, relative to the folder of the YAML file), which
+        :meth:`MapConfig.from_dict` reads with :func:`~tolomeo.io.read_gain`.
         It must come from a calibrator mapped with the same calibration, the same
         ``correct_opacity`` above all (with and without it the maps differ by
         ``exp(-tau_atm * airmass)``), and from the same session: at 90 GHz the gain of
@@ -665,6 +676,11 @@ class MapConfig(BaseModel):
                 skydips.append(_resolve(raw_skydip, folder))
 
             raw_calibration["skydip"] = skydips
+
+            # the file of `tolomeo gain`, from the folder of the YAML file
+            if "gain" in raw_calibration:
+                raw_calibration["gain"] = _load_gain(raw_calibration["gain"], folder)
+
             calibration = CalibrationConfig(**raw_calibration)
 
             tau_scan = calibration.tau_scan

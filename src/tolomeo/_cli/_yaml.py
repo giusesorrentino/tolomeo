@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .._lib.units import GHz
 from ..instrument import Bandpass
-from ..io import read_bandpass
+from ..io import read_bandpass, read_gain
 
 
 def _resolve(p: str, base: Path) -> Path:
@@ -100,3 +100,39 @@ class BandpassConfig(BaseModel):
 Frequency = Annotated[
     BandpassConfig | Annotated[GHz, Field(gt=0)], Field(union_mode="left_to_right")
 ]
+
+
+def _load_gain(value: Any, folder: Path) -> Any:
+    """
+    A gain as written in a YAML file or on the command line, with its file read.
+
+    A string that ends with ``.yaml`` or ``.yml`` is the file of a gain written by
+    ``tolomeo gain``: its path is resolved from ``folder`` (:func:`_resolve`) and the
+    file is read with :func:`~tolomeo.io.read_gain`. Anything else (a number, a
+    string with a unit as ``"28 mK/Jy"``, a mapping as the ``gain`` block of that
+    file, None) is returned as it is, for the validation of whatever takes it.
+
+    Parameters
+    ----------
+    value : Any
+        The value of ``calibration.gain`` in the YAML file of a map, or of the
+        option ``--gain`` of ``tolomeo convert``.
+    folder : :class:`~pathlib.Path`
+        Folder a relative path is resolved from: the one of the YAML file, or the
+        working directory for the command line.
+
+    Returns
+    -------
+    :class:`~tolomeo.calibration.AntennaGain` or Any
+        The gain of the file, or ``value`` as it is.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the file does not exist.
+    ValueError
+        If the file is not the file of a gain (see :func:`~tolomeo.io.read_gain`).
+    """
+    if isinstance(value, str) and value.endswith((".yaml", ".yml")):
+        return read_gain(_resolve(value, folder))
+    return value
