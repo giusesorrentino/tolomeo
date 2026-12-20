@@ -34,14 +34,14 @@ directory where ``tolomeo`` is launched.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..._lib.units import Arcsec, GHz, Jansky, Kelvin
+from ..._lib.units import Arcsec, Jansky, Kelvin
 from ..._typing import IfExists, SolarSystemBody
-from .._yaml import BandpassConfig, _required, _resolve
+from .._yaml import Frequency, _required, _resolve
 
 
 class SourceConfig(BaseModel):
@@ -246,11 +246,7 @@ class GainConfig(BaseModel):
 
     map: Path
     source: SourceConfig
-    # the band first: a mapping is not a number, and the unit converter of GHz then
-    # refuses it with a ValueError, so that pydantic tries the band
-    frequency: BandpassConfig | Annotated[GHz, Field(gt=0)] = Field(
-        default=89.39, union_mode="left_to_right"
-    )
+    frequency: Frequency = 89.39
     mjd: float | None = None
     fit: FitConfig = Field(default_factory=FitConfig)
     output: GainOutputConfig = Field(default_factory=GainOutputConfig)

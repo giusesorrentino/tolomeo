@@ -14,6 +14,7 @@ from tests.common import (
     write_subscan,
 )
 from tolomeo.beammap import ChannelFlag
+from tolomeo.instrument import Bandpass
 from tolomeo.io import read_beammap, read_scan
 from tolomeo.io._scan import _object_name, _select_detectors
 from tolomeo.tod import ScanSpec
@@ -59,6 +60,26 @@ def test_read_scan_round_trip(tmp_path):
     assert read.channel_ids == scan.channel_ids
     np.testing.assert_allclose(read.offsets["lon"], scan.offsets["lon"], rtol=1e-14)
     np.testing.assert_allclose(read.offsets["lat"], scan.offsets["lat"], rtol=1e-14)
+
+
+@pytest.mark.parametrize("frequency", [None, 90.0], ids=["unknown", "number"])
+def test_read_scan_frequency_in_the_tod(tmp_path, frequency):
+    tod_dir, beammap = write_scan_dir(tmp_path, _scan())
+
+    read = read_scan(tod_dir, beammap, frequency=frequency)
+
+    assert read.tod.frequency == frequency
+
+
+def test_read_scan_band_in_the_tod(tmp_path):
+    tod_dir, beammap = write_scan_dir(tmp_path, _scan())
+    band = Bandpass(
+        frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.5, 1.0, 0.5])
+    )
+
+    read = read_scan(tod_dir, beammap, frequency=band)
+
+    assert read.tod.frequency is band
 
 
 def test_read_scan_accepts_a_str(tmp_path):

@@ -1,10 +1,11 @@
 """Helpers to read the YAML files of the command line, shared by its configurations."""
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from .._lib.units import GHz
 from ..instrument import Bandpass
 from ..io import read_bandpass
 
@@ -90,3 +91,12 @@ class BandpassConfig(BaseModel):
             :func:`~tolomeo.io.read_bandpass`).
         """
         return read_bandpass(self.path, throughput_exponent=self.throughput_exponent)
+
+
+# The key `frequency` of the YAML files: a number in GHz (a string with a unit, as
+# "90 GHz", is converted to GHz), or a mapping with a passband (`BandpassConfig`). The
+# band first: a mapping is not a number, and the unit converter of GHz then refuses it
+# with a ValueError, so that pydantic tries the band
+Frequency = Annotated[
+    BandpassConfig | Annotated[GHz, Field(gt=0)], Field(union_mode="left_to_right")
+]

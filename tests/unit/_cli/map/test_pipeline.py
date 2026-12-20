@@ -10,12 +10,14 @@ from astropy.time import Time
 from tests.common import (
     DEC0,
     DETECTOR_IDS,
+    MAP_YAML,
     MJD_START,
     PIXEL_SIZE,
     RA0,
     make_scan,
     make_two_passes,
     round_beam,
+    write_map_yaml,
     write_skydip,
 )
 from tolomeo._cli.map.config import (
@@ -30,6 +32,7 @@ from tolomeo._cli.map.config import (
 from tolomeo._cli.map.pipeline import MapPipeline
 from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
+from tolomeo.instrument import Bandpass
 from tolomeo.io import read_map
 from tolomeo.map import MapGeometry, MapResult
 from tolomeo.mapmaking import estimate_inverse_noise
@@ -554,6 +557,19 @@ def test_run_writes_the_frequency(tmp_path):
     result, header = _run_in(tmp_path, scan=scan)
 
     assert result.frequency == header["FREQ"] == 90.0
+
+
+def test_run_keeps_the_band_of_the_yaml_file(tmp_path):
+    # A passband in the YAML file goes to the TOD and to the map, which keeps it;
+    # FREQ is its center, 90 GHz for this symmetric band.
+    (tmp_path / "band.dat").write_text("80 0.5\n90 1.0\n100 0.5\n")
+    text = MAP_YAML + "frequency:\n  path: band.dat\n"
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    result = MapPipeline(config).run()
+
+    assert isinstance(result.frequency, Bandpass)
+    assert fits.getheader(config.output.path, 0)["FREQ"] == pytest.approx(90.0)
 
 
 def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):

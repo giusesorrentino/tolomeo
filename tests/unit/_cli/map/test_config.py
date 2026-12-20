@@ -17,6 +17,7 @@ from tests.common import (
     write_map_yaml,
     write_scan_dir,
 )
+from tolomeo._cli._yaml import BandpassConfig
 from tolomeo._cli.map.config import (
     CalibrationConfig,
     LocationConfig,
@@ -29,6 +30,7 @@ from tolomeo._cli.map.config import (
 from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION, body_ephemeris
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
+from tolomeo.instrument import Bandpass as Passband
 from tolomeo.map import MapGeometry
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Bandpass, Lowpass
@@ -484,6 +486,80 @@ def test_from_yaml_location_invalid_raises(tmp_path, line, match):
         MapConfig.from_yaml(path)
 
 
+def _band_file(path):
+    """A band of three points, from 80 to 100 GHz, as a file of two columns."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("80 0.5\n90 1.0\n100 0.5\n")
+    return path
+
+
+def test_from_yaml_without_frequency(tmp_path):
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path))
+
+    assert config.frequency is None
+    assert config.scan.tod.frequency is None
+
+
+@pytest.mark.parametrize("value", ["90", "90 GHz", "0.09 THz"])
+def test_from_yaml_frequency_in_the_tod(tmp_path, value):
+    # A number is in GHz, a string with a unit is converted to GHz: the TOD has it.
+    text = MAP_YAML + f"frequency: {value}\n"
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.frequency == pytest.approx(90.0)
+    assert config.scan.tod.frequency == pytest.approx(90.0)
+
+
+def test_from_yaml_band_relative_to_the_yaml_file(tmp_path, monkeypatch):
+    # The path of the band is relative to the folder of the YAML file, not to the
+    # working directory; the TOD has the band read from it, with its throughput.
+    band_path = _band_file(tmp_path / "bands" / "band.dat")
+    text = MAP_YAML + "frequency:\n  path: bands/band.dat\n  throughput_exponent: 0\n"
+    path = write_map_yaml(tmp_path, text)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.chdir(other)
+
+    config = MapConfig.from_yaml(path)
+
+    assert config.frequency == BandpassConfig(
+        path=band_path.resolve(), throughput_exponent=0
+    )
+    band = config.scan.tod.frequency
+    assert isinstance(band, Passband)
+    np.testing.assert_array_equal(band.frequency, [80.0, 90.0, 100.0])
+    assert band.throughput_exponent == 0.0
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "frequency: -90\n",
+        "frequency: abc\n",
+        "frequency:\n  pth: band.dat\n",
+        "frequency:\n  path: band.dat\n  exponent: 0\n",
+    ],
+    ids=["negative", "not_a_number", "without_path", "unknown_key"],
+)
+def test_from_yaml_invalid_frequency_raises_before_reading_the_data(tmp_path, lines):
+    # The data are not written: the error comes from `frequency`, before read_scan
+    # would raise NotADirectoryError.
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML + lines)
+
+    with pytest.raises(ValidationError):
+        MapConfig.from_yaml(path)
+
+
+def test_from_yaml_missing_band_file_raises_before_reading_the_data(tmp_path):
+    path = tmp_path / "map.yaml"
+    path.write_text(MAP_YAML + "frequency:\n  path: nothing.dat\n")
+
+    with pytest.raises(FileNotFoundError):
+        MapConfig.from_yaml(path)
+
+
 _BEAMMAP = "  beammap: beammap.dat\n"
 
 
@@ -827,8 +903,10 @@ def test_from_dict_does_not_modify_raw(tmp_path):
     text = MAP_YAML + (
         "calibration:\n  skydip: cal\n  T_atm: 267\n  tau_atm: 0.16\n"
         "geometry:\n  nx: 40\n  ny: 40\n"
+        "frequency:\n  path: band.dat\n"
     )
     write_map_yaml(tmp_path, text)
+    _band_file(tmp_path / "band.dat")
     raw = yaml.safe_load(text)
     before = copy.deepcopy(raw)
 

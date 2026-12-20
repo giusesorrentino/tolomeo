@@ -13,6 +13,7 @@ from .._lib.units import _ARCSEC_PER_RAD
 from ..beammap._beammap import BeamMap
 from ..coordinates import Pointing
 from ..coordinates._transforms import shift_boresight
+from ..instrument import Bandpass
 from ..tod import Scan, ScanSpec, TimeOrderedData
 from ._beammap import read_beammap
 
@@ -60,6 +61,7 @@ def read_scan(
     tods: str | Path | ScanSpec | Sequence[str | Path | ScanSpec],
     beammap: str | Path | BeamMap | None = None,
     channels: int | str | Sequence[int] | None = None,
+    frequency: float | Bandpass | None = None,
 ) -> Scan:
     """
     Read MISTRAL subscans and a beammap into a :class:`~tolomeo.tod.Scan`.
@@ -80,13 +82,19 @@ def read_scan(
         ``"start..stop"`` the ids from ``start`` to ``stop``, both included
         (``"12.."`` from 12 on, ``"..40"`` up to 40), a sequence the detectors with
         those ids (the ``XXX`` of the ``chp_XXX`` columns).
+    frequency : float, :class:`~tolomeo.instrument.Bandpass` or None, optional
+        Frequency of the observation, in GHz, or the passband of the instrument: the
+        ``frequency`` of the TOD, which the map takes and writes as ``FREQ``, and which
+        the brightness and the CMB temperature need (see
+        :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`). Defaults to
+        ``None``: not known, the one of the gain when the data are converted with one.
 
     Returns
     -------
     :class:`~tolomeo.tod.Scan`
-        TOD of the detectors, boresight coordinates, position and name of the
-        source from the headers of the subscans and detector offsets (all angles in
-        radians).
+        TOD of the detectors (at ``frequency``), boresight coordinates, position and
+        name of the source from the headers of the subscans and detector offsets (all
+        angles in radians).
 
     Raises
     ------
@@ -176,6 +184,7 @@ def read_scan(
         flags=np.concatenate([s.flags for s in subscans]),
         segments=segments,
         chunks=chunks,
+        frequency=frequency,
     )
     offsets = {"lon": lon_offset, "lat": lat_offset}  # radians, one value per detector
 

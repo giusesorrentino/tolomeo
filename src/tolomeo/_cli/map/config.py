@@ -32,6 +32,14 @@ Example::
     #   lat: 39.4930382              # degrees
     #   height: 650                  # metres, above the WGS84 ellipsoid
 
+    frequency: 89.39 GHz             # optional: of the data, in the TOD and in the map
+                                     #   (FREQ), for the brightness and CMB
+                                     #   temperatures; default: not known, the one of
+                                     #   calibration.gain when the map is converted
+    # frequency:                     # or a passband
+    #   path: mistral_bandpass.dat   #   two columns: GHz and efficiency
+    #   throughput_exponent: -2      #   optional, default -2
+
     geometry:                        # MapGeometry
       nx: 384
       ny: 384
@@ -111,7 +119,8 @@ directory where ``tolomeo`` is launched.
 Units: the name of a key never carries a unit. A key with a physical dimension has an
 implicit unit (written in the comments above: arcsec for ``pixel_size`` and the offsets,
 arcmin for ``radius``, degrees for ``center``, ``lon`` and ``lat``, metres for
-``height``, kelvin for ``T_atm``, Hz for the frequencies of the filters). A plain number
+``height``, kelvin for ``T_atm``, GHz for ``frequency``, Hz for the frequencies of the
+filters). A plain number
 is in that unit; a string with a number and a unit is converted to it with
 :mod:`astropy.units`. These lines are the same::
 
@@ -135,6 +144,7 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeFloat,
+    TypeAdapter,
     field_validator,
     model_validator,
 )
@@ -157,7 +167,7 @@ from ...map import MapGeometry
 from ...masks._masks import Mask
 from ...processing import FilteringConfig, FrequencyFilter
 from ...tod import Scan, ScanSpec
-from .._yaml import _check_keys, _required, _resolve
+from .._yaml import BandpassConfig, Frequency, _check_keys, _required, _resolve
 
 
 class LocationConfig(BaseModel):
@@ -449,6 +459,9 @@ class MapConfig(BaseModel):
 
     scan: Scan
     location: LocationConfig | None = Field(default="srt", validate_default=True)
+    # of the data, in GHz, or their passband: read_scan puts it in the TOD, and the map
+    # takes it from there. None if it is not known
+    frequency: Frequency | None = None
     output: MapOutputConfig
     geometry: MapGeometry
     calibration: CalibrationConfig | None = None
@@ -556,8 +569,8 @@ class MapConfig(BaseModel):
         Returns
         -------
         MapConfig
-            The configuration, with the scan already read (``read_scan``) and the
-            geometry built.
+            The configuration, with the scan already read (``read_scan``, with
+            ``frequency`` in its TOD) and the geometry built.
 
         Raises
         ------
@@ -724,8 +737,26 @@ class MapConfig(BaseModel):
                 "`height`."
             )
 
+        # a passband without `path` is left to pydantic, which says that it is missing
+        if isinstance(raw.get("frequency"), dict) and raw["frequency"].get("path"):
+            raw_frequency = raw["frequency"]
+            raw_frequency["path"] = _resolve(raw_frequency["path"], folder)
+
+        # the value of the YAML as the field takes it: a float, a BandpassConfig or None
+        frequency = TypeAdapter(Frequency | None).validate_python(raw.get("frequency"))
+
+        # read_scan needs the band itself, read from its file
+        band = frequency
+        if isinstance(frequency, BandpassConfig):
+            band = frequency.to_bandpass()
+
         # the slow part (it reads the data) comes after what does not need it
-        scan = read_scan(tods=specs, beammap=beammap, channels=raw_scan.get("channels"))
+        scan = read_scan(
+            tods=specs,
+            beammap=beammap,
+            channels=raw_scan.get("channels"),
+            frequency=band,
+        )
 
         # the body still at its position at the middle of the scan, which is also the
         # new `scan.source`: `center: auto` and the masks follow it
@@ -777,6 +808,7 @@ class MapConfig(BaseModel):
             mapmaking=mapmaking,
             output=output,
             yaml_text=yaml_text,
+            frequency=frequency,
         )
 
     @classmethod
