@@ -12,14 +12,14 @@ from astropy.time import Time
 
 from .._lib.messages import _warn
 from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
-from .._typing import IfExists
+from .._typing import IfExists, TemperatureType
 from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry, MapResult
 from ._output import output_path
 
-__all__ = ["check_fits_suffix", "header_table", "read_map", "write_map"]
+__all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]
 
 _SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
 
@@ -192,38 +192,7 @@ def write_map(
     # the keywords of the unit and of the beam describe the map, not the hits or the
     # weights
     hdr = base.copy()
-    if result.unit is not None:
-        hdr["BUNIT"] = (result.unit, "Unit of the map")
-    if result.temperature_type is not None:
-        hdr["TEMPTYPE"] = (result.temperature_type, "Temperature scale of BUNIT")
-    if result.frequency is not None:
-        hdr["FREQ"] = (
-            _as_frequency(result.frequency),
-            "[GHz] Frequency of the observation",
-        )
-    gain = result.gain
-    if gain is not None and gain.beam is not None:
-        hdr["BMAJ"] = (
-            gain.beam.fwhm_major / _ARCSEC_PER_DEG,
-            "[deg] FWHM of the core of the beam, major axis",
-        )
-        hdr["BMIN"] = (
-            gain.beam.fwhm_minor / _ARCSEC_PER_DEG,
-            "[deg] FWHM of the core of the beam, minor axis",
-        )
-        hdr["BPA"] = (
-            gain.beam.angle % 180 - 90,
-            "[deg] major axis of the core, from N to E",
-        )
-        if gain.beam.halo_height > 0:
-            hdr["HALOAMP"] = (
-                gain.beam.halo_height,
-                "height of the halo over the peak of the beam",
-            )
-            hdr["HALOFWHM"] = (
-                gain.beam.halo_fwhm / _ARCSEC_PER_DEG,
-                "[deg] FWHM of the halo of the beam",
-            )
+    hdr.update(_image_keywords(result))
     hdr["EXTNAME"] = "SCI"
 
     hdus = [fits.PrimaryHDU(result.image, header=hdr)]
@@ -238,8 +207,8 @@ def write_map(
         hdus.append(fits.ImageHDU(result.weights, header=weights_hdr, name="WEIGHTS"))
 
     # the records that are not images, each in an extension with only a header
-    if gain is not None:
-        hdus.append(_header_only_hdu("GAIN", _gain_keywords(gain)))
+    if result.gain is not None:
+        hdus.append(_header_only_hdu("GAIN", _gain_keywords(result.gain)))
     if calibration is not None:
         hdus.append(_header_only_hdu("CALIB", calibration))
     solver = {
@@ -374,6 +343,109 @@ def read_map(path: str | Path) -> MapResult:
         )
 
 
+def convert_map(
+    path: str | Path,
+    output: str | Path,
+    unit: str,
+    *,
+    gain: float | str | u.Quantity | AntennaGain | None = None,
+    temperature_type: TemperatureType | None = None,
+    if_exists: IfExists = "error",
+) -> MapResult:
+    """
+    Convert a FITS map to another unit, keeping everything else of the file.
+
+    The map is read with :func:`read_map` and converted with
+    :meth:`MapResult.to <tolomeo.map.MapResult.to>`; then a copy of the file is
+    written to ``output``, in which only what the conversion changes is new:
+
+    * the data of ``"SCI"`` and of ``"WEIGHTS"``;
+    * the keywords of ``"SCI"`` that describe its values: those of
+      ``_IMAGE_KEYWORDS`` are removed, then those of :func:`_image_keywords` of the
+      converted map are written;
+    * the ``"GAIN"`` extension, replaced, or added after ``"WEIGHTS"``, if the
+      converted map has a gain.
+
+    The other extensions (``"HITS"``, ``"CALIB"``, ``"MAPMAKING"``, ``"CONFIG"``)
+    and the other keywords of ``"SCI"`` stay as they are: they say how the map was
+    made, which a conversion does not change. A map converted with
+    ``write_map(read_map(path).to(...))`` would lose them, because
+    :class:`~tolomeo.map.MapResult` does not keep them.
+
+    Parameters
+    ----------
+    path : str or :class:`~pathlib.Path`
+        FITS map written by :func:`write_map`. It is not modified.
+    output : str or :class:`~pathlib.Path`
+        FITS file of the converted map, another file than ``path``; it must end with
+        a FITS suffix.
+    unit : str
+        The new unit, as a FITS unit string (``"mJy/beam"``, ``"mK"``).
+    gain : float, str, :class:`~astropy.units.Quantity`, :class:`~tolomeo.calibration.AntennaGain` or None, optional
+        Antenna gain of a conversion between a temperature and a flux density per
+        beam, as in :meth:`MapResult.to <tolomeo.map.MapResult.to>`. Defaults to
+        ``None``: the gain of the map, if it has one.
+    temperature_type : {"antenna", "brightness", "cmb"} or None, optional
+        Temperature scale of ``unit`` when it is a temperature, as in
+        :meth:`MapResult.to <tolomeo.map.MapResult.to>`. Defaults to ``None``.
+    if_exists : {"error", "overwrite", "number", "timestamp"}
+        What to do if ``output`` exists (see :func:`output_path`). Defaults to
+        ``"error"``.
+
+    Returns
+    -------
+    :class:`~tolomeo.map.MapResult`
+        The converted map, as it was written.
+
+    Raises
+    ------
+    ValueError
+        If ``output`` is ``path``, if it does not end with a FITS suffix, if
+        ``path`` is not a tolomeo map, or if the map cannot be converted to ``unit``
+        (see :meth:`MapResult.to <tolomeo.map.MapResult.to>`).
+    FileExistsError
+        If ``output`` exists and ``if_exists`` is ``"error"``.
+    FileNotFoundError
+        If ``path`` does not exist.
+    """
+    path = Path(path)
+    # before output_path: with "error" the same file would be refused as existing
+    if Path(output).resolve() == path.resolve():
+        raise ValueError(
+            f"`output` is the map to convert, {path}: write the converted map to "
+            "another file."
+        )
+    output = output_path(Path(output), if_exists)
+    check_fits_suffix(output)
+
+    result = read_map(path).to(unit, gain=gain, temperature_type=temperature_type)
+
+    with fits.open(path) as hdul:
+        hdul["SCI"].data = result.image
+        # the last image HDU, which GAIN follows
+        if "WEIGHTS" in hdul:
+            hdul["WEIGHTS"].data = result.weights
+            last_image = "WEIGHTS"
+        else:
+            last_image = "HITS"
+
+        header = hdul["SCI"].header
+        for key in _IMAGE_KEYWORDS:
+            header.remove(key, ignore_missing=True)
+        header.update(_image_keywords(result))
+
+        if result.gain is not None:
+            gain_hdu = _header_only_hdu("GAIN", _gain_keywords(result.gain))
+            if "GAIN" in hdul:
+                hdul[hdul.index_of("GAIN")] = gain_hdu
+            else:
+                hdul.insert(hdul.index_of(last_image) + 1, gain_hdu)
+
+        hdul.writeto(output, overwrite=if_exists == "overwrite")
+
+    return result
+
+
 # the keywords of the structure of an HDU, not of its content, which header_table
 # leaves out with NAXIS1, NAXIS2, ...
 _STRUCTURE_KEYWORDS = (
@@ -442,6 +514,76 @@ def header_table(path: str | Path, extension: str | int) -> Table:
         rows.append((card.keyword, str(card.value), unit, description))
 
     return Table(rows=rows, names=("keyword", "value", "unit", "description"))
+
+
+# the keywords of "SCI" that describe the values of the image: _image_keywords writes
+# them, and convert_map removes the old ones before
+_IMAGE_KEYWORDS = (
+    "BUNIT",
+    "TEMPTYPE",
+    "FREQ",
+    "BMAJ",
+    "BMIN",
+    "BPA",
+    "HALOAMP",
+    "HALOFWHM",
+)
+
+
+def _image_keywords(result: MapResult) -> dict:
+    """
+    Keywords of ``"SCI"`` that describe the values of the image of ``result``.
+
+    ``BUNIT``, ``TEMPTYPE`` and ``FREQ`` (unit, temperature scale and frequency of
+    the map; the center of a band) and, with the beam of the gain, ``BMAJ``,
+    ``BMIN``, ``BPA`` and, with a halo, ``HALOAMP`` and ``HALOFWHM``; each only if
+    known. They change when the map is converted to another unit: :func:`write_map`
+    writes them, and :func:`convert_map` writes them again.
+
+    Parameters
+    ----------
+    result : :class:`~tolomeo.map.MapResult`
+        The map.
+
+    Returns
+    -------
+    dict
+        ``{name: (value, comment)}``, a subset of ``_IMAGE_KEYWORDS``.
+    """
+    keywords = {}
+    if result.unit is not None:
+        keywords["BUNIT"] = (result.unit, "Unit of the map")
+    if result.temperature_type is not None:
+        keywords["TEMPTYPE"] = (result.temperature_type, "Temperature scale of BUNIT")
+    if result.frequency is not None:
+        keywords["FREQ"] = (
+            _as_frequency(result.frequency),
+            "[GHz] Frequency of the observation",
+        )
+    gain = result.gain
+    if gain is not None and gain.beam is not None:
+        keywords["BMAJ"] = (
+            gain.beam.fwhm_major / _ARCSEC_PER_DEG,
+            "[deg] FWHM of the core of the beam, major axis",
+        )
+        keywords["BMIN"] = (
+            gain.beam.fwhm_minor / _ARCSEC_PER_DEG,
+            "[deg] FWHM of the core of the beam, minor axis",
+        )
+        keywords["BPA"] = (
+            gain.beam.angle % 180 - 90,
+            "[deg] major axis of the core, from N to E",
+        )
+        if gain.beam.halo_height > 0:
+            keywords["HALOAMP"] = (
+                gain.beam.halo_height,
+                "height of the halo over the peak of the beam",
+            )
+            keywords["HALOFWHM"] = (
+                gain.beam.halo_fwhm / _ARCSEC_PER_DEG,
+                "[deg] FWHM of the halo of the beam",
+            )
+    return keywords
 
 
 def _header_only_hdu(name: str, keywords: dict) -> fits.ImageHDU:

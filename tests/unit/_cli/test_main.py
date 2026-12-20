@@ -2,13 +2,14 @@ import logging
 from pathlib import Path
 
 import pytest
+from astropy.io import fits
 
 from tests.common import MAP_YAML, write_calibrator_map, write_map_yaml
 from tolomeo._cli import main
 from tolomeo._cli.gain.config import FitConfig, GainOutputConfig
 from tolomeo._cli.main import _gain_config, _parser
-from tolomeo.calibration import planet_flux
-from tolomeo.io import read_gain
+from tolomeo.calibration import AntennaGain, planet_flux
+from tolomeo.io import read_gain, write_gain
 
 
 @pytest.fixture(autouse=True)
@@ -547,4 +548,64 @@ def test_main_header_missing_exits_2(tmp_path, capsys, words):
 
     _, err = capsys.readouterr()
     assert code == 2
+    assert err.startswith("ERROR: ")
+
+
+# -----------------------------------------------------------------------------
+# tolomeo convert
+# -----------------------------------------------------------------------------
+
+
+def test_convert_arguments():
+    args = _parser().parse_args(["convert", "a.fits", "b.fits", "--unit", "mJy/beam"])
+
+    assert (args.map, args.output) == (Path("a.fits"), Path("b.fits"))
+    assert args.unit == "mJy/beam"
+    assert (args.gain, args.temperature_type) == (None, None)
+    assert args.if_exists == "error"
+
+
+def test_convert_needs_the_unit():
+    with pytest.raises(SystemExit) as exc:
+        _parser().parse_args(["convert", "a.fits", "b.fits"])
+
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("gain", ["uranus.yaml", "53.5 mK/Jy"], ids=["file", "value"])
+def test_main_convert_with_a_gain(tmp_path, capsys, monkeypatch, gain):
+    # --gain: a file of `tolomeo gain`, from the working directory, or a value.
+    path = write_calibrator_map(tmp_path / "map.fits", 1.0, 0.0)
+    write_gain(tmp_path / "uranus.yaml", AntennaGain(value=0.0535))
+    monkeypatch.chdir(tmp_path)
+
+    code = main(["convert", str(path), "jy.fits", "--unit", "mJy/beam", "--gain", gain])
+
+    _, err = capsys.readouterr()
+    assert code == 0
+    assert err == ""
+    assert fits.getheader(tmp_path / "jy.fits", "GAIN")["VALUE"] == pytest.approx(
+        0.0535
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (["missing.fits", "out.fits", "--unit", "mK"], 2),
+        (["map.fits", "out.fits", "--unit", "mJy/beam"], 2),
+        (["map.fits", "map.fits", "--unit", "mK"], 2),
+        (["map.fits", "old.fits", "--unit", "mK"], 1),
+    ],
+    ids=["missing_map", "without_gain", "itself", "existing_output"],
+)
+def test_main_convert_errors(tmp_path, capsys, monkeypatch, words, expected):
+    write_calibrator_map(tmp_path / "map.fits", 1.0, 0.0)
+    (tmp_path / "old.fits").write_bytes(b"old")
+    monkeypatch.chdir(tmp_path)
+
+    code = main(["convert", *words])
+
+    _, err = capsys.readouterr()
+    assert code == expected
     assert err.startswith("ERROR: ")

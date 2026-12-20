@@ -11,7 +11,7 @@ from tests.common import DEC0, RA0
 from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.instrument import Bandpass
-from tolomeo.io import header_table, read_map, write_map
+from tolomeo.io import convert_map, header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
 
@@ -728,3 +728,130 @@ def test_header_table_keeps_a_boolean_among_numbers(tmp_path):
     table = header_table(path, "CALIB")
 
     assert list(table["value"]) == ["267.0", "True"]
+
+
+# -----------------------------------------------------------------------------
+# convert_map
+# -----------------------------------------------------------------------------
+
+# a gain with a beam, which goes in SCI, and a source, which goes in GAIN
+_BEAM_GAIN = AntennaGain(
+    value=0.05,
+    stat_error=5e-4,
+    frequency=89.39,
+    beam=Beam(fwhm_major=14.2, fwhm_minor=12.1, angle=4.8),
+    source=Calibrator(name="URANUS"),
+)
+
+
+def _write_run_map(path):
+    """A map in K as `tolomeo map` writes it: CALIB, the run in MAPMAKING, CONFIG."""
+    result = _map_result(frequency=89.39)
+    write_map(
+        result,
+        path,
+        extra_header={"TELESCOP": "SRT"},
+        calibration={"TATM": (263.7, "[K] Atmosphere temperature")},
+        mapmaking={"NPERSEG": 32768},
+        config="noise:\n  nperseg: auto\n",
+    )
+    return result
+
+
+def test_convert_map_keeps_the_rest_of_the_file(tmp_path):
+    # K to mJy/beam with a gain of 0.05 K/Jy multiplies the image by 2e4 and divides
+    # the weights by its square; GAIN comes after WEIGHTS, the beam goes in SCI and
+    # TEMPTYPE leaves it, and everything else of the file stays.
+    path, output = tmp_path / "map.fits", tmp_path / "jy.fits"
+    result = _write_run_map(path)
+
+    converted = convert_map(path, output, "mJy/beam", gain=_BEAM_GAIN)
+
+    with fits.open(output) as hdul:
+        names = [hdu.name for hdu in hdul]
+        assert names == [
+            "SCI",
+            "HITS",
+            "WEIGHTS",
+            "GAIN",
+            "CALIB",
+            "MAPMAKING",
+            "CONFIG",
+        ]
+        np.testing.assert_allclose(hdul["SCI"].data, 2e4 * result.image, rtol=1e-12)
+        np.testing.assert_allclose(
+            hdul["WEIGHTS"].data, result.weights / 2e4**2, rtol=1e-12
+        )
+        np.testing.assert_array_equal(hdul["HITS"].data, result.hits)
+        sci = hdul["SCI"].header
+        assert sci["BUNIT"] == "mJy beam-1"
+        assert "TEMPTYPE" not in sci
+        assert sci["BMAJ"] == pytest.approx(14.2 / 3600, rel=1e-12)
+        assert sci["TELESCOP"] == "SRT"
+        assert hdul["GAIN"].header["VALUE"] == 0.05
+        assert hdul["CALIB"].header["TATM"] == 263.7
+        assert hdul["MAPMAKING"].header["NPERSEG"] == 32768
+        assert list(hdul["CONFIG"].data["LINE"]) == ["noise:", "  nperseg: auto"]
+    read = read_map(output)
+    assert converted.unit == read.unit == "mJy beam-1"
+    assert read.gain.value == 0.05
+    assert read.gain.source.name == "URANUS"
+
+
+def test_convert_map_without_a_gain(tmp_path):
+    # K to mK needs no gain, and no GAIN is written.
+    path, output = tmp_path / "map.fits", tmp_path / "mk.fits"
+    result = _write_run_map(path)
+
+    convert_map(path, output, "mK")
+
+    with fits.open(output) as hdul:
+        assert "GAIN" not in hdul
+        assert hdul["SCI"].header["BUNIT"] == "mK"
+        assert hdul["SCI"].header["TEMPTYPE"] == "antenna"
+        np.testing.assert_allclose(hdul["SCI"].data, 1e3 * result.image, rtol=1e-12)
+
+
+def test_convert_map_replaces_the_gain(tmp_path):
+    # A map in mJy/beam has GAIN already: in Jy/beam it keeps one, in its place.
+    path, output = tmp_path / "map.fits", tmp_path / "jy.fits"
+    write_map(_map_result().to("mJy/beam", gain=_BEAM_GAIN), path)
+
+    convert_map(path, output, "Jy/beam")
+
+    with fits.open(path) as before, fits.open(output) as after:
+        assert [hdu.name for hdu in after] == [hdu.name for hdu in before]
+        np.testing.assert_allclose(
+            after["SCI"].data, before["SCI"].data / 1e3, rtol=1e-12
+        )
+        assert after["GAIN"].header["VALUE"] == 0.05
+
+
+def test_convert_map_to_itself_raises(tmp_path):
+    path = tmp_path / "map.fits"
+    _write_run_map(path)
+
+    with pytest.raises(ValueError, match="another file"):
+        convert_map(path, path, "mK", if_exists="overwrite")
+
+
+def test_convert_map_leaves_the_map_and_an_existing_output(tmp_path):
+    path, output = tmp_path / "map.fits", tmp_path / "mk.fits"
+    _write_run_map(path)
+    before = path.read_bytes()
+    output.write_bytes(b"old")
+
+    with pytest.raises(FileExistsError):
+        convert_map(path, output, "mK")
+    convert_map(path, tmp_path / "other.fits", "mK")
+
+    assert path.read_bytes() == before
+    assert output.read_bytes() == b"old"
+
+
+def test_convert_map_without_the_gain_it_needs_raises(tmp_path):
+    path = tmp_path / "map.fits"
+    _write_run_map(path)
+
+    with pytest.raises(ValueError, match="gain"):
+        convert_map(path, tmp_path / "jy.fits", "mJy/beam")

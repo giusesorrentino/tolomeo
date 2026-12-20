@@ -9,8 +9,9 @@ from typing import get_args
 from astropy.io import fits
 from yaml import YAMLError
 
-from .._typing import IfExists
-from ..io import header_table
+from .._typing import IfExists, TemperatureType
+from ..io import convert_map, header_table
+from ._yaml import _load_gain
 from .gain import GainConfig, GainPipeline
 from .map import MapConfig, MapPipeline
 
@@ -21,7 +22,8 @@ def main(argv: list[str] | None = None) -> int:
 
     ``tolomeo map map.yaml`` makes a map, ``tolomeo gain gain.yaml`` measures the
     antenna gain on a calibrator, ``tolomeo header map.fits GAIN`` prints the keywords
-    of an extension of a map. The progress messages are shown by default; ``-v``,
+    of an extension of a map, ``tolomeo convert map.fits new.fits --unit mJy/beam``
+    converts a map to another unit. The progress messages are shown by default; ``-v``,
     written after the subcommand, adds the detailed ones and the traceback of an
     error, ``-q`` leaves only the warnings and the errors.
 
@@ -33,8 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit code of the subcommand (see :func:`_map`, :func:`_gain` and
-        :func:`_header`). A
+        The exit code of the subcommand (see :func:`_map`, :func:`_gain`,
+        :func:`_header` and :func:`_convert`). A
         command line that cannot be read exits with 2, from ``argparse``.
     """
     args = _parser().parse_args(argv)
@@ -50,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     warnings.showwarning = _show_warning
 
     # the function of each subcommand, by the name that the user wrote
-    commands = {"map": _map, "gain": _gain, "header": _header}
+    commands = {"map": _map, "gain": _gain, "header": _header, "convert": _convert}
     return commands[args.command](args)
 
 
@@ -58,9 +60,10 @@ def _parser() -> argparse.ArgumentParser:
     """
     The parser of the command line.
 
-    Three subcommands: ``map`` and ``gain``, each with the path to its YAML file,
-    and ``header``, with a FITS map and the name of one of its extensions; all with
-    the options ``-v`` and ``-q``, written after the name of the subcommand.
+    Four subcommands: ``map`` and ``gain``, each with the path to its YAML file,
+    ``header``, with a FITS map and the name of one of its extensions, and
+    ``convert``, with a FITS map, the new file and the new unit; all with the
+    options ``-v`` and ``-q``, written after the name of the subcommand.
     """
     # the options shared by the subcommands, given to each of them with `parents`.
     # add_help=False: every parser adds its own -h, and two would clash
@@ -159,6 +162,37 @@ def _parser() -> argparse.ArgumentParser:
         nargs="?",
         help="Name of the extension, as GAIN or SCI (default: "
         f"{', '.join(_HEADER_EXTENSIONS)}, those that the map has).",
+    )
+
+    convert_parser = subcommands.add_parser(
+        "convert",
+        parents=[common],
+        help="Convert a FITS map to another unit.",
+        description="Convert a FITS map to another unit, as a new file that keeps "
+        "everything else of the map.",
+    )
+    convert_parser.add_argument("map", type=Path, help="FITS map to convert.")
+    convert_parser.add_argument("output", type=Path, help="FITS file to write.")
+    convert_parser.add_argument(
+        "--unit", required=True, help="The new unit, as mJy/beam or mK."
+    )
+    convert_parser.add_argument(
+        "--gain",
+        help="Antenna gain: a YAML file of `tolomeo gain`, a number in K/Jy or a "
+        "value with its unit, as '53.5 mK/Jy' (default: the gain of the map).",
+    )
+    convert_parser.add_argument(
+        "--temperature-type",
+        dest="temperature_type",
+        choices=get_args(TemperatureType),
+        help="Temperature scale of a --unit in K (default: the one of the map).",
+    )
+    convert_parser.add_argument(
+        "--if-exists",
+        dest="if_exists",
+        choices=get_args(IfExists),
+        default="error",
+        help="What to do if the output exists (default error).",
     )
 
     return parser
@@ -381,6 +415,50 @@ def _header(args: argparse.Namespace) -> int:
     except (FileNotFoundError, KeyError) as e:
         _report(e, verbose=args.verbose)
         return 2
+
+    return 0
+
+
+def _convert(args: argparse.Namespace) -> int:
+    """
+    Run the subcommand ``tolomeo convert``: convert a FITS map to another unit.
+
+    :func:`~tolomeo.io.convert_map` of ``args.map`` to ``args.output``, with the
+    gain of ``--gain`` read by :func:`~tolomeo._cli._yaml._load_gain`, a relative path
+    from the working directory.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        The parsed command line: ``args.map`` and ``args.output`` are the FITS files,
+        ``args.unit``, ``args.gain``, ``args.temperature_type`` and
+        ``args.if_exists`` the options of the conversion, ``args.verbose`` whether to
+        show the traceback of an error.
+
+    Returns
+    -------
+    int
+        The exit code: 0 if the map was converted and written, 2 if the map or the
+        gain cannot be read or the map cannot be converted to ``args.unit``
+        (``FileNotFoundError``, ``ValueError``), 1 if the writing fails (an existing
+        output with ``--if-exists error``, ``FileExistsError``).
+    """
+    try:
+        gain = _load_gain(args.gain, Path.cwd())
+        convert_map(
+            args.map,
+            args.output,
+            unit=args.unit,
+            gain=gain,
+            temperature_type=args.temperature_type,
+            if_exists=args.if_exists,
+        )
+    except (FileNotFoundError, ValueError) as e:
+        _report(e, verbose=args.verbose)
+        return 2
+    except FileExistsError as e:
+        _report(e, verbose=args.verbose)
+        return 1
 
     return 0
 
