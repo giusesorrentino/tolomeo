@@ -2,6 +2,7 @@ import astropy.units as u
 import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
+from scipy.constants import c, h, k
 
 from tests.common import round_beam
 from tolomeo._lib.units import (
@@ -21,6 +22,7 @@ from tolomeo._lib.units import (
     _to_unit,
 )
 from tolomeo.calibration import AntennaGain
+from tolomeo.instrument import Bandpass
 
 
 class _Model(BaseModel):
@@ -349,6 +351,69 @@ def test_per_beam_factor_cmb_missing_raises(gain, frequency, match):
 # -----------------------------------------------------------------------------
 # _conversion_factor between temperature scales
 # -----------------------------------------------------------------------------
+
+
+# a Gaussian band like the one of MISTRAL, and one so narrow that it is 89.39 GHz
+_BAND_FREQUENCY = np.linspace(72.0, 108.0, 181)
+_BAND_EFFICIENCY = np.exp(-0.5 * ((_BAND_FREQUENCY - 89.4) / 6.0) ** 2)
+_BAND = Bandpass(frequency=_BAND_FREQUENCY, efficiency=_BAND_EFFICIENCY)
+_NARROW = Bandpass(
+    frequency=np.array([89.38, 89.39, 89.40]), efficiency=np.array([0.0, 1.0, 0.0])
+)
+
+
+@pytest.mark.parametrize("kind", ["brightness", "cmb"])
+def test_per_beam_factor_narrow_band_is_a_single_frequency(kind):
+    band = _per_beam_factor(kind, gain=GAIN_15DEC, frequency=_NARROW)
+    single = _per_beam_factor(kind, gain=GAIN_15DEC, frequency=89.39)
+
+    assert band == pytest.approx(single, rel=1e-12)
+
+
+def test_per_beam_factor_brightness_over_a_band_is_the_one_at_the_center():
+    # With A Omega = lambda^2 and a beam of diffraction, Omega_B(nu) nu^2 is constant:
+    # the factor of the brightness temperature does not depend on the band.
+    band = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=_BAND)
+    center = _per_beam_factor("brightness", gain=GAIN_15DEC, frequency=_BAND.center)
+
+    assert band == pytest.approx(center, rel=1e-12)
+
+
+def test_per_beam_factor_cmb_over_a_band():
+    # The average of the docstring, written out: weights the efficiency (q + 2 = 0),
+    # the beam of diffraction and dB/dT at T_CMB at each frequency.
+    nu_c = _BAND.center
+    nu = _BAND_FREQUENCY * 1e9
+    x = h * nu / (k * _T_CMB)
+    beam = 379.0 / _ARCSEC_PER_RAD**2 * (nu_c / _BAND_FREQUENCY) ** 2  # in sr
+    per_kelvin = 2 * k * nu**2 / c**2 * x**2 * np.exp(x) / np.expm1(x) ** 2 / 1e-26
+    expected = np.trapezoid(
+        _BAND_EFFICIENCY * beam * per_kelvin, _BAND_FREQUENCY
+    ) / np.trapezoid(_BAND_EFFICIENCY, _BAND_FREQUENCY)
+
+    factor = _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=_BAND)
+
+    assert factor == pytest.approx(expected, rel=1e-9)
+    # not the one at the center: the CMB is not flat in Rayleigh-Jeans temperature
+    center = _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=nu_c)
+    assert factor != pytest.approx(center, rel=1e-5)
+
+
+def test_conversion_factor_over_a_band():
+    # From T_A* to the CMB temperature through Jy/beam, with the factors of the band.
+    antenna = _per_beam_factor("antenna", gain=GAIN_15DEC, frequency=_BAND)
+    cmb = _per_beam_factor("cmb", gain=GAIN_15DEC, frequency=_BAND)
+
+    factor, _ = _conversion_factor(
+        "K",
+        "K",
+        gain=GAIN_15DEC,
+        frequency=_BAND,
+        temperature_type="antenna",
+        target_type="cmb",
+    )
+
+    assert factor == pytest.approx(antenna / cmb, rel=1e-12)
 
 
 def _between(unit, target, **kwargs):

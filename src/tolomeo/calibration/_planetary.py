@@ -202,7 +202,7 @@ def brightness_temperature(
         Distance of the planet from the Sun, in au.
     frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
         Frequency. A number is in GHz. A band gives the temperature at its
-        :attr:`~tolomeo.instrument.Bandpass.centre`. Defaults to ``89.39``, the centre
+        :attr:`~tolomeo.instrument.Bandpass.center`. Defaults to ``89.39``, the centre
         of the band of MISTRAL.
 
     Returns
@@ -437,7 +437,7 @@ def planet_gain(
         Frequency. A number is in GHz. With a band the flux density of
         :func:`planet_flux` is averaged over it, and the gain is the one of a source
         with the spectrum of the planet; the ``frequency`` of the gain, and that of
-        the error of the model, is the :attr:`~tolomeo.instrument.Bandpass.centre`.
+        the error of the model, is the :attr:`~tolomeo.instrument.Bandpass.center`.
         Defaults to ``89.39``, the centre of the band of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
@@ -502,7 +502,9 @@ def planet_gain(
     return result.model_copy(
         update={
             "model_error": model_error,
-            "frequency": _as_frequency(frequency),
+            "frequency": frequency
+            if isinstance(frequency, Bandpass)
+            else _to_unit(frequency, u.GHz),
             "mjd": float(mjd),
             "source": source,
         }

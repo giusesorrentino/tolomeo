@@ -17,30 +17,32 @@ implicit unit. A function that is not a model calls :func:`_to_unit`.
 
 from __future__ import annotations
 
-import math
 import numbers
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 import astropy.units as u
+import numpy as np
 from pydantic import BeforeValidator
 from scipy.constants import c, h, k
 
 from .._typing import TemperatureType
 
-# calibration._gain imports this module: here the gain is only an annotation
+# calibration._gain and instrument import this module: here AntennaGain and Bandpass
+# are only annotations, and a number is told apart from a band with numbers.Real
 if TYPE_CHECKING:
     from ..calibration._gain import AntennaGain
+    from ..instrument import Bandpass
 
 # conversion factors between the units used across the package, defined only here.
 # Multiply by one to go to the unit on its left, divide to come back: the time of a
 # TOD is a MJD, in days, so seconds = days * _SECONDS_PER_DAY
 _SECONDS_PER_DAY = 86400.0
 _ARCSEC_PER_DEG = 3600.0
-_ARCMIN_PER_RAD = 180 * 60 / math.pi
-_ARCSEC_PER_RAD = 180 * 3600 / math.pi
+_ARCMIN_PER_RAD = 180 * 60 / np.pi
+_ARCSEC_PER_RAD = 180 * 3600 / np.pi
 
 # the sigma of a Gaussian in units of its FWHM: sigma = FWHM / sqrt(8 ln 2)
-_FWHM2SIGMA = 1 / math.sqrt(8 * math.log(2))
+_FWHM2SIGMA = 1 / np.sqrt(8 * np.log(2))
 
 # temperature of the CMB, in K (Fixsen 2009, ApJ 707, 916)
 _T_CMB = 2.72548
@@ -223,7 +225,7 @@ def _per_beam_factor(
     kind: TemperatureType | Literal["beam", "sr", "pixel"],
     *,
     gain: AntennaGain | None,
-    frequency: float | None,
+    frequency: float | Bandpass | None,
     pixel_area: float | None = None,
 ) -> float:
     r"""
@@ -258,8 +260,26 @@ def _per_beam_factor(
           \qquad x = \frac{h\nu}{k T_0},
 
       the brightness temperature times :math:`x^2 e^x / (e^x - 1)^2`, 0.815 at 90 GHz
-      (Planck Collaboration IX 2014, eq. 8). It is monochromatic: over a wide band
-      the conversion depends on the bandpass.
+      (Planck Collaboration IX 2014, eq. 8).
+
+    Over a band (``frequency`` a :class:`~tolomeo.instrument.Bandpass`) the factor of
+    ``"brightness"`` and ``"cmb"``, written :math:`\Omega_B\, s(\nu)` above, is its
+    average for a compact source, with the beam of diffraction
+    :math:`\Omega_B(\nu) = \Omega_B\,(\nu_c / \nu)^2` and :math:`\Omega_B` that of
+    the gain at the centre :math:`\nu_c`:
+
+    .. math::
+
+        \frac{\int \tau\, \nu^{q + 2}\, \Omega_B(\nu)\, s(\nu)\, d\nu}
+        {\int \tau\, \nu^{q + 2}\, d\nu},
+        \qquad s = \frac{2 k \nu^2}{c^2} \ \text{or} \
+        \frac{\partial B_\nu}{\partial T}\bigg|_{T_0}
+
+    (see :meth:`~tolomeo.instrument.Bandpass.average`). The map, calibrated with a
+    gain averaged over the band, is the average over the band of the flux density per
+    beam :math:`I_\nu \Omega_B(\nu)`, and for a source that fills the beam this
+    weight on it is :math:`\tau \nu^q` on :math:`I_\nu`. With
+    :math:`q = -2` the factor of ``"brightness"`` is the one at :math:`\nu_c`.
     * ``"beam"``, a flux density per beam (``Jy/beam``): 1.
     * ``"sr"``, a surface brightness :math:`I_\nu` (``Jy/sr``):
       :math:`S = I_\nu\,\Omega_B`, so :math:`\Omega_B` in sr.
@@ -275,8 +295,9 @@ def _per_beam_factor(
     gain : AntennaGain or None
         The antenna gain: its ``value`` for ``"antenna"``, the area of its ``beam``
         for every kind but ``"antenna"`` and ``"beam"``.
-    frequency : float or None
-        Frequency of the data, in GHz, for ``"brightness"`` and ``"cmb"``.
+    frequency : float, :class:`~tolomeo.instrument.Bandpass` or None
+        Frequency of the data, in GHz, or their band, for ``"brightness"`` and
+        ``"cmb"``.
     pixel_area : float or None, optional
         Area of a pixel of the map, in square arcsec, for ``"pixel"``. Defaults to
         ``None``.
@@ -327,12 +348,28 @@ def _per_beam_factor(
             f"Converting to or from the {kind!r} temperature requires the frequency "
             "of the data (in GHz): the `frequency` of the data or of their `gain`."
         )
-    nu = frequency * 1e9  # in Hz
-    brightness = 2 * k * nu**2 * beam_area / c**2 / 1e-26  # in Jy per K
-    if kind == "brightness":
-        return brightness
-    x = h * nu / (k * _T_CMB)
-    return brightness * x**2 * math.exp(x) / math.expm1(x) ** 2
+
+    if isinstance(frequency, numbers.Real):
+        nu = frequency * 1e9  # in Hz
+        brightness = 2 * k * nu**2 * beam_area / c**2 / 1e-26  # in Jy per K
+        if kind == "brightness":
+            return brightness
+        x = h * nu / (k * _T_CMB)
+        return brightness * x**2 * np.exp(x) / np.expm1(x) ** 2
+
+    # a band: the same factor at every frequency of the band, then its average
+    nu_c = frequency.center
+
+    def factor(nu_ghz):
+        nu = nu_ghz * 1e9  # in Hz
+        omega = beam_area * (nu_c / nu_ghz) ** 2  # beam of diffraction
+        result = 2 * k * nu**2 * omega / c**2 / 1e-26
+        if kind == "cmb":
+            x = h * nu / (k * _T_CMB)
+            result = result * x**2 * np.exp(x) / np.expm1(x) ** 2
+        return result
+
+    return frequency.average(factor)
 
 
 def _unit_kind(
@@ -372,7 +409,7 @@ def _conversion_factor(
     target_gain: AntennaGain | None = None,
     temperature_type: TemperatureType | None = None,
     target_type: TemperatureType | None = None,
-    frequency: float | None = None,
+    frequency: float | Bandpass | None = None,
     pixel_area: float | None = None,
 ) -> tuple[float, str]:
     r"""
@@ -425,9 +462,9 @@ def _conversion_factor(
     target_type : {"antenna", "brightness", "cmb"} or None, optional
         Scale of ``target`` when it is a temperature. None is the scale of ``unit``.
         Defaults to ``None``.
-    frequency : float or None, optional
-        Frequency of the data, in GHz, for the brightness and the CMB temperature.
-        Defaults to ``None``.
+    frequency : float, :class:`~tolomeo.instrument.Bandpass` or None, optional
+        Frequency of the data, in GHz, or their band, for the brightness and the CMB
+        temperature (see :func:`_per_beam_factor`). Defaults to ``None``.
     pixel_area : float or None, optional
         Area of a pixel, in square arcsec, for ``Jy/pixel``: only a map has it.
         Defaults to ``None``.

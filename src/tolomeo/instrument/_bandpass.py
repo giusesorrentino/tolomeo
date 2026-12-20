@@ -92,9 +92,9 @@ class Bandpass(BaseModel):
             )
 
     @property
-    def centre(self) -> float:
+    def center(self) -> float:
         r"""
-        Centre of the band, in GHz: the mean frequency weighted by the efficiency,
+        Center of the band, in GHz: the mean frequency weighted by the efficiency,
 
         .. math::
 
@@ -153,12 +153,43 @@ class Bandpass(BaseModel):
             weights, self.frequency
         )
 
+    def color_correction(self, alpha: float, *, extended: bool = False) -> float:
+        r"""
+        Average over the band of a power law normalized at the center.
+
+        .. math::
+
+            C(\alpha) = \left\langle \left(\frac{\nu}{\nu_c}\right)^\alpha
+            \right\rangle,
+
+        with :math:`\nu_c` the :attr:`center` and the average of :meth:`average`. A
+        source with a flux density (compact) or a brightness (extended)
+        :math:`\propto \nu^\alpha` gives over the band :math:`C(\alpha)` times its
+        value at the center: divide a value averaged over the band by :math:`C` to
+        have the one at the center. :math:`C(0) = 1`.
+
+        Parameters
+        ----------
+        alpha : float
+            Spectral index of the flux density (compact) or of the brightness
+            (extended).
+        extended : bool, optional
+            Whether the source is extended, as in :meth:`average`. Defaults to
+            ``False``: compact.
+
+        Returns
+        -------
+        float
+            The color correction :math:`C(\alpha)`.
+        """
+        return self.average(lambda nu: (nu / self.center) ** alpha, extended=extended)
+
     def effective_frequency(self, alpha: float, *, extended: bool = False) -> float:
         r"""
         Frequency at which a power law takes its average over the band.
 
         For :math:`f(\nu) = (\nu / \nu_c)^\alpha`, with :math:`\nu_c` the
-        :attr:`centre`, it is the :math:`\nu_\mathrm{eff}` where
+        :attr:`center`, it is the :math:`\nu_\mathrm{eff}` where
         :math:`f(\nu_\mathrm{eff}) = \langle f \rangle` (:meth:`average`):
 
         .. math::
@@ -197,21 +228,21 @@ class Bandpass(BaseModel):
         k = self.throughput_exponent if extended else self.throughput_exponent + 2
         weights = self.efficiency * self.frequency**k
         num = np.trapezoid(
-            weights * (self.frequency / self.centre) ** alpha, self.frequency
+            weights * (self.frequency / self.center) ** alpha, self.frequency
         )
         den = np.trapezoid(weights, self.frequency)
-        return self.centre * np.power(num / den, 1 / alpha)
+        return self.center * np.power(num / den, 1 / alpha)
 
 
 def _as_frequency(frequency: float | str | u.Quantity | Bandpass) -> float:
     """
-    A frequency in GHz: the centre of a band, or the value converted to GHz.
+    A frequency in GHz: the center of a band, or the value converted to GHz.
 
     For the functions that take a frequency or a :class:`Bandpass` but need one number.
     A number is in GHz; a string (``"90 GHz"``) or a
     :class:`~astropy.units.Quantity` has its unit.
     """
     if isinstance(frequency, Bandpass):
-        return frequency.centre
+        return frequency.center
     else:
         return _to_unit(frequency, u.GHz)

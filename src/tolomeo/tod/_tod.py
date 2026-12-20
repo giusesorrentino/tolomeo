@@ -12,6 +12,7 @@ from .._lib.units import (
 )
 from .._typing import TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
+from ..instrument import Bandpass
 
 __all__ = ["TimeOrderedData"]
 
@@ -64,8 +65,8 @@ class TimeOrderedData(BaseModel):
         ``"brightness"``, the Rayleigh-Jeans brightness temperature of a source that
         fills the beam; ``"cmb"``, the thermodynamic temperature of the CMB. None
         when ``unit`` is not a temperature. Defaults to ``None``.
-    frequency : float, optional
-        Frequency of the observation, in GHz: the band of the instrument, not the
+    frequency : float or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency of the observation, in GHz, or the band of the instrument: not the
         sampling rate (:attr:`sample_rate`). The brightness temperature needs it (see
         :meth:`to`, which takes the one of the gain when it is not known). Defaults to
         ``None``: not known.
@@ -87,7 +88,7 @@ class TimeOrderedData(BaseModel):
     passband: tuple[float, float] | None = None
     unit: str | None = "rad"
     temperature_type: TemperatureType | None = None
-    frequency: float | None = None  # in GHz
+    frequency: float | Bandpass | None = None  # in GHz
     gain: AntennaGain | None = None
 
     @model_validator(mode="after")

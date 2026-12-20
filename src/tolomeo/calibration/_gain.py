@@ -18,6 +18,8 @@ from scipy.special import j1
 
 from .._lib.messages import _warn
 from .._lib.units import _FWHM2SIGMA, _is_temperature, _to_unit
+from ..instrument import Bandpass
+from ..instrument._bandpass import _as_frequency
 
 # map imports calibration (the gain): here the maps are only annotations
 if TYPE_CHECKING:
@@ -253,12 +255,14 @@ class AntennaGain(BaseModel):
         Error of ``value`` from the model of the calibrator (its brightness
         temperature or its flux density), in ``K/Jy``. It does not include the other
         systematic errors (beam, opacity, pointing). Defaults to ``None``: not known.
-    frequency : float, optional
-        Frequency at which the gain and its beam were measured, in GHz: the one given
-        to :func:`~tolomeo.calibration.antenna_gain` or
-        :func:`~tolomeo.calibration.planet_gain`. It goes with the gain in its YAML
-        file, but not in the FITS header of a map, which is at the frequency of the
-        gain: the ``to`` methods give it to data without a frequency. Defaults to
+    frequency : float or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency at which the gain and its beam were measured, in GHz, or the band:
+        the one given to :func:`~tolomeo.calibration.antenna_gain` or
+        :func:`~tolomeo.calibration.planet_gain`. Over a band the gain is the one of
+        the flux density averaged over it (see
+        :meth:`~tolomeo.instrument.Bandpass.average`). It goes with the gain in its
+        YAML file, but not in the FITS header of a map, which is at the frequency of
+        the gain: the ``to`` methods give it to data without a frequency. Defaults to
         ``None``: not known.
     mjd : float, optional
         Modified Julian date of the observation of the calibrator: the ``mjd`` of its
@@ -292,7 +296,7 @@ class AntennaGain(BaseModel):
     value: float = Field(gt=0)  # in K/Jy
     stat_error: float | None = None  # in K/Jy
     model_error: float | None = None  # in K/Jy
-    frequency: float | None = None  # in GHz
+    frequency: float | Bandpass | None = None  # in GHz
     mjd: float | None = None
     mean_elevation: float | None = None  # in deg
     beam: Beam | None = None
@@ -433,42 +437,50 @@ def _resolve_gain(
     return before, after
 
 
-def _resolve_frequency(current: float | None, gain: AntennaGain | None) -> float | None:
+def _resolve_frequency(
+    current: float | Bandpass | None, gain: AntennaGain | None
+) -> float | Bandpass | None:
     """
     Frequency of a conversion, and the one to store on the converted data.
 
     A gain is used at the frequency it was measured at, so the frequency of the data
     and that of their gain are the same: data without a frequency take the one of
     the gain, and a map in :math:`T_A^*` can be converted to a brightness
-    temperature with the gain alone.
+    temperature with the gain alone. A frequency and a band, or two bands, are
+    compared by their centres (:func:`~tolomeo.instrument._bandpass._as_frequency`):
+    two bands cannot be compared with ``==``, whose arrays would give an array.
 
     Parameters
     ----------
-    current : float or None
-        Frequency of the data, in GHz; None if not known.
+    current : float, :class:`~tolomeo.instrument.Bandpass` or None
+        Frequency of the data, in GHz, or their band; None if not known.
     gain : AntennaGain or None
         The gain of the conversion, the ``after`` of :func:`_resolve_gain`.
 
     Returns
     -------
-    float or None
+    float, :class:`~tolomeo.instrument.Bandpass` or None
         ``current`` if known, else the ``frequency`` of ``gain``, else None.
 
     Warns
     -----
     RuntimeWarning
-        If both are known and differ: the gain was measured in another band, and its
-        value is not the one of the band of the data. The data keep their frequency.
+        If both are known and their centres differ: the gain was measured in another
+        band, and its value is not the one of the band of the data. The data keep
+        their frequency.
     """
     other = None if gain is None else gain.frequency
     if current is None:
         return other
-    if other is not None and not isclose(current, other):
-        _warn(
-            f"The data are at {current:g} GHz, but the gain was measured at {other:g} "
-            "GHz: the gain of another band is used, and the data keep their frequency.",
-            RuntimeWarning,
-        )
+    if other is not None:
+        current_ghz, other_ghz = _as_frequency(current), _as_frequency(other)
+        if not isclose(current_ghz, other_ghz):
+            _warn(
+                f"The data are at {current_ghz:g} GHz, but the gain was measured at "
+                f"{other_ghz:g} GHz: the gain of another band is used, and the data "
+                "keep their frequency.",
+                RuntimeWarning,
+            )
     return current
 
 

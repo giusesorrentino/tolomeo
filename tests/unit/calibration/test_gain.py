@@ -1,3 +1,5 @@
+import warnings
+
 import astropy.units as u
 import numpy as np
 import pytest
@@ -25,6 +27,7 @@ from tolomeo.calibration._gain import (
     _resolve_frequency,
     _resolve_gain,
 )
+from tolomeo.instrument import Bandpass
 from tolomeo.map import MapResult
 
 # made-up results of a fit
@@ -493,6 +496,44 @@ def test_resolve_frequency_of_another_band_warns():
         RuntimeWarning, match=r"150 GHz, but the gain was measured at 90"
     ):
         frequency = _resolve_frequency(150.0, gain)
+
+    assert frequency == 150.0
+
+
+_BAND = Bandpass(
+    frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.5, 1.0, 0.5])
+)
+
+
+@pytest.mark.parametrize(
+    "current, gain",
+    [
+        (_BAND, AntennaGain(value=0.03, frequency=90.0)),  # same center
+        (90.0, AntennaGain(value=0.03, frequency=_BAND)),
+        (_BAND, AntennaGain(value=0.03, frequency=_BAND)),
+        (_BAND, None),
+    ],
+    ids=["band_and_frequency", "frequency_and_band", "two_bands", "band_alone"],
+)
+def test_resolve_frequency_with_bands_keeps_that_of_the_data(current, gain):
+    # A frequency and a band, or two bands, are compared by their centers: the same
+    # one gives no warning, and the data keep their own.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _resolve_frequency(current, gain) is current
+
+
+def test_resolve_frequency_takes_the_band_of_the_gain():
+    # Data without a frequency take the band of the gain, not its center.
+    assert _resolve_frequency(None, AntennaGain(value=0.03, frequency=_BAND)) is _BAND
+
+
+def test_resolve_frequency_of_a_band_of_another_center_warns():
+    # The message gives the two centers.
+    with pytest.warns(
+        RuntimeWarning, match=r"150 GHz, but the gain was measured at 90 GHz"
+    ):
+        frequency = _resolve_frequency(150.0, AntennaGain(value=0.03, frequency=_BAND))
 
     assert frequency == 150.0
 

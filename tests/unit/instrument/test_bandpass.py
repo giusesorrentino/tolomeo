@@ -57,17 +57,17 @@ def test_bandpass_invalid_raises(frequency, efficiency, match):
         Bandpass(frequency=np.asarray(frequency), efficiency=np.asarray(efficiency))
 
 
-def test_centre_of_a_triangle():
-    # A symmetric band: the centre is its middle, exactly with the trapezoids.
+def test_center_of_a_triangle():
+    # A symmetric band: the center is its middle, exactly with the trapezoids.
     band = Bandpass(
         frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.0, 1.0, 0.0])
     )
 
-    assert band.centre == pytest.approx(90.0, rel=1e-12)
+    assert band.center == pytest.approx(90.0, rel=1e-12)
 
 
-def test_centre_is_the_mean_weighted_by_the_efficiency():
-    assert _band().centre == pytest.approx(_weighted_mean(lambda nu: nu, 0))
+def test_center_is_the_mean_weighted_by_the_efficiency():
+    assert _band().center == pytest.approx(_weighted_mean(lambda nu: nu, 0))
 
 
 @pytest.mark.parametrize("q", [-2.0, 0.0])
@@ -102,12 +102,40 @@ def test_average_calls_the_spectrum_only_inside_the_band():
     assert band.average(spectrum) == pytest.approx(90.0)
 
 
-def test_effective_frequency_of_alpha_one_is_the_centre():
+def test_color_correction_of_a_flat_spectrum_is_one():
+    assert _band().color_correction(0.0) == pytest.approx(1.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [-0.7, 2.0, 3.5])
+@pytest.mark.parametrize("extended", [False, True])
+def test_color_correction_is_the_average_of_the_power_law(alpha, extended):
+    # C(alpha) = <(nu / nu_c)^alpha>, and the effective frequency is nu_c C^(1/alpha).
+    band = _band()
+    center = band.center
+
+    correction = band.color_correction(alpha, extended=extended)
+
+    average = band.average(lambda nu: (nu / center) ** alpha, extended=extended)
+    assert correction == pytest.approx(average, rel=1e-12)
+    assert band.effective_frequency(alpha, extended=extended) == pytest.approx(
+        center * correction ** (1 / alpha)
+    )
+
+
+def test_color_correction_of_a_narrow_band_is_one():
+    band = Bandpass(
+        frequency=np.array([89.38, 89.39, 89.40]), efficiency=np.array([0.0, 1.0, 0.0])
+    )
+
+    assert band.color_correction(-0.7) == pytest.approx(1.0, rel=1e-12)
+
+
+def test_effective_frequency_of_alpha_one_is_the_center():
     # With MISTRAL's single mode (k = 0 for a compact source) the average of nu is
-    # the centre.
+    # the center.
     band = _band()
 
-    assert band.effective_frequency(1.0) == pytest.approx(band.centre)
+    assert band.effective_frequency(1.0) == pytest.approx(band.center)
 
 
 @pytest.mark.parametrize("alpha", [-0.7, 2.0, 3.5])
@@ -115,19 +143,19 @@ def test_effective_frequency_of_alpha_one_is_the_centre():
 def test_effective_frequency_gives_the_average(alpha, extended):
     # A power law at the effective frequency is its average over the band.
     band = _band()
-    centre = band.centre
+    center = band.center
 
     nu_eff = band.effective_frequency(alpha, extended=extended)
 
-    average = band.average(lambda nu: (nu / centre) ** alpha, extended=extended)
-    assert (nu_eff / centre) ** alpha == pytest.approx(average)
+    average = band.average(lambda nu: (nu / center) ** alpha, extended=extended)
+    assert (nu_eff / center) ** alpha == pytest.approx(average)
 
 
 def test_effective_frequency_moves_with_the_spectrum():
     # A rising spectrum weights the top of the band, a falling one the bottom.
     band = _band()
 
-    assert band.effective_frequency(3.5) > band.centre > band.effective_frequency(-0.7)
+    assert band.effective_frequency(3.5) > band.center > band.effective_frequency(-0.7)
 
 
 def test_effective_frequency_of_a_flat_spectrum_raises():
@@ -140,7 +168,7 @@ def test_narrow_band_is_a_single_frequency():
         frequency=np.array([89.38, 89.39, 89.40]), efficiency=np.array([0.0, 1.0, 0.0])
     )
 
-    assert band.centre == pytest.approx(89.39)
+    assert band.center == pytest.approx(89.39)
     assert band.effective_frequency(2.0) == pytest.approx(89.39)
     assert band.average(lambda nu: nu**2) == pytest.approx(89.39**2)
 
@@ -153,7 +181,7 @@ def test_as_frequency(frequency, expected):
     assert _as_frequency(frequency) == pytest.approx(expected)
 
 
-def test_as_frequency_of_a_band_is_its_centre():
+def test_as_frequency_of_a_band_is_its_center():
     band = _band()
 
-    assert _as_frequency(band) == band.centre
+    assert _as_frequency(band) == band.center

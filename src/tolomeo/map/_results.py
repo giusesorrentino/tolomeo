@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from .._lib.units import _conversion_factor, _target_temperature_type
 from .._typing import Solver, TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
+from ..instrument import Bandpass
 from ._geometry import MapGeometry
 
 __all__ = ["BinnedMapResult", "MapResult"]
@@ -59,12 +60,12 @@ class MapResult(BaseModel):
         fills the beam; ``"cmb"``, the thermodynamic temperature of the CMB. None
         when ``unit`` is not a temperature. The one of the TOD the map was made from;
         :func:`~tolomeo.io.write_map` writes it as ``TEMPTYPE``. Defaults to ``None``.
-    frequency : float, optional
-        Frequency of the observation, in GHz: the one of the TOD the map was made
-        from, or of the gain of a conversion (see :meth:`to`). The brightness
-        temperature needs it.
-        :func:`~tolomeo.io.write_map` writes it as ``FREQ``. Defaults to ``None``:
-        not known.
+    frequency : float or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency of the observation, in GHz, or the band: the one of the TOD the map
+        was made from, or of the gain of a conversion (see :meth:`to`). The
+        brightness temperature needs it. :func:`~tolomeo.io.write_map` writes it as
+        ``FREQ`` (the centre of a band) and a band also as the table ``BANDPASS``.
+        Defaults to ``None``: not known.
     source_name : str, optional
         Name of the observed source, ``scan.pointing.source_name``: the ``SOURCE``
         keyword of the FITS files without the direction of the scan.
@@ -100,7 +101,7 @@ class MapResult(BaseModel):
     converged: bool = True
     unit: str | None = None
     temperature_type: TemperatureType | None = None
-    frequency: float | None = None  # in GHz
+    frequency: float | Bandpass | None = None  # in GHz
     source_name: str | None = None
     mjd: float | None = None
     mean_elevation: float | None = None

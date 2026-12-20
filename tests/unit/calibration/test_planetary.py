@@ -366,10 +366,10 @@ def test_planet_flux_over_a_band_averages_the_single_frequencies(t_b):
             [planet_flux("uranus", MJD, frequency=f, t_b=t_b)[0] for f in nu]
         )
 
-    at_centre = planet_flux("uranus", MJD, frequency=_BAND.centre, t_b=t_b)
+    at_center = planet_flux("uranus", MJD, frequency=_BAND.center, t_b=t_b)
     assert flux == pytest.approx(_BAND.average(single), rel=1e-12)
-    assert diameter == at_centre[1]
-    assert t_b_used == pytest.approx(at_centre[2])
+    assert diameter == at_center[1]
+    assert t_b_used == pytest.approx(at_center[2])
 
 
 def test_planet_flux_band_out_of_the_model_raises():
@@ -395,7 +395,7 @@ def test_planet_flux_band_beyond_the_model_where_it_sees_nothing():
 
 def test_planet_gain_over_a_band():
     # A synthetic Uranus with the flux density over the band: the fit finds the gain,
-    # whose frequency is the centre of the band.
+    # which keeps the band itself, so that a conversion with it is over the band too.
     gain = 0.03
     flux, diameter, t_b = planet_flux("uranus", MJD, frequency=_BAND)
     image = synthetic_map(model_params(gain * flux), diameter)
@@ -403,6 +403,6 @@ def test_planet_gain_over_a_band():
     result = planet_gain(binned_map(image, 2.0, 0.005), "uranus", MJD, frequency=_BAND)
 
     assert abs(result.value - gain) < 4 * result.stat_error
-    assert result.frequency == pytest.approx(_BAND.centre)
+    assert result.frequency is _BAND
     assert result.source.flux == pytest.approx(flux)
     assert result.source.t_b == pytest.approx(t_b)
