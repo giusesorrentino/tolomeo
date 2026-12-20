@@ -7,6 +7,7 @@ import yaml
 
 from .._typing import IfExists
 from ..calibration._gain import AntennaGain
+from ..instrument._bandpass import _as_frequency
 from ._output import output_path
 
 __all__ = ["read_gain", "write_gain"]
@@ -26,7 +27,9 @@ def write_gain(
 
     * ``gain``: the fields of ``gain`` that are known (``value``, ``stat_error``,
       ``model_error``, ``mjd``, ``beam``, ``source``, ``fit``, ...), read back by
-      :func:`read_gain` as an :class:`~tolomeo.calibration.AntennaGain`;
+      :func:`read_gain` as an :class:`~tolomeo.calibration.AntennaGain`. A
+      ``frequency`` that is a band is written as its center, in GHz: the band itself
+      is not written, and a gain read back has its center;
     * ``provenance``: where the gain comes from, for example the map and its
       calibration, for the people who read the file: :func:`read_gain` does not
       read it. Only if ``provenance`` is given.
@@ -45,8 +48,8 @@ def write_gain(
     if_exists : {"error", "overwrite", "number", "timestamp"}
         What to do if ``path`` exists (see :func:`output_path`): raise
         :class:`FileExistsError`, replace it, or write next to it with ``_001``,
-        ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS`` before the extension. Defaults to
-        ``"error"``.
+        ``_002``, ... or with the UTC time ``_YYYYmmdd-HHMMSS`` before the extension.
+        Defaults to ``"error"``.
 
     Raises
     ------
@@ -56,6 +59,8 @@ def write_gain(
     path = Path(path).expanduser().resolve()
     path = output_path(path, if_exists)
 
+    if gain.frequency is not None:
+        gain = gain.model_copy(update={"frequency": _as_frequency(gain.frequency)})
     data = {"gain": gain.model_dump(exclude_none=True)}
     if provenance is not None:
         data["provenance"] = provenance

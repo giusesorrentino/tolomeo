@@ -103,9 +103,10 @@ class Bandpass(BaseModel):
         It is the frequency of the band where one number is needed: the ``FREQ`` of a
         map, the ``frequency`` of a gain. For the band of MISTRAL it is 89.39 GHz.
         """
-        return np.trapezoid(
-            self.frequency * self.efficiency, self.frequency
-        ) / np.trapezoid(self.efficiency, self.frequency)
+        return float(
+            np.trapezoid(self.frequency * self.efficiency, self.frequency)
+            / np.trapezoid(self.efficiency, self.frequency)
+        )
 
     def average(
         self,
@@ -149,8 +150,9 @@ class Bandpass(BaseModel):
         values = np.zeros_like(self.frequency)
         values[inside] = spectrum(self.frequency[inside])
         weights = self.efficiency * self.frequency**k
-        return np.trapezoid(weights * values, self.frequency) / np.trapezoid(
-            weights, self.frequency
+        return float(
+            np.trapezoid(weights * values, self.frequency)
+            / np.trapezoid(weights, self.frequency)
         )
 
     def color_correction(self, alpha: float, *, extended: bool = False) -> float:
@@ -231,7 +233,7 @@ class Bandpass(BaseModel):
             weights * (self.frequency / self.center) ** alpha, self.frequency
         )
         den = np.trapezoid(weights, self.frequency)
-        return self.center * np.power(num / den, 1 / alpha)
+        return float(self.center * np.power(num / den, 1 / alpha))
 
 
 def _as_frequency(frequency: float | str | u.Quantity | Bandpass) -> float:

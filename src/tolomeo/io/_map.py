@@ -14,6 +14,7 @@ from .._lib.units import _ARCSEC_PER_DEG, _is_temperature
 from .._typing import IfExists
 from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
+from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry, MapResult
 from ._output import output_path
 
@@ -46,7 +47,8 @@ def write_map(
       if known), ``MEANEL`` (``result.mean_elevation``, if known), these four also in
       the other image HDUs, ``BUNIT`` (if ``result.unit`` is known), ``TEMPTYPE``
       (``result.temperature_type``, if known), ``FREQ`` (``result.frequency``, in
-      GHz, if known), ``GAIN``,
+      GHz, if known: the center of a band, which is not written, see the
+      ``CONFIG`` HDU for where it comes from), ``GAIN``,
       ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``, ``GAINMJD`` and ``GAINEL``
       (``result.gain``: value, statistical error and error from the calibrator model
       in ``K/Jy``, calibrator, MJD and mean elevation of its observation; each only
@@ -164,7 +166,10 @@ def write_map(
     if result.temperature_type is not None:
         hdr["TEMPTYPE"] = (result.temperature_type, "Temperature scale of BUNIT")
     if result.frequency is not None:
-        hdr["FREQ"] = (result.frequency, "[GHz] Frequency of the observation")
+        hdr["FREQ"] = (
+            _as_frequency(result.frequency),
+            "[GHz] Frequency of the observation",
+        )
     gain = result.gain
     if gain is not None:
         hdr["GAIN"] = (gain.value, "[K/Jy] Gain of the conversion to/from Jy/beam")

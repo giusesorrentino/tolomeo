@@ -1,8 +1,10 @@
+import numpy as np
 import pytest
 import yaml
 from pydantic import ValidationError
 
 from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
+from tolomeo.instrument import Bandpass
 from tolomeo.io import read_gain, write_gain
 
 GAIN = AntennaGain(
@@ -28,6 +30,21 @@ def test_gain_round_trip(tmp_path):
 
     assert read_gain(path) == GAIN
     assert yaml.safe_load(path.read_text())["provenance"] == PROVENANCE
+
+
+def test_gain_with_a_band_writes_its_center(tmp_path):
+    # The band is not written: the gain read back has its center, and the rest.
+    band = Bandpass(
+        frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.5, 1.0, 0.5])
+    )
+    path = tmp_path / "gain.yaml"
+
+    write_gain(path, GAIN.model_copy(update={"frequency": band}))
+
+    assert yaml.safe_load(path.read_text())["gain"]["frequency"] == pytest.approx(
+        band.center
+    )
+    assert read_gain(path) == GAIN.model_copy(update={"frequency": band.center})
 
 
 def test_gain_round_trip_with_beam(tmp_path):

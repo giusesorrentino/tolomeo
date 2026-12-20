@@ -10,6 +10,7 @@ from astropy.time import Time
 from tests.common import DEC0, RA0
 from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
+from tolomeo.instrument import Bandpass
 from tolomeo.io import read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
@@ -470,6 +471,19 @@ def test_map_round_trip_frequency(tmp_path):
     _assert_same_map(read_map(path), result)
     assert "FREQ" not in fits.getheader(none, 0)
     assert read_map(none).frequency is None
+
+
+def test_map_with_a_band_writes_its_center(tmp_path):
+    # A band is written as its center in FREQ, and the map read back has it.
+    band = Bandpass(
+        frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.5, 1.0, 0.5])
+    )
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result(frequency=band), path)
+
+    assert fits.getheader(path, 0)["FREQ"] == pytest.approx(band.center)
+    assert read_map(path).frequency == pytest.approx(band.center)
 
 
 def test_map_round_trip_gain_beam(tmp_path):
