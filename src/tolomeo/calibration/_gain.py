@@ -159,7 +159,7 @@ class Calibrator(BaseModel):
     Source an antenna gain was measured on, and the model of its flux density.
 
     :func:`~tolomeo.calibration.antenna_gain` gives ``name`` (the ``source_name`` of
-    the map), ``flux``, ``flux_error`` and ``diameter``;
+    the map), ``flux``, ``flux_error``, ``diameter`` and ``spectral_index``;
     :func:`~tolomeo.calibration.planet_gain` also ``t_b`` and ``t_b_error``. A gain
     read from the FITS header of a map has only ``name``, from ``GAINCAL``.
 
@@ -168,7 +168,9 @@ class Calibrator(BaseModel):
     name : str, optional
         Name of the source. Defaults to ``None``: not known.
     flux : float, optional
-        Flux density of the source, in Jy. Positive. Defaults to ``None``: not known.
+        Flux density of the source, in Jy, the one the gain is divided by: over a band
+        its average (see :func:`~tolomeo.calibration.antenna_gain`). Positive.
+        Defaults to ``None``: not known.
     flux_error : float, optional
         Error of ``flux``, in Jy. Defaults to ``None``: not known.
     diameter : float, optional
@@ -179,6 +181,11 @@ class Calibrator(BaseModel):
         ``None``: not a planet, or not known.
     t_b_error : float, optional
         Error of ``t_b``, in K. Defaults to ``None``: not known.
+    spectral_index : float, optional
+        Spectral index of the flux density with which ``flux`` was averaged over the
+        band, from the one at its center. Defaults to ``None``: none, a planet (whose
+        spectrum comes from its model) or a flux density taken as the average over
+        the band.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -189,6 +196,7 @@ class Calibrator(BaseModel):
     diameter: float | None = Field(default=None, ge=0)  # in arcsec
     t_b: float | None = Field(default=None, gt=0)  # in K
     t_b_error: float | None = Field(default=None, ge=0)  # in K
+    spectral_index: float | None = None
 
 
 class CalibratorFit(BaseModel):
@@ -698,7 +706,8 @@ def antenna_gain(
     *,
     fwhm: float | str | u.Quantity = 12.0,
     fit_radius: float | str | u.Quantity | None = None,
-    frequency: float | str | u.Quantity | None = None,
+    frequency: float | str | u.Quantity | Bandpass | None = None,
+    spectral_index: float | None = None,
 ) -> AntennaGain:
     r"""
     Gain of the antenna from the map of a source of known flux density.
@@ -716,6 +725,22 @@ def antenna_gain(
     correction. The free parameters are :math:`A`, the position, the two FWHM and the
     angle of the core, the height and the FWHM of the halo and the level; the noise of
     every pixel weights the fit.
+
+    Over a band (``frequency`` a :class:`~tolomeo.instrument.Bandpass`) the map is the
+    average over it of the signal of the source. With ``spectral_index``
+    :math:`\alpha` the given ``flux`` is the one at the center :math:`\nu_c` of the
+    band, and the gain is divided by its average,
+
+    .. math::
+
+        \langle S \rangle = S(\nu_c)\, C(\alpha), \qquad
+        C(\alpha) = \left\langle \left(\frac{\nu}{\nu_c}\right)^\alpha
+        \right\rangle,
+
+    the color correction of a compact source
+    (:meth:`~tolomeo.instrument.Bandpass.color_correction`); ``flux_error`` is scaled
+    by the same :math:`C`. Without it ``flux`` is taken as the average over the band
+    already.
 
     The halo is told from the level only if it falls within the square of the fit:
     its FWHM stays below the distance from the edge of the source to the edge of the
@@ -745,10 +770,15 @@ def antenna_gain(
         Half side of the square of the map in the fit, cut to the map. A number is in
         arcsec. None: ``diameter / 2 + 5 * fwhm``, which holds the source, its beam
         and a halo up to five times wider than ``fwhm``. Defaults to ``None``.
-    frequency : float, str or :class:`~astropy.units.Quantity` or None, optional
-        Frequency of the observation. A number is in GHz. It is only stored in the
-        result, for the conversion of a map to a brightness temperature. Defaults to
-        ``None``.
+    frequency : float, str, :class:`~astropy.units.Quantity`, :class:`~tolomeo.instrument.Bandpass` or None, optional
+        Frequency of the observation, or the band. A number is in GHz. It is stored in
+        the result, a band as it is, for the conversion of a map to a brightness or a
+        CMB temperature. Defaults to ``None``.
+    spectral_index : float or None, optional
+        Spectral index :math:`\alpha` of the flux density of the source, with a band
+        only: ``flux`` is then the one at the center of the band, and the gain uses
+        its average over it (see above). Defaults to ``None``: ``flux`` is the
+        average over the band, or the flux density at the single ``frequency``.
 
     Returns
     -------
@@ -761,7 +791,8 @@ def antenna_gain(
     ------
     ValueError
         If the map is not in a temperature, if ``flux`` is not positive or
-        ``flux_error`` is negative, if the map has no data, if the source is too close
+        ``flux_error`` is negative, if ``spectral_index`` is given without a band as
+        ``frequency``, if the map has no data, if the source is too close
         to the edge of the map, if the map has no source above its median, if the square
         of the fit has no room for a halo, if the fit fails, if the fitted amplitude is
         0, if a fitted FWHM of the core is at its limit, or if the fit finds a halo (its
@@ -777,6 +808,18 @@ def antenna_gain(
         raise ValueError(f"`flux` must be positive, got {flux} Jy.")
     if flux_error is not None and flux_error < 0:
         raise ValueError(f"`flux_error` must not be negative, got {flux_error} Jy.")
+
+    if spectral_index is not None and not isinstance(frequency, Bandpass):
+        raise ValueError(
+            "`spectral_index` needs a band as `frequency`: at a single frequency the "
+            "flux density is the one at that frequency, with nothing to average."
+        )
+
+    if spectral_index is not None:
+        correction = frequency.color_correction(spectral_index)
+        flux *= correction
+        if flux_error is not None:
+            flux_error *= correction
 
     diameter = _to_unit(diameter, u.arcsec)
     fwhm = _to_unit(fwhm, u.arcsec)
@@ -887,6 +930,7 @@ def antenna_gain(
         flux=float(flux),
         flux_error=None if flux_error is None else float(flux_error),
         diameter=float(diameter),
+        spectral_index=spectral_index,
     )
     quality = CalibratorFit(
         x0=float(x0 + origin[0]),
@@ -897,11 +941,14 @@ def antenna_gain(
         n_pixels=n_pixels,
     )
 
+    if frequency is not None and not isinstance(frequency, Bandpass):
+        frequency = _to_unit(frequency, u.GHz)
+
     return AntennaGain(
         value=value,
         stat_error=float(errors[0] * to_kelvin / flux),
         model_error=model_error,
-        frequency=None if frequency is None else _to_unit(frequency, u.GHz),
+        frequency=frequency,
         mjd=getattr(sky_map, "mjd", None),
         mean_elevation=getattr(sky_map, "mean_elevation", None),
         beam=beam,

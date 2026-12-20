@@ -685,6 +685,67 @@ def test_antenna_gain_names_the_major_axis():
     assert abs(abs(result.beam.angle) - 90) < np.rad2deg(0.02)
 
 
+def _point_source_map(peak):
+    """A point source of the given peak in a round beam of 12 arcsec, with noise."""
+    return binned_map(synthetic_map(model_params(peak), 0.0), 2.0, 0.005)
+
+
+# a band like the one of MISTRAL, and one so narrow that it is 89.39 GHz
+_WIDE = Bandpass(
+    frequency=np.linspace(72.0, 108.0, 181),
+    efficiency=np.exp(-0.5 * ((np.linspace(72.0, 108.0, 181) - 89.4) / 6.0) ** 2),
+)
+_NARROW = Bandpass(
+    frequency=np.array([89.38, 89.39, 89.40]), efficiency=np.array([0.0, 1.0, 0.0])
+)
+
+
+def test_antenna_gain_over_a_band_with_a_spectral_index():
+    # The flux density given is the one at the center: the gain is divided by its
+    # average over the band, S C(alpha), and so is its error.
+    gain, flux, alpha = 0.03, 50.0, -0.7
+    correction = _WIDE.color_correction(alpha)
+    sky_map = _point_source_map(gain * flux * correction)
+
+    result = antenna_gain(sky_map, flux, 1.0, frequency=_WIDE, spectral_index=alpha)
+
+    assert abs(result.value - gain) < 4 * result.stat_error
+    assert result.source.flux == pytest.approx(flux * correction)
+    assert result.source.flux_error == pytest.approx(correction)
+    assert result.source.spectral_index == alpha
+    assert result.frequency is _WIDE  # the gain keeps the band
+    single = antenna_gain(sky_map, flux * correction, frequency=89.39)
+    assert result.value == pytest.approx(single.value, rel=1e-12)
+
+
+def test_antenna_gain_narrow_band_is_a_single_frequency():
+    sky_map = _point_source_map(0.03 * 50.0)
+
+    band = antenna_gain(sky_map, 50.0, frequency=_NARROW, spectral_index=-0.7)
+    single = antenna_gain(sky_map, 50.0, frequency=89.39)
+
+    assert band.value == pytest.approx(single.value, rel=1e-9)
+
+
+def test_antenna_gain_band_without_spectral_index_takes_the_flux_as_it_is():
+    # Without an index the flux density is already the average over the band.
+    sky_map = _point_source_map(0.03 * 50.0)
+
+    result = antenna_gain(sky_map, 50.0, frequency=_WIDE)
+
+    assert result.source.flux == 50.0
+    assert result.source.spectral_index is None
+    assert result.value == pytest.approx(antenna_gain(sky_map, 50.0).value)
+
+
+@pytest.mark.parametrize("frequency", [None, 90.0, "90 GHz"])
+def test_antenna_gain_spectral_index_without_a_band_raises(frequency):
+    with pytest.raises(ValueError, match="needs a band"):
+        antenna_gain(
+            _point_source_map(1.5), 50.0, frequency=frequency, spectral_index=-0.7
+        )
+
+
 def test_antenna_gain_recovers_a_halo():
     # A point source in a core of 13 x 11 arcsec under a halo 8% of the peak and 3.5
     # times wider: the fit returns the gain, the core and the halo.
