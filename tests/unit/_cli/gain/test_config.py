@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from tolomeo._cli._yaml import BandpassConfig
 from tolomeo._cli.gain.config import (
     FitConfig,
     GainConfig,
@@ -98,6 +99,7 @@ def test_fit_config_invalid_value_raises(fit):
         {"flux": 2.1},
         {"flux": 2.1, "name": "3C84"},
         {"flux": 2.1, "flux_error": 0.05},
+        {"flux": 2.1, "spectral_index": -0.7},
     ],
 )
 def test_source_config_valid(source):
@@ -114,6 +116,7 @@ def test_source_config_valid(source):
         ({"body": "mars", "name": "MARS"}, "the name of a planet is `body`"),
         ({"body": "mars", "diameter": 8.2}, "diameter of a planet comes from"),
         ({"body": "mars", "flux_error": 0.1}, "`flux_error` is the error of `flux`"),
+        ({"body": "mars", "spectral_index": 2.0}, "spectrum of a planet comes from"),
     ],
 )
 def test_source_config_wrong_kind_raises(source, match):
@@ -170,6 +173,49 @@ def test_gain_from_yaml_full(tmp_path):
     assert config.fit == FitConfig(fwhm=20.0, radius=60.0)
     assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
     assert config.output.if_exists == "overwrite"
+
+
+@pytest.mark.parametrize(
+    ("frequency", "expected"),
+    [
+        (90, 90.0),
+        ("0.1 THz", 100.0),
+        ({"path": "band.dat"}, BandpassConfig(path="band.dat")),
+        (
+            {"path": "band.dat", "throughput_exponent": 0},
+            BandpassConfig(path="band.dat", throughput_exponent=0.0),
+        ),
+    ],
+    ids=["number", "unit", "band", "band_and_throughput"],
+)
+def test_gain_config_frequency_or_band(frequency, expected):
+    config = GainConfig(map="mars.fits", source={"body": "mars"}, frequency=frequency)
+
+    assert config.frequency == expected
+
+
+@pytest.mark.parametrize(
+    "frequency", [-1.0, "abc", {"pth": "band.dat"}, {"path": "band.dat", "q": 0}]
+)
+def test_gain_config_invalid_frequency_raises(frequency):
+    with pytest.raises(ValidationError):
+        GainConfig(map="mars.fits", source={"body": "mars"}, frequency=frequency)
+
+
+def test_gain_from_yaml_band_relative_to_the_yaml_file(tmp_path):
+    text = _GAIN_YAML + "frequency:\n  path: bands/mistral.dat\n"
+
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+    assert config.frequency.path == (tmp_path / "bands" / "mistral.dat").resolve()
+    assert config.frequency.throughput_exponent == -2.0
+
+
+def test_gain_from_yaml_band_without_path_raises(tmp_path):
+    text = _GAIN_YAML + "frequency:\n  throughput_exponent: 0\n"
+
+    with pytest.raises(ValidationError, match="path"):
+        GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
 
 
 def test_gain_from_yaml_absolute_map(tmp_path):

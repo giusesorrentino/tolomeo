@@ -549,10 +549,20 @@ def _conversion_factor(
 
 
 def _converter(unit: u.UnitBase) -> BeforeValidator:
-    """Pydantic validator that runs :func:`_to_unit` before the type check of the field."""
+    """
+    Pydantic validator that runs :func:`_to_unit` before the type check of the field.
+
+    A value of the wrong type (a mapping, a list) raises ``ValueError`` here, not the
+    ``TypeError`` of :func:`_to_unit`: pydantic turns only the first into a
+    validation error, with the name of the field, and in a union it then tries the
+    other types.
+    """
 
     def convert(value: Any) -> float:
-        return _to_unit(value, unit)
+        try:
+            return _to_unit(value, unit)
+        except TypeError as error:
+            raise ValueError(str(error)) from None
 
     return BeforeValidator(convert)
 

@@ -116,7 +116,19 @@ def _parser() -> argparse.ArgumentParser:
         "--t-b", dest="t_b", help="Brightness temperature of the planet, in K."
     )
     source.add_argument("--t-b-error", dest="t_b_error", help="Error of --t-b, in K.")
-    source.add_argument("--frequency", help="Frequency, in GHz (default 89.39).")
+    source.add_argument(
+        "--spectral-index",
+        dest="spectral_index",
+        help="Spectral index of --flux, with --bandpass: --flux is at the center.",
+    )
+    band = source.add_mutually_exclusive_group()
+    band.add_argument("--frequency", help="Frequency, in GHz (default 89.39).")
+    band.add_argument("--bandpass", type=Path, help="File of the passband instead.")
+    source.add_argument(
+        "--throughput-exponent",
+        dest="throughput_exponent",
+        help="Exponent of the throughput of --bandpass (default -2).",
+    )
     source.add_argument("--mjd", help="MJD of the observation (default: MJD-OBS).")
     source.add_argument("--fwhm", help="Starting FWHM of the beam, in arcsec.")
     source.add_argument(
@@ -211,10 +223,11 @@ def _gain_config(args: argparse.Namespace) -> GainConfig:
       that the YAML file alone describes the measurement and repeats it.
     * Otherwise ``args.input`` is the FITS map of the calibrator, and the options
       build the same configuration: ``source`` from ``--body``, ``--flux``,
-      ``--flux-error``, ``--diameter``, ``--name``, ``--t-b`` and ``--t-b-error``;
-      ``fit`` from
-      ``--fwhm`` and ``--radius``; ``output`` from ``--output`` and ``--if-exists``;
-      ``frequency`` and ``mjd`` from ``--frequency`` and ``--mjd``. An option that is
+      ``--flux-error``, ``--diameter``, ``--name``, ``--t-b``, ``--t-b-error`` and
+      ``--spectral-index``; ``fit`` from ``--fwhm`` and ``--radius``; ``output`` from
+      ``--output`` and ``--if-exists``; ``frequency`` from ``--frequency``, or from
+      ``--bandpass`` and ``--throughput-exponent`` as the mapping ``path`` and
+      ``throughput_exponent``; ``mjd`` from ``--mjd``. An option that is
       not given takes the default of the configuration, and a value with a unit
       (``"20 arcsec"``) is converted as in the YAML file. A relative path is relative
       to the directory where ``tolomeo`` is launched.
@@ -249,12 +262,18 @@ def _gain_config(args: argparse.Namespace) -> GainConfig:
         "flux_error",
         "diameter",
         "name",
+        "spectral_index",
     )
     fit_names = ("fwhm", "radius")
     top_names = ("frequency", "mjd")
 
     if args.input.suffix.lower() in (".yaml", ".yml"):
-        names = source_names + fit_names + top_names + ("output", "if_exists")
+        names = (
+            source_names
+            + fit_names
+            + top_names
+            + ("output", "if_exists", "bandpass", "throughput_exponent")
+        )
         given = [name for name in names if options[name] is not None]
         if given:
             flags = ", ".join("--" + name.replace("_", "-") for name in given)
@@ -270,6 +289,17 @@ def _gain_config(args: argparse.Namespace) -> GainConfig:
 
     raw = {"map": args.input.expanduser().resolve(), "source": source, "fit": fit}
     raw.update(top)
+
+    if args.bandpass is not None:
+        band = {"path": args.bandpass.expanduser().resolve()}
+        if args.throughput_exponent is not None:
+            band["throughput_exponent"] = args.throughput_exponent
+        raw["frequency"] = band
+    elif args.throughput_exponent is not None:
+        raise ValueError(
+            "--throughput-exponent is the one of the passband of --bandpass: give "
+            "--bandpass too."
+        )
 
     output = {}
     if args.output is not None:

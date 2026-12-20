@@ -1,10 +1,13 @@
+import numpy as np
 import pytest
 import yaml
 
 from tests.common import write_calibrator_map
+from tolomeo._cli._yaml import BandpassConfig
 from tolomeo._cli.gain.config import GainConfig
 from tolomeo._cli.gain.pipeline import GainPipeline
 from tolomeo.calibration import planet_flux
+from tolomeo.instrument import Bandpass
 from tolomeo.io import read_gain
 
 MJD = 60600.9
@@ -73,6 +76,56 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert result.frequency == 89.39  # the frequency of the YAML file, by default
     assert result.source.t_b is None  # no planet, no temperature
     assert result.source.name == "SRC"  # the name of the YAML file, not OBJECT
+
+
+def _band_file(folder):
+    """A Gaussian band like the one of MISTRAL, as a file of two columns."""
+    frequency = np.linspace(72.0, 108.0, 181)
+    efficiency = np.exp(-0.5 * ((frequency - 89.4) / 6.0) ** 2)
+    path = folder / "band.dat"
+    np.savetxt(path, np.column_stack([frequency, efficiency]))
+    return path
+
+
+def test_run_gain_of_a_planet_over_a_band(tmp_path):
+    # With a band in the YAML file the flux density of the planet is averaged over
+    # it, and the gain keeps the band.
+    band_path = _band_file(tmp_path)
+    flux, diameter, _ = planet_flux(
+        "uranus", MJD, frequency=BandpassConfig(path=band_path).to_bandpass()
+    )
+    path = _calibrator_fits(tmp_path / "uranus.fits", GAIN * flux, diameter)
+    config = GainConfig(
+        map=path, source={"body": "uranus"}, frequency={"path": band_path}
+    )
+
+    result = GainPipeline(config).run()
+
+    assert abs(result.value - GAIN) < 4 * result.stat_error
+    assert isinstance(result.frequency, Bandpass)
+    assert result.source.flux == pytest.approx(flux)
+
+
+def test_run_gain_of_a_source_over_a_band_with_its_spectral_index(tmp_path):
+    # The flux density of the YAML file is the one at the center of the band: the
+    # gain uses its average, flux * C(alpha).
+    band_path = _band_file(tmp_path)
+    correction = BandpassConfig(path=band_path).to_bandpass().color_correction(-0.7)
+    flux = 50.0
+    path = _calibrator_fits(
+        tmp_path / "source.fits", GAIN * flux * correction, 0.0, mjd=None
+    )
+    config = GainConfig(
+        map=path,
+        source={"flux": flux, "spectral_index": -0.7},
+        frequency={"path": band_path},
+    )
+
+    result = GainPipeline(config).run()
+
+    assert abs(result.value - GAIN) < 4 * result.stat_error
+    assert result.source.flux == pytest.approx(flux * correction)
+    assert result.source.spectral_index == -0.7
 
 
 def test_run_gain_of_a_source_with_the_error_of_its_flux(tmp_path):

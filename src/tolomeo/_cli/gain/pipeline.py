@@ -7,6 +7,7 @@ from astropy.io import fits
 
 from ...calibration import AntennaGain, antenna_gain, planet_gain
 from ...io import output_path, read_map, write_gain
+from .._yaml import BandpassConfig
 from .config import GainConfig
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,11 @@ class GainPipeline:
 
         calibrator_map = read_map(self.config.map)
 
+        # a passband in the YAML file is read here, the file only now
+        frequency = config.frequency
+        if isinstance(frequency, BandpassConfig):
+            frequency = frequency.to_bandpass()
+
         source = config.source
         if source.body is not None:
             if config.mjd is None and calibrator_map.mjd is None:
@@ -84,7 +90,7 @@ class GainPipeline:
                 sky_map=calibrator_map,
                 body=source.body,
                 mjd=mjd,
-                frequency=config.frequency,
+                frequency=frequency,
                 t_b=source.t_b,
                 t_b_error=source.t_b_error,
                 fwhm=config.fit.fwhm,
@@ -99,7 +105,8 @@ class GainPipeline:
                 fwhm=config.fit.fwhm,
                 fit_radius=config.fit.radius,
                 diameter=diameter,
-                frequency=config.frequency,
+                frequency=frequency,
+                spectral_index=source.spectral_index,
             )
             # antenna_gain names the source from the map (OBJECT): the name in the
             # YAML file, if given, is the calibrator

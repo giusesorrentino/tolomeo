@@ -13,7 +13,12 @@ Only ``map`` and ``source`` are required. Example::
       # flux_error: 0.05 Jy          # optional: error of `flux`
       # diameter: 6 arcsec           # optional: an extended source, a uniform disc
       # name: 3C84                   # optional: the calibrator in the file of the gain
-    frequency: 89.39 GHz             # default: the centre of the band of MISTRAL
+      # spectral_index: -0.7         # optional, with a passband: `flux` is the one at
+                                     #   its center, averaged over it with this index
+    frequency: 89.39 GHz             # default: the center of the band of MISTRAL
+    # frequency:                     # or a passband, averaged over
+    #   path: mistral_bandpass.dat   #   two columns: GHz and efficiency
+    #   throughput_exponent: -2      #   optional, default -2
     mjd: 60765.92                    # optional: default, MJD-OBS of the map
     fit:
       fwhm: 20 arcsec                # starting point of the beam (default 12)
@@ -29,14 +34,14 @@ directory where ``tolomeo`` is launched.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..._lib.units import Arcsec, GHz, Jansky, Kelvin
 from ..._typing import IfExists, SolarSystemBody
-from .._yaml import _required, _resolve
+from .._yaml import BandpassConfig, _required, _resolve
 
 
 class SourceConfig(BaseModel):
@@ -75,6 +80,13 @@ class SourceConfig(BaseModel):
     name : str, optional
         Name of the source of ``flux``, written as the calibrator of the gain; for a
         planet the calibrator is ``body``. Defaults to ``None``.
+    spectral_index : float, optional
+        Spectral index of the flux density of the source of ``flux``, with a passband
+        as ``frequency``: ``flux`` is then the one at the center of the band, and the
+        gain uses its average over it (see
+        :func:`~tolomeo.calibration.antenna_gain`). Defaults to ``None``: ``flux`` is
+        the average over the band already. For a planet the spectrum comes from its
+        model, so it is not given with ``body``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -86,6 +98,7 @@ class SourceConfig(BaseModel):
     flux_error: Jansky | None = Field(default=None, ge=0)
     diameter: Arcsec | None = Field(default=None, ge=0)
     name: str | None = None
+    spectral_index: float | None = None
 
     @model_validator(mode="after")
     def _body_or_flux(self) -> Self:
@@ -97,6 +110,8 @@ class SourceConfig(BaseModel):
         * ``name`` with ``body``: the name of a planet is ``body``.
         * ``diameter`` with ``body``: the diameter of a planet comes from its
           ephemeris.
+        * ``spectral_index`` with ``body``: the spectrum of a planet comes from its
+          model.
 
         Raises
         ------
@@ -124,6 +139,11 @@ class SourceConfig(BaseModel):
             raise ValueError(
                 "`diameter` is the size of a source of `flux`: the diameter of a "
                 "planet comes from its ephemeris."
+            )
+        if self.spectral_index is not None and self.body is not None:
+            raise ValueError(
+                "`spectral_index` is the spectrum of a source of `flux`: the spectrum "
+                "of a planet comes from its model."
             )
         return self
 
@@ -203,12 +223,14 @@ class GainConfig(BaseModel):
         with a ``calibration`` section.
     source : SourceConfig
         The calibrator.
-    frequency : float
+    frequency : float or :class:`~tolomeo._cli._yaml.BandpassConfig`
         Frequency of the observation, for the brightness temperature and the flux
         density of a planet: in the range of the model of the planet (see
         :func:`~tolomeo.calibration.brightness_temperature`), or any with ``t_b``. A
         number is in GHz; ``"90 GHz"`` or an :class:`~astropy.units.Quantity` is
-        converted to GHz. Defaults to ``89.39``, the centre of the band of MISTRAL.
+        converted to GHz. A mapping with ``path`` and ``throughput_exponent`` is a
+        passband: the flux density of the calibrator is averaged over it, and the
+        gain keeps it. Defaults to ``89.39``, the center of the band of MISTRAL.
     mjd : float, optional
         Modified Julian date of the observation, for the ephemeris of a planet.
         Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its
@@ -224,7 +246,11 @@ class GainConfig(BaseModel):
 
     map: Path
     source: SourceConfig
-    frequency: GHz = Field(default=89.39, gt=0)
+    # the band first: a mapping is not a number, and the unit converter of GHz then
+    # refuses it with a ValueError, so that pydantic tries the band
+    frequency: BandpassConfig | Annotated[GHz, Field(gt=0)] = Field(
+        default=89.39, union_mode="left_to_right"
+    )
     mjd: float | None = None
     fit: FitConfig = Field(default_factory=FitConfig)
     output: GainOutputConfig = Field(default_factory=GainOutputConfig)
@@ -234,8 +260,9 @@ class GainConfig(BaseModel):
         """
         Read the YAML file of ``tolomeo gain``.
 
-        A relative path in the file (``map`` and ``output.gain``) is resolved from the
-        folder of the YAML file, not from the directory where ``tolomeo`` is launched,
+        A relative path in the file (``map``, ``output.gain`` and ``frequency.path``)
+        is resolved from the folder of the YAML file, not from the directory where
+        ``tolomeo`` is launched,
         as in :meth:`MapConfig.from_yaml`. An unknown key is an error, at every level,
         because every model has ``extra="forbid"``.
 
@@ -275,5 +302,10 @@ class GainConfig(BaseModel):
             raw_output = raw["output"]
             if raw_output.get("gain"):
                 raw_output["gain"] = _resolve(raw_output["gain"], YAML_FOLDER)
+
+        # a passband without `path` is left to pydantic, which says that it is missing
+        if isinstance(raw.get("frequency"), dict) and raw["frequency"].get("path"):
+            raw_frequency = raw["frequency"]
+            raw_frequency["path"] = _resolve(raw_frequency["path"], YAML_FOLDER)
 
         return cls(**raw)

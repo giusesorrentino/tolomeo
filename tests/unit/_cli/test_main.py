@@ -247,6 +247,9 @@ def test_gain_options_default_to_none():
         "radius",
         "output",
         "if_exists",
+        "spectral_index",
+        "bandpass",
+        "throughput_exponent",
     ):
         assert getattr(args, name) is None, name
 
@@ -267,6 +270,15 @@ def test_gain_output_option_is_a_path():
 
     assert args.output == Path("gain.yaml")
     assert args.if_exists == "number"
+
+
+def test_gain_frequency_and_bandpass_exclusive():
+    with pytest.raises(SystemExit) as exc:
+        _parser().parse_args(
+            ["gain", "src.fits", "--frequency", "90", "--bandpass", "band.dat"]
+        )
+
+    assert exc.value.code == 2
 
 
 def test_gain_if_exists_refuses_other_values():
@@ -310,8 +322,12 @@ def test_gain_config_from_a_yaml_file(tmp_path):
         (["--body", "mars"], "--body"),
         (["--t-b", "200", "--fwhm", "20"], "--t-b, --fwhm"),
         (["--if-exists", "overwrite"], "--if-exists"),
+        (
+            ["--bandpass", "band.dat", "--throughput-exponent", "0"],
+            "--bandpass, --throughput-exponent",
+        ),
     ],
-    ids=["source", "two", "output"],
+    ids=["source", "two", "output", "band"],
 )
 def test_gain_config_yaml_file_refuses_the_options(tmp_path, options, flags):
     # The YAML file alone describes the measurement: the options are refused, and
@@ -383,6 +399,44 @@ def test_gain_config_relative_paths_from_the_working_directory(tmp_path, monkeyp
 
     assert config.map == (tmp_path / "maps" / "mars.fits").resolve()
     assert config.output.gain == (tmp_path / "gains" / "mars.yaml").resolve()
+
+
+def test_gain_config_band_from_the_options(tmp_path, monkeypatch):
+    # --bandpass and --throughput-exponent build the mapping of the YAML file, the
+    # path from the directory where tolomeo is launched; --spectral-index goes to the
+    # source.
+    monkeypatch.chdir(tmp_path)
+
+    config = _gain_config(
+        _gain_args(
+            "src.fits",
+            "--flux",
+            "2.1",
+            "--spectral-index",
+            "-0.7",
+            "--bandpass",
+            "bands/band.dat",
+            "--throughput-exponent",
+            "0",
+        )
+    )
+
+    assert config.frequency.path == (tmp_path / "bands" / "band.dat").resolve()
+    assert config.frequency.throughput_exponent == 0.0
+    assert config.source.spectral_index == -0.7
+
+
+def test_gain_config_throughput_exponent_without_bandpass_raises(tmp_path):
+    with pytest.raises(ValueError, match="give --bandpass too"):
+        _gain_config(
+            _gain_args(
+                str(tmp_path / "src.fits"),
+                "--body",
+                "mars",
+                "--throughput-exponent",
+                "0",
+            )
+        )
 
 
 def test_gain_config_without_a_source_raises(tmp_path):

@@ -3,6 +3,11 @@
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
+from ..instrument import Bandpass
+from ..io import read_bandpass
+
 
 def _resolve(p: str, base: Path) -> Path:
     return (base / Path(p).expanduser()).resolve()
@@ -36,3 +41,52 @@ def _check_keys(
         raise ValueError(
             f"{yaml_path}: unknown {what}: {listed}; the accepted ones are {allowed}."
         )
+
+
+class BandpassConfig(BaseModel):
+    """
+    A passband in a YAML file: the file of the band and its throughput.
+
+    The key ``frequency`` of ``tolomeo gain`` and ``tolomeo map`` takes a number, a
+    single frequency, or this mapping::
+
+        frequency:
+          path: mistral_bandpass.dat     # two columns: GHz and efficiency
+          throughput_exponent: -2        # optional
+
+    A relative ``path`` is resolved from the folder of the YAML file by the
+    ``from_yaml`` of the configuration, as the other paths.
+
+    Attributes
+    ----------
+    path : :class:`~pathlib.Path`
+        Text file of the band, read by :func:`~tolomeo.io.read_bandpass`.
+    throughput_exponent : float
+        Exponent of the throughput, as in :class:`~tolomeo.instrument.Bandpass`:
+        ``-2`` for a single-mode detector, ``0`` if the efficiency was measured with
+        the throughput already in it. Defaults to ``-2``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: Path
+    throughput_exponent: float = -2.0
+
+    def to_bandpass(self) -> Bandpass:
+        """
+        The band, read from ``path`` with :func:`~tolomeo.io.read_bandpass`.
+
+        Returns
+        -------
+        :class:`~tolomeo.instrument.Bandpass`
+            The passband, with ``throughput_exponent``.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``path`` does not exist.
+        ValueError
+            If the file is not a valid passband (see
+            :func:`~tolomeo.io.read_bandpass`).
+        """
+        return read_bandpass(self.path, throughput_exponent=self.throughput_exponent)
