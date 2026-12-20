@@ -34,6 +34,8 @@ def write_map(
     path: str | Path,
     *,
     extra_header: dict | None = None,
+    calibration: dict | None = None,
+    mapmaking: dict | None = None,
     config: str | None = None,
     location: EarthLocation | None = _SRT_LOCATION,
     if_exists: IfExists = "error",
@@ -42,18 +44,17 @@ def write_map(
     Write a map, its hit count and its weights to a FITS file.
 
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
-      ``result.geometry`` and the keywords ``OBJECT`` (``result.source_name``, if
-      known), ``MJD-OBS`` and ``DATE-OBS`` (``result.mjd`` and the same time as UTC,
-      if known), ``MEANEL`` (``result.mean_elevation``, if known), these four also in
-      the other image HDUs, ``BUNIT`` (if ``result.unit`` is known), ``TEMPTYPE``
+      ``result.geometry`` and the keywords that describe the image: ``OBJECT``
+      (``result.source_name``, if known), ``MJD-OBS`` and ``DATE-OBS``
+      (``result.mjd`` and the same time as UTC, if known), ``MEANEL``
+      (``result.mean_elevation``, if known), these four also in the other image
+      HDUs, ``BUNIT`` (if ``result.unit`` is known), ``TEMPTYPE``
       (``result.temperature_type``, if known), ``FREQ`` (``result.frequency``, in
       GHz, if known: the center of a band, which is not written, see the
-      ``CONFIG`` HDU for where it comes from), ``GAIN``,
-      ``GAINSTAT``, ``GAINMODL``, ``GAINCAL``, ``GAINMJD`` and ``GAINEL``
-      (``result.gain``: value, statistical error and error from the calibrator model
-      in ``K/Jy``, calibrator, MJD and mean elevation of its observation; each only
-      if known), ``NITER``, ``RESID``,
-      ``CONVERGD``, ``SOLVER``, ``TOLOMEO`` (version of the package), those of
+      ``CONFIG`` HDU for where it comes from), ``BMAJ``, ``BMIN`` and ``BPA`` (the
+      core of the beam of ``result.gain``, in degrees as in AIPS: other programs
+      look here for the resolution of a map in ``Jy/beam``) and, with a halo,
+      ``HALOAMP`` and ``HALOFWHM``, ``TOLOMEO`` (version of the package), those of
       ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
       ``PROJ`` (frame, centre in degrees and projection of the geometry, which
       :func:`read_map` needs for an ``"azel"`` map, whose WCS has neither the centre
@@ -61,8 +62,25 @@ def write_map(
       ``OBSGEO-Z`` (``location``).
     * ``"HITS"``: ``result.hits``, with the WCS and ``BUNIT = "count"``.
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
+    * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
+      not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
+      and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
+      measured at, in GHz; the center of a band), ``MJD`` and ``MEANEL`` (MJD and
+      mean elevation in degrees of the observation of the calibrator) and, of the
+      calibrator, ``SOURCE`` (its name), ``FLUX`` and ``FLUXERR`` (in Jy), ``TB``
+      and ``TBERR`` (in K), ``DIAMETER`` (in arcsec) and ``SPECIDX``; each only if
+      known (:func:`_gain_keywords`).
+    * ``"CALIB"``: only a header, with the keywords of ``calibration``; only if it
+      is given.
+    * ``"MAPMAKING"``: only a header, with ``NITER``, ``RESID``, ``CONVERGD`` and
+      ``SOLVER`` (iterations, final relative residual, whether the solver reached
+      the tolerance, and the solver: ``"cg"`` or ``"minres"``), then the keywords
+      of ``mapmaking``.
     * ``"CONFIG"``: a table with one column, ``LINE``, that holds the lines of
       ``config``; only if it is given.
+
+    An extension with only a header is read with ``fits.getheader(path, "GAIN")``,
+    or from the command line with ``fitsheader -e GAIN path``.
 
     Parameters
     ----------
@@ -75,6 +93,17 @@ def write_map(
         More header keywords, added to the image HDUs (``SCI``, ``HITS`` and
         ``WEIGHTS``) after ``OBJECT``: ``{"OBJECT": "Jupiter"}`` replaces the name of
         the source.
+    calibration : dict, optional
+        Keywords of the ``"CALIB"`` extension, as ``{name: value}`` or
+        ``{name: (value, comment)}``: how the TOD were calibrated (``tolomeo map``
+        writes ``TATM``, ``TAUATM``, ``OPACORR`` and one ``TAUn`` per scan). Names
+        of at most 8 characters, as every FITS keyword. Defaults to ``None``: no
+        ``"CALIB"`` extension.
+    mapmaking : dict, optional
+        More keywords of the ``"MAPMAKING"`` extension, after those of the solver,
+        in the same form as ``calibration``: how the map was made (``tolomeo map``
+        writes ``NDET``, ``NPERSEG``, ``GLSTOL``, ...). Defaults to ``None``: only
+        those of the solver.
     config : str, optional
         Text that says how the map was made, for example the YAML file of the run. It
         is stored line by line, so that the FITS file is enough to know it. Characters
@@ -159,7 +188,8 @@ def write_map(
     except PackageNotFoundError:
         pass
 
-    # the keywords of the solver describe the map, not the hits or the weights
+    # the keywords of the unit and of the beam describe the map, not the hits or the
+    # weights
     hdr = base.copy()
     if result.unit is not None:
         hdr["BUNIT"] = (result.unit, "Unit of the map")
@@ -171,50 +201,28 @@ def write_map(
             "[GHz] Frequency of the observation",
         )
     gain = result.gain
-    if gain is not None:
-        hdr["GAIN"] = (gain.value, "[K/Jy] Gain of the conversion to/from Jy/beam")
-        if gain.stat_error is not None:
-            hdr["GAINSTAT"] = (gain.stat_error, "[K/Jy] Statistical error of GAIN")
-        if gain.model_error is not None:
-            hdr["GAINMODL"] = (
-                gain.model_error,
-                "[K/Jy] Error of GAIN from the calibrator model",
+    if gain is not None and gain.beam is not None:
+        hdr["BMAJ"] = (
+            gain.beam.fwhm_major / _ARCSEC_PER_DEG,
+            "[deg] FWHM of the core of the beam, major axis",
+        )
+        hdr["BMIN"] = (
+            gain.beam.fwhm_minor / _ARCSEC_PER_DEG,
+            "[deg] FWHM of the core of the beam, minor axis",
+        )
+        hdr["BPA"] = (
+            gain.beam.angle % 180 - 90,
+            "[deg] major axis of the core, from N to E",
+        )
+        if gain.beam.halo_height > 0:
+            hdr["HALOAMP"] = (
+                gain.beam.halo_height,
+                "height of the halo over the peak of the beam",
             )
-        if gain.source is not None and gain.source.name is not None:
-            hdr["GAINCAL"] = (gain.source.name, "Source GAIN was measured on")
-        if gain.mjd is not None:
-            hdr["GAINMJD"] = (gain.mjd, "MJD of the calibrator of GAIN")
-        if gain.mean_elevation is not None:
-            hdr["GAINEL"] = (
-                gain.mean_elevation,
-                "[deg] mean elevation of the calibrator",
+            hdr["HALOFWHM"] = (
+                gain.beam.halo_fwhm / _ARCSEC_PER_DEG,
+                "[deg] FWHM of the halo of the beam",
             )
-        if gain.beam is not None:
-            hdr["BMAJ"] = (
-                gain.beam.fwhm_major / _ARCSEC_PER_DEG,
-                "[deg] FWHM of the core of the beam, major axis",
-            )
-            hdr["BMIN"] = (
-                gain.beam.fwhm_minor / _ARCSEC_PER_DEG,
-                "[deg] FWHM of the core of the beam, minor axis",
-            )
-            hdr["BPA"] = (
-                gain.beam.angle % 180 - 90,
-                "[deg] major axis of the core, from N to E",
-            )
-            if gain.beam.halo_height > 0:
-                hdr["HALOAMP"] = (
-                    gain.beam.halo_height,
-                    "height of the halo over the peak of the beam",
-                )
-                hdr["HALOFWHM"] = (
-                    gain.beam.halo_fwhm / _ARCSEC_PER_DEG,
-                    "[deg] FWHM of the halo of the beam",
-                )
-    hdr["NITER"] = (result.n_iter, "Iterations of the solver")
-    hdr["RESID"] = (result.residual, "Final relative residual")
-    hdr["CONVERGD"] = (result.converged, "The solver reached the tolerance")
-    hdr["SOLVER"] = (result.solver, "Solver of the map: cg or minres")
     hdr["EXTNAME"] = "SCI"
 
     hdus = [fits.PrimaryHDU(result.image, header=hdr)]
@@ -227,6 +235,19 @@ def write_map(
         weights_hdr = base.copy()
         weights_hdr["COMMENT"] = "Sum of the zero-lag noise weights of the samples."
         hdus.append(fits.ImageHDU(result.weights, header=weights_hdr, name="WEIGHTS"))
+
+    # the records that are not images, each in an extension with only a header
+    if gain is not None:
+        hdus.append(_header_only_hdu("GAIN", _gain_keywords(gain)))
+    if calibration is not None:
+        hdus.append(_header_only_hdu("CALIB", calibration))
+    solver = {
+        "NITER": (result.n_iter, "Iterations of the solver"),
+        "RESID": (result.residual, "Final relative residual"),
+        "CONVERGD": (result.converged, "The solver reached the tolerance"),
+        "SOLVER": (result.solver, "Solver of the map: cg or minres"),
+    }
+    hdus.append(_header_only_hdu("MAPMAKING", solver | (mapmaking or {})))
 
     if config is not None:
         # FITS strings are ASCII: anything else becomes an escape sequence
@@ -253,17 +274,19 @@ def read_map(path: str | Path) -> MapResult:
     Returns
     -------
     :class:`~tolomeo.map.MapResult`
-        ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``, ``n_iter`` and
-        ``residual`` from the header, and the geometry rebuilt from the header: the
+        ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``n_iter``,
+        ``residual``, ``converged`` and ``solver`` from ``NITER``, ``RESID``,
+        ``CONVERGD`` and ``SOLVER`` of the ``"MAPMAKING"`` extension; the geometry
+        rebuilt from the header of the map: the
         pixel size from ``CDELT2``, the frame from ``FRAME``, and the centre and the
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
-        written before it existed, is read as ``"radec"``. ``weights``, ``converged``,
-        ``solver``, ``unit`` and ``source_name`` come from the ``"WEIGHTS"`` extension
-        and the keywords ``CONVERGD``, ``SOLVER``, ``BUNIT`` and ``OBJECT``; a file
-        without them gives None, True, ``"cg"`` (the only solver there was), None and
-        None. ``mjd``, ``mean_elevation`` and ``gain`` come from ``MJD-OBS``,
-        ``MEANEL`` and the ``GAIN*`` keywords; a file without them gives None.
+        written before it existed, is read as ``"radec"``. ``weights``, ``unit`` and
+        ``source_name`` come from the ``"WEIGHTS"`` extension and the keywords
+        ``BUNIT`` and ``OBJECT``, ``mjd`` and ``mean_elevation`` from ``MJD-OBS`` and
+        ``MEANEL``; a file without them gives None. ``gain`` comes from the
+        ``"GAIN"`` extension and the beam in the header of the map
+        (:func:`_read_gain`), None without that extension.
         ``frequency`` comes from ``FREQ``, None without it. ``temperature_type``
         comes from ``TEMPTYPE``; a file without it, written
         before it existed, gives ``"antenna"`` if ``BUNIT`` is a temperature (the
@@ -274,7 +297,8 @@ def read_map(path: str | Path) -> MapResult:
     ``CRPIX`` is not read: the geometry assumes the projection center in the middle
     of the grid, as :meth:`~tolomeo.map.MapGeometry.to_wcs` writes it. A
     FITS file from another program, with a different ``CRPIX``, would get a wrong
-    geometry. A file that is not a tolomeo map raises ``ValueError``.
+    geometry. A file that is not a tolomeo map raises ``ValueError``, and so does a
+    map without the ``"MAPMAKING"`` extension, written before it existed.
     """
     path = Path(path).resolve()
 
@@ -291,8 +315,11 @@ def read_map(path: str | Path) -> MapResult:
             image = data.astype(np.float64)
             hits = hdul["HITS"].data.astype(np.int64)
             header = hdul[0].header
-            n_iter = header["NITER"]
-            residual = header["RESID"]
+            solver = hdul["MAPMAKING"].header
+            n_iter = solver["NITER"]
+            residual = solver["RESID"]
+            converged = bool(solver["CONVERGD"])
+            solver_name = solver["SOLVER"]
 
             frame = header.get("FRAME", "radec")  # files written before: radec
             if frame == "azel":
@@ -319,31 +346,8 @@ def read_map(path: str | Path) -> MapResult:
             weights = hdul["WEIGHTS"].data.astype(np.float64)
 
         gain = None
-        if header.get("GAIN") is not None:
-            beam = None
-            if "BMAJ" in header:
-                beam = Beam(
-                    fwhm_major=header.get("BMAJ") * _ARCSEC_PER_DEG,
-                    fwhm_minor=header.get("BMIN") * _ARCSEC_PER_DEG,
-                    angle=header.get("BPA") % 180 - 90,
-                    halo_height=header.get("HALOAMP", 0),
-                    halo_fwhm=header.get("HALOFWHM", 0) * _ARCSEC_PER_DEG,
-                )
-
-            # of the calibrator the header has only the name
-            source = None
-            if header.get("GAINCAL") is not None:
-                source = Calibrator(name=header.get("GAINCAL"))
-
-            gain = AntennaGain(
-                value=header.get("GAIN"),
-                stat_error=header.get("GAINSTAT"),
-                model_error=header.get("GAINMODL"),
-                mjd=header.get("GAINMJD"),
-                mean_elevation=header.get("GAINEL"),
-                beam=beam,
-                source=source,
-            )
+        if "GAIN" in hdul:
+            gain = _read_gain(hdul["GAIN"].header, header)
 
         unit = header.get("BUNIT")
         temperature_type = header.get("TEMPTYPE")
@@ -357,8 +361,8 @@ def read_map(path: str | Path) -> MapResult:
             residual=residual,
             geometry=geometry,
             weights=weights,
-            converged=bool(header.get("CONVERGD", True)),
-            solver=header.get("SOLVER", "cg"),
+            converged=converged,
+            solver=solver_name,
             unit=unit,
             temperature_type=temperature_type,
             frequency=header.get("FREQ"),
@@ -367,3 +371,149 @@ def read_map(path: str | Path) -> MapResult:
             mean_elevation=header.get("MEANEL"),
             gain=gain,
         )
+
+
+def _header_only_hdu(name: str, keywords: dict) -> fits.ImageHDU:
+    """
+    An extension named ``name`` with a header and no data (``NAXIS = 0``).
+
+    For the records of a map that are not images: in an extension of their own they
+    keep plain names (``VALUE``, not ``GAINVAL``), and the header of the map stays
+    short. Read it back with ``fits.getheader(path, name)``.
+
+    Parameters
+    ----------
+    name : str
+        ``EXTNAME`` of the extension, as ``"GAIN"``.
+    keywords : dict
+        Its keywords, in order, as ``{name: value}`` or ``{name: (value, comment)}``,
+        each name of at most 8 characters, as every FITS keyword: astropy writes a
+        longer one as a ``HIERARCH`` card, with a warning.
+
+    Returns
+    -------
+    :class:`~astropy.io.fits.ImageHDU`
+        The extension, without data.
+    """
+    hdu = fits.ImageHDU(name=name)
+    hdu.header.update(keywords)
+    return hdu
+
+
+def _gain_keywords(gain: AntennaGain) -> dict:
+    """
+    Keywords of the ``"GAIN"`` extension of :func:`write_map`.
+
+    The beam is not among them: its core goes in the ``"SCI"`` HDU as ``BMAJ``,
+    ``BMIN`` and ``BPA``, where other programs look for the resolution of a map in
+    ``Jy/beam``.
+
+    Parameters
+    ----------
+    gain : :class:`~tolomeo.calibration.AntennaGain`
+        The gain of the map.
+
+    Returns
+    -------
+    dict
+        ``{name: (value, comment)}``, with the unit at the start of the comment in
+        brackets (``"[K/Jy] Antenna gain"``): ``VALUE`` always, and ``STATERR``,
+        ``MODELERR``, ``FREQ``, ``MJD``, ``MEANEL``, ``SOURCE``, ``FLUX``,
+        ``FLUXERR``, ``TB``, ``TBERR``, ``DIAMETER`` and ``SPECIDX`` only when their
+        field is known (see :func:`write_map`). ``FREQ`` is the center of a band.
+    """
+    keywords = {"VALUE": (gain.value, "[K/Jy] Antenna gain")}
+    if gain.stat_error is not None:
+        keywords["STATERR"] = (gain.stat_error, "[K/Jy] Statistical error of VALUE")
+    if gain.model_error is not None:
+        keywords["MODELERR"] = (
+            gain.model_error,
+            "[K/Jy] Error of VALUE from the calibrator model",
+        )
+    if gain.frequency is not None:
+        keywords["FREQ"] = (
+            _as_frequency(gain.frequency),
+            "[GHz] Frequency the gain was measured at",
+        )
+    if gain.mjd is not None:
+        # va chiarito che è il MJD del primo sample
+        keywords["MJD"] = (gain.mjd, "MJD of the calibrator map (first sample)")
+    if gain.mean_elevation is not None:
+        keywords["MEANEL"] = (
+            gain.mean_elevation,
+            "[deg] mean elevation of the calibrator",
+        )
+
+    source = gain.source
+    if source is not None:
+        fields = {
+            "SOURCE": (source.name, "Source the gain was measured on"),
+            "FLUX": (source.flux, "[Jy] Flux density of the source"),
+            "FLUXERR": (source.flux_error, "[Jy] Error of FLUX"),
+            "TB": (source.t_b, "[K] Brightness temperature of the source"),
+            "TBERR": (source.t_b_error, "[K] Error of TB"),
+            "DIAMETER": (source.diameter, "[arcsec] Diameter of the source"),
+            "SPECIDX": (source.spectral_index, "Spectral index of the source"),
+        }
+        # only the fields that are known: None is not a FITS value
+        keywords |= {key: card for key, card in fields.items() if card[0] is not None}
+    return keywords
+
+
+def _read_gain(gain_header: fits.Header, sci_header: fits.Header) -> AntennaGain:
+    """
+    The gain of a map: its ``"GAIN"`` extension and the beam of its ``"SCI"`` HDU.
+
+    The inverse of :func:`_gain_keywords` and of the keywords of the beam of
+    :func:`write_map`. A missing keyword gives None, but the halo of the beam is zero
+    without ``HALOAMP`` and ``HALOFWHM``; without ``BMAJ`` the beam is None, and
+    without any keyword of the calibrator so is ``source``.
+
+    Parameters
+    ----------
+    gain_header : :class:`~astropy.io.fits.Header`
+        Header of the ``"GAIN"`` extension.
+    sci_header : :class:`~astropy.io.fits.Header`
+        Header of the ``"SCI"`` HDU, for ``BMAJ``, ``BMIN``, ``BPA``, ``HALOAMP``
+        and ``HALOFWHM``.
+
+    Returns
+    -------
+    :class:`~tolomeo.calibration.AntennaGain`
+        Value, errors, frequency (a number: the center, when the gain was measured
+        over a band), MJD, mean elevation, beam and calibrator; without ``fit``,
+        which the file does not keep.
+    """
+    beam = None
+    if "BMAJ" in sci_header:
+        beam = Beam(
+            fwhm_major=sci_header["BMAJ"] * _ARCSEC_PER_DEG,
+            fwhm_minor=sci_header["BMIN"] * _ARCSEC_PER_DEG,
+            angle=sci_header["BPA"] % 180 - 90,
+            halo_height=sci_header.get("HALOAMP", 0),
+            halo_fwhm=sci_header.get("HALOFWHM", 0) * _ARCSEC_PER_DEG,
+        )
+
+    fields = {
+        "name": gain_header.get("SOURCE"),
+        "flux": gain_header.get("FLUX"),
+        "flux_error": gain_header.get("FLUXERR"),
+        "t_b": gain_header.get("TB"),
+        "t_b_error": gain_header.get("TBERR"),
+        "diameter": gain_header.get("DIAMETER"),
+        "spectral_index": gain_header.get("SPECIDX"),
+    }
+    source = None
+    if any(value is not None for value in fields.values()):
+        source = Calibrator(**fields)
+
+    return AntennaGain(
+        value=gain_header["VALUE"],
+        stat_error=gain_header.get("STATERR"),
+        model_error=gain_header.get("MODELERR"),
+        frequency=gain_header.get("FREQ"),
+        mjd=gain_header.get("MJD"),
+        mean_elevation=gain_header.get("MEANEL"),
+        beam=beam,
+        source=source,
+    )

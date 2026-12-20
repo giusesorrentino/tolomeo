@@ -387,7 +387,7 @@ def write_calibrator_map(
     amplitude,
     diameter,
     mjd=60600.9,
-    header=None,
+    calibration=None,
     pixel=2.0,
     n=64,
     noise=0.005,
@@ -398,8 +398,8 @@ def write_calibrator_map(
     amplitude ``amplitude`` (before the beam) at the centre, in a round beam of 12
     arcsec without halo, sampled on ``n`` x ``n`` pixels of ``pixel`` arcsec, with
     white noise of rms ``noise``, observed at ``mjd`` and at the mean elevation
-    ``mean_elevation`` (degrees). ``header`` holds more keywords, as the ones of
-    ``tolomeo map``.
+    ``mean_elevation`` (degrees). ``calibration`` holds the keywords of its
+    ``"CALIB"`` extension, as the ones of ``tolomeo map``.
     """
     freqs = np.fft.fftfreq(n, d=pixel)
     kx, ky = np.meshgrid(freqs, freqs)
@@ -419,5 +419,5 @@ def write_calibrator_map(
         mjd=mjd,
         mean_elevation=mean_elevation,
     )
-    write_map(result, path, extra_header=header)
+    write_map(result, path, calibration=calibration)
     return path

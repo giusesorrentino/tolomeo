@@ -83,7 +83,8 @@ def test_run_writes_the_map(tmp_path):
 
     assert isinstance(result, MapResult)
     with fits.open(config.output.path) as hdul:
-        assert [hdu.name for hdu in hdul] == ["SCI", "HITS", "WEIGHTS", "CONFIG"]
+        names = [hdu.name for hdu in hdul]
+        assert names == ["SCI", "HITS", "WEIGHTS", "MAPMAKING", "CONFIG"]
         np.testing.assert_array_equal(hdul["SCI"].data, result.image)
 
 
@@ -130,7 +131,7 @@ def test_run_uses_the_solver_of_the_config(tmp_path):
 
     assert result.solver == "minres"
     with fits.open(config.output.path) as hdul:
-        assert hdul["SCI"].header["SOLVER"] == "minres"
+        assert hdul["MAPMAKING"].header["SOLVER"] == "minres"
 
 
 def test_run_refuses_an_existing_output(tmp_path):
@@ -206,88 +207,100 @@ def test_run_passes_the_location_to_write_map(tmp_path, monkeypatch, kwargs, exp
 
 
 def test_header(tmp_path):
+    # The header of the map has only the telescope, the instrument and output.header,
+    # which comes last.
+    config = _config(
+        tmp_path,
+        output=MapOutputConfig(
+            path=tmp_path / "map.fits", header={"INSTRUME": "other", "NDET": 99}
+        ),
+    )
+
+    header = MapPipeline(config)._header(config.scan)
+
+    assert header["TELESCOP"][0] == "SRT"
+    assert header["INSTRUME"] == "other"
+    assert header["NDET"] == 99
+    assert set(header) == {"TELESCOP", "INSTRUME", "NDET"}
+
+
+def test_mapmaking_keywords(tmp_path):
     config = _config(
         tmp_path,
         mapmaking=MapMakingConfig(tol=1e-4, maxiter=50, min_hits_frac=0.2),
-        output=MapOutputConfig(path=tmp_path / "map.fits", header={"NDET": 99}),
     )
-    runner = MapPipeline(config)
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
-    header = runner._header(config.scan, inv_noise)
+    keywords = MapPipeline(config)._mapmaking_keywords(config.scan, inv_noise)
 
-    assert header["TELESCOP"][0] == "SRT"
-    assert header["INSTRUME"][0] == "MISTRAL"
-    assert header["CALIB"][0] is False
-    assert header["NPERSEG"][0] == 128  # the value used, not the one of the config
-    assert header["GLSTOL"][0] == 1e-4
-    assert header["MAXITER"][0] == 50
-    assert header["MINHITS"][0] == 0.2
-    assert header["NDET"] == 99  # the keywords of output.header come last
-    assert header["PATCH"][0] is False
-    assert "TATM" not in header
-    assert "PATCHMOD" not in header
+    assert keywords["NDET"][0] == config.scan.tod.n_det
+    assert keywords["NPERSEG"][0] == 128  # the value used, not the one of the config
+    assert keywords["GLSTOL"][0] == 1e-4
+    assert keywords["MAXITER"][0] == 50
+    assert keywords["MINHITS"][0] == 0.2
+    assert keywords["PATCH"][0] is False
+    assert "PATCHMOD" not in keywords
 
 
-def test_header_with_patch(tmp_path):
+def test_mapmaking_keywords_with_patch(tmp_path):
     config = _config(tmp_path, patch=PatchConfig(mode="spline", where="both"))
     inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
-    header = MapPipeline(config)._header(config.scan, inv_noise)
+    keywords = MapPipeline(config)._mapmaking_keywords(config.scan, inv_noise)
 
-    assert header["PATCH"][0] is True
-    assert header["PATCHMOD"][0] == "spline"
-    assert header["PATCHWHR"][0] == "both"
+    assert keywords["PATCH"][0] is True
+    assert keywords["PATCHMOD"][0] == "spline"
+    assert keywords["PATCHWHR"][0] == "both"
+    assert "MINHITS" not in keywords
 
 
-def test_header_with_calibration(tmp_path):
+def test_calibration_keywords_without_calibration(tmp_path):
+    config = _config(tmp_path)
+
+    assert MapPipeline(config)._calibration_keywords(config.scan) is None
+
+
+def test_calibration_keywords(tmp_path):
+    # Without tau_scan the opacity of the correction is the one of the skydips, the
+    # same for every scan: one TAUn per chunk of the TOD, here two (two directories of
+    # `tods`).
     calibration = CalibrationConfig(skydip=tmp_path, T_atm=270, tau_atm=0.1)
-    config = _config(tmp_path, calibration=calibration)
-    inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
+    scan = make_scan()
+    chunks = np.array([0, scan.tod.segments[4], scan.tod.n_samples])
+    scan = scan.model_copy(
+        update={"tod": scan.tod.model_copy(update={"chunks": chunks})}
+    )
+    config = _config(tmp_path, scan=scan, calibration=calibration)
 
-    header = MapPipeline(config)._header(config.scan, inv_noise)
+    keywords = MapPipeline(config)._calibration_keywords(scan)
 
-    assert header["CALIB"][0] is True
-    assert header["TATM"][0] == 270.0
-    assert header["TAUATM"][0] == 0.1
-    assert header["OPACORR"][0] is True
-    assert header["TAUSCAN"][0] == 0.1  # without tau_scan, the one of the skydips
-    assert "MINHITS" not in header
+    assert keywords["TATM"][0] == 270.0
+    assert keywords["TAUATM"][0] == 0.1
+    assert keywords["OPACORR"][0] is True
+    assert keywords["TAU1"][0] == keywords["TAU2"][0] == 0.1
+    assert "TAU3" not in keywords
 
 
 @pytest.mark.parametrize(
     "kwargs, expected",
-    [({"tau_scan": 0.05}, 0.05), ({"correct_opacity": False}, None)],
-    ids=["tau_scan", "without_correction"],
+    [
+        ({"tau_scan": 0.05}, [0.05]),
+        ({"tau_scan": [0.05, 0.07]}, [0.05, 0.07]),
+        ({"correct_opacity": False}, []),
+    ],
+    ids=["tau_scan", "one_per_scan", "without_correction"],
 )
-def test_header_opacity_of_the_correction(tmp_path, kwargs, expected):
-    # TAUSCAN is the opacity the correction used; without the correction there is
-    # none.
+def test_calibration_keywords_opacity_of_the_correction(tmp_path, kwargs, expected):
+    # TAUn are the opacities the correction used, one per scan; without the correction
+    # there are none.
     calibration = CalibrationConfig(skydip=tmp_path, T_atm=267.0, tau_atm=0.1, **kwargs)
     config = _config(tmp_path, calibration=calibration)
-    inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
 
-    header = MapPipeline(config)._header(config.scan, inv_noise)
+    keywords = MapPipeline(config)._calibration_keywords(config.scan)
 
-    assert header["TAUATM"][0] == 0.1
-    if expected is None:
-        assert "TAUSCAN" not in header
-    else:
-        assert header["TAUSCAN"][0] == expected
-
-
-def test_header_mean_opacity_of_the_scans(tmp_path):
-    # With one opacity per scan TAUSCAN is their mean, and its comment says so.
-    calibration = CalibrationConfig(
-        skydip=tmp_path, T_atm=267.0, tau_atm=0.1, tau_scan=[0.05, 0.07]
-    )
-    config = _config(tmp_path, calibration=calibration)
-    inv_noise = estimate_inverse_noise(config.scan, nperseg=128, workers=1)
-
-    header = MapPipeline(config)._header(config.scan, inv_noise)
-
-    assert header["TAUSCAN"][0] == pytest.approx(0.06)
-    assert header["TAUSCAN"][1].startswith("Mean zenith opacity")
+    taus = [value for key, (value, _) in keywords.items() if key[3:].isdigit()]
+    assert taus == expected
+    assert keywords["TAUATM"][0] == 0.1
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):
@@ -541,9 +554,12 @@ def test_run_converts_to_jy_per_beam_with_the_gain(tmp_path):
     np.testing.assert_allclose(in_jy.image, 2 * in_kelvin.image, rtol=1e-12)
     assert in_jy.unit == header["BUNIT"] == "Jy beam-1"
     assert in_jy.gain == gain
-    assert header["GAIN"] == 0.5
-    assert header["GAINSTAT"] == 0.01
-    assert header["GAINCAL"] == "MARS"
+    gain_header = fits.getheader(tmp_path / "jy" / "map.fits", "GAIN")
+    assert gain_header["VALUE"] == 0.5
+    assert gain_header["STATERR"] == 0.01
+    assert gain_header["SOURCE"] == "MARS"
+    calibration = fits.getheader(tmp_path / "jy" / "map.fits", "CALIB")
+    assert calibration["TATM"] == _ATMOSPHERE["T_atm"]
 
 
 def test_run_writes_the_frequency(tmp_path):

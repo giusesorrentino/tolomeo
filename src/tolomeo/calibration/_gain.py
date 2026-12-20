@@ -161,7 +161,8 @@ class Calibrator(BaseModel):
     :func:`~tolomeo.calibration.antenna_gain` gives ``name`` (the ``source_name`` of
     the map), ``flux``, ``flux_error``, ``diameter`` and ``spectral_index``;
     :func:`~tolomeo.calibration.planet_gain` also ``t_b`` and ``t_b_error``. A gain
-    read from the FITS header of a map has only ``name``, from ``GAINCAL``.
+    read from a map (:func:`~tolomeo.io.read_map`) has the fields written in its
+    ``"GAIN"`` extension.
 
     Attributes
     ----------
@@ -269,8 +270,8 @@ class AntennaGain(BaseModel):
         :func:`~tolomeo.calibration.planet_gain`. Over a band the gain is the one of
         the flux density averaged over it (see
         :meth:`~tolomeo.instrument.Bandpass.average`). It goes with the gain in its
-        YAML file, but not in the FITS header of a map, which is at the frequency of
-        the gain: the ``to`` methods give it to data without a frequency. Defaults to
+        YAML file and in the ``"GAIN"`` extension of a map (``FREQ``, the center of a
+        band); the ``to`` methods give it to data without a frequency. Defaults to
         ``None``: not known.
     mjd : float, optional
         Modified Julian date of the observation of the calibrator: the ``mjd`` of its

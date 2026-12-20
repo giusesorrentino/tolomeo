@@ -94,16 +94,18 @@ def test_full_run(tmp_path):
 
     assert code == 0
     with fits.open(tmp_path / "out" / "map.fits") as hdul:
-        assert [hdu.name for hdu in hdul] == ["SCI", "HITS", "WEIGHTS", "CONFIG"]
+        names = [hdu.name for hdu in hdul]
+        assert names == ["SCI", "HITS", "WEIGHTS", "CALIB", "MAPMAKING", "CONFIG"]
+
+        mapmaking = hdul["MAPMAKING"].header
+        assert mapmaking["CONVERGD"]
+        assert mapmaking["SOLVER"] == "cg"  # the default
+        assert mapmaking["NPERSEG"] == 128
+        assert mapmaking["GLSTOL"] == 1e-3
+        assert mapmaking["NDET"] == len(DETECTOR_IDS)
 
         header = hdul["SCI"].header
         assert header["BUNIT"] == "K"
-        assert header["CONVERGD"]
-        assert header["SOLVER"] == "cg"  # the default
-        assert header["CALIB"]
-        assert header["NPERSEG"] == 128
-        assert header["GLSTOL"] == 1e-3
-        assert header["NDET"] == len(DETECTOR_IDS)
         assert header["OBJECT"] == "synthetic"
         assert header["TELESCOP"] == "SRT"
         assert list(hdul["CONFIG"].data["LINE"]) == MAP_YAML.splitlines()

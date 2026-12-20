@@ -187,31 +187,97 @@ def test_map_round_trip_converted_unit(tmp_path):
     assert read.unit == "mJy beam-1"
 
 
-def test_write_map_gain_keywords(tmp_path):
-    # The gain is written with its errors and its calibrator, each only if known. A
-    # comment longer than the card would be truncated with a VerifyWarning, an error
-    # in the tests.
-    gain = AntennaGain(
-        value=0.028,
-        stat_error=3.5e-4,
-        model_error=1.4e-3,
-        source=Calibrator(name="MARS"),
-    )
+_GAIN_KEYWORDS = {
+    "STATERR",
+    "MODELERR",
+    "FREQ",
+    "MJD",
+    "MEANEL",
+    "SOURCE",
+    "FLUX",
+    "FLUXERR",
+    "TB",
+    "TBERR",
+    "DIAMETER",
+    "SPECIDX",
+}
+
+# a gain with every field that the GAIN extension keeps
+_FULL_GAIN = AntennaGain(
+    value=0.028,
+    stat_error=3.5e-4,
+    model_error=1.4e-3,
+    frequency=89.39,
+    mjd=60765.9201,
+    mean_elevation=35.0,
+    source=Calibrator(
+        name="MARS",
+        flux=150.0,
+        flux_error=7.5,
+        t_b=210.0,
+        t_b_error=4.0,
+        diameter=6.0,
+        spectral_index=2.0,
+    ),
+)
+
+
+def test_write_map_gain_extension(tmp_path):
+    # The gain goes in an extension of its own, GAIN, with only a header: its errors,
+    # its frequency, its time and its calibrator, each only if known, and none of it
+    # in the header of the map. A comment longer than the card would be truncated
+    # with a VerifyWarning, an error in the tests.
     path, bare, none = (tmp_path / f"{name}.fits" for name in ("map", "bare", "none"))
 
-    write_map(_map_result().to("Jy/beam", gain=gain), path)
+    write_map(_map_result().to("Jy/beam", gain=_FULL_GAIN), path)
     write_map(_map_result().to("Jy/beam", gain=0.028), bare)
     write_map(_map_result(), none)
 
-    header = fits.getheader(path, 0)
-    assert header["GAIN"] == 0.028
-    assert header["GAINSTAT"] == 3.5e-4
-    assert header["GAINMODL"] == 1.4e-3
-    assert header["GAINCAL"] == "MARS"
-    header = fits.getheader(bare, 0)
-    assert header["GAIN"] == 0.028
-    assert not {"GAINSTAT", "GAINMODL", "GAINCAL"} & set(header)
-    assert "GAIN" not in fits.getheader(none, 0)
+    with fits.open(path) as hdul:
+        assert hdul["GAIN"].data is None
+        header = hdul["GAIN"].header
+        assert header["VALUE"] == 0.028
+        assert header["STATERR"] == 3.5e-4
+        assert header["MODELERR"] == 1.4e-3
+        assert header["FREQ"] == 89.39
+        assert header["MJD"] == 60765.9201
+        assert header["MEANEL"] == 35.0
+        assert header["SOURCE"] == "MARS"
+        assert header["FLUX"] == 150.0
+        assert header["FLUXERR"] == 7.5
+        assert header["TB"] == 210.0
+        assert header["TBERR"] == 4.0
+        assert header["DIAMETER"] == 6.0
+        assert header["SPECIDX"] == 2.0
+        assert not {"VALUE", "GAIN", "GAINSTAT", "GAINCAL"} & set(hdul["SCI"].header)
+    header = fits.getheader(bare, "GAIN")
+    assert header["VALUE"] == 0.028
+    assert not _GAIN_KEYWORDS & set(header)
+    with fits.open(none) as hdul:
+        assert "GAIN" not in hdul
+
+
+def test_map_round_trip_of_a_gain_with_every_field(tmp_path):
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().to("mJy/beam", gain=_FULL_GAIN), path)
+
+    assert read_map(path).gain == _FULL_GAIN
+
+
+def test_map_round_trip_gain_over_a_band(tmp_path):
+    # A gain measured over a band is written with the center of the band, and read
+    # back with it.
+    band = Bandpass(
+        frequency=np.array([80.0, 90.0, 100.0]), efficiency=np.array([0.5, 1.0, 0.5])
+    )
+    gain = AntennaGain(value=0.028, frequency=band)
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result(frequency=90.0).to("mJy/beam", gain=gain), path)
+
+    assert fits.getheader(path, "GAIN")["FREQ"] == pytest.approx(band.center)
+    assert read_map(path).gain.frequency == pytest.approx(band.center)
 
 
 def test_map_round_trip_gain(tmp_path):
@@ -233,8 +299,8 @@ def test_map_round_trip_gain(tmp_path):
 
 
 def test_map_round_trip_of_a_measured_gain(tmp_path):
-    # Of the calibrator the header keeps only the name, and the fit stays out: the
-    # gain read back has the value, the errors and the name.
+    # The fit of the calibrator stays out of the file: the gain read back has
+    # everything else.
     fit = CalibratorFit(
         x0=0.0, y0=0.0, offset=0.0, dilution=1.0, chi2_red=1.0, n_pixels=400
     )
@@ -248,10 +314,7 @@ def test_map_round_trip_of_a_measured_gain(tmp_path):
 
     write_map(_map_result().to("mJy/beam", gain=measured), path)
 
-    expected = AntennaGain(
-        value=0.028, stat_error=3.5e-4, source=Calibrator(name="3C84")
-    )
-    assert read_map(path).gain == expected
+    assert read_map(path).gain == measured.model_copy(update={"fit": None})
 
 
 def test_map_round_trip_source_name(tmp_path):
@@ -285,9 +348,11 @@ def test_write_map_header_and_extensions(tmp_path):
     )
 
     with fits.open(path) as hdul:
-        assert [hdu.name for hdu in hdul] == ["SCI", "HITS", "WEIGHTS", "CONFIG"]
-        assert hdul["SCI"].header["NITER"] == 17
-        assert hdul["SCI"].header["SOLVER"] == "minres"
+        names = [hdu.name for hdu in hdul]
+        assert names == ["SCI", "HITS", "WEIGHTS", "MAPMAKING", "CONFIG"]
+        assert hdul["MAPMAKING"].header["NITER"] == 17
+        assert hdul["MAPMAKING"].header["SOLVER"] == "minres"
+        assert not {"NITER", "RESID", "CONVERGD", "SOLVER"} & set(hdul["SCI"].header)
         assert hdul["SCI"].header["BUNIT"] == "K"
         assert hdul["HITS"].header["BUNIT"] == "count"
         assert all(hdu.header["OBJECT"] == "3C84" for hdu in hdul[:3])
@@ -295,13 +360,50 @@ def test_write_map_header_and_extensions(tmp_path):
         assert list(hdul["CONFIG"].data["LINE"]) == ["name: run", "note: per\\xf2"]
 
 
-def test_read_map_without_solver_is_cg(tmp_path):
-    # A file written before SOLVER existed was made with the CG, the only solver then.
+def test_write_map_mapmaking_extension(tmp_path):
+    # The keywords of the solver come first, then those of the run, in their order.
     path = tmp_path / "map.fits"
-    write_map(_map_result(), path)
-    fits.delval(path, "SOLVER", ext=0)
 
-    assert read_map(path).solver == "cg"
+    write_map(
+        _map_result(),
+        path,
+        mapmaking={"NPERSEG": (128, "Samples per noise block"), "GLSTOL": 1e-3},
+    )
+
+    header = fits.getheader(path, "MAPMAKING")
+    keys = [key for key in header if key not in ("XTENSION", "BITPIX", "NAXIS")]
+    assert keys[-6:] == ["NITER", "RESID", "CONVERGD", "SOLVER", "NPERSEG", "GLSTOL"]
+    assert header["NPERSEG"] == 128
+    assert header.comments["NPERSEG"] == "Samples per noise block"
+
+
+def test_write_map_calibration_extension(tmp_path):
+    # The keywords of the calibration go in CALIB, which a map without them does not
+    # have.
+    path, none = tmp_path / "map.fits", tmp_path / "none.fits"
+    calibration = {"TATM": (267.0, "[K] Atmosphere temperature"), "TAU1": 0.12}
+
+    write_map(_map_result(), path, calibration=calibration)
+    write_map(_map_result(), none)
+
+    with fits.open(path) as hdul:
+        assert hdul["CALIB"].data is None
+        assert hdul["CALIB"].header["TATM"] == 267.0
+        assert hdul["CALIB"].header["TAU1"] == 0.12
+        assert "TATM" not in hdul["SCI"].header
+    with fits.open(none) as hdul:
+        assert "CALIB" not in hdul
+
+
+def test_read_map_without_mapmaking_raises(tmp_path):
+    # A map written before the MAPMAKING extension existed is not read.
+    path, old = tmp_path / "map.fits", tmp_path / "old.fits"
+    write_map(_map_result(), path)
+    with fits.open(path) as hdul:
+        fits.HDUList([hdu for hdu in hdul if hdu.name != "MAPMAKING"]).writeto(old)
+
+    with pytest.raises(ValueError, match="not a tolomeo map"):
+        read_map(old)
 
 
 def test_write_map_does_not_overwrite(tmp_path):
@@ -379,14 +481,15 @@ def test_write_map_extra_header_replaces_mjd(tmp_path):
 
 
 def test_map_round_trip_gain_mjd(tmp_path):
-    # The date of the calibrator is written as GAINMJD and read back with the gain.
+    # The date of the calibrator is written as MJD of GAIN and read back with the
+    # gain.
     gain = AntennaGain(value=0.028, source=Calibrator(name="MARS"), mjd=60765.9201)
     result = _map_result().to("mJy/beam", gain=gain)
     path = tmp_path / "map.fits"
 
     write_map(result, path)
 
-    assert fits.getheader(path, 0)["GAINMJD"] == 60765.9201
+    assert fits.getheader(path, "GAIN")["MJD"] == 60765.9201
     assert read_map(path).gain == gain
 
 
@@ -413,8 +516,8 @@ def test_write_map_without_mean_elevation(tmp_path):
 
 
 def test_map_round_trip_gain_elevation(tmp_path):
-    # The elevation of the calibrator is written as GAINEL, apart from MEANEL, the
-    # elevation of the map itself, and both are read back where they belong.
+    # The elevation of the calibrator is written as MEANEL of GAIN, apart from MEANEL
+    # of the map itself, and both are read back where they belong.
     gain = AntennaGain(
         value=0.028,
         source=Calibrator(name="MARS"),
@@ -426,9 +529,8 @@ def test_map_round_trip_gain_elevation(tmp_path):
 
     write_map(result, path)
 
-    header = fits.getheader(path, 0)
-    assert header["GAINEL"] == 35.0
-    assert header["MEANEL"] == 60.0
+    assert fits.getheader(path, "GAIN")["MEANEL"] == 35.0
+    assert fits.getheader(path, 0)["MEANEL"] == 60.0
     read = read_map(path)
     assert read.gain == gain
     assert read.mean_elevation == 60.0
@@ -487,9 +589,9 @@ def test_map_with_a_band_writes_its_center(tmp_path):
 
 
 def test_map_round_trip_gain_beam(tmp_path):
-    # The beam of the gain is written as BMAJ, BMIN and BPA, in degrees as in AIPS and
-    # CASA, with HALOAMP and HALOFWHM for its halo, and read back; the frequency of
-    # the gain is not written: the map has its own.
+    # The beam of the gain is written in the header of the map as BMAJ, BMIN and BPA,
+    # in degrees as in AIPS and CASA, with HALOAMP and HALOFWHM for its halo, not in
+    # GAIN, and read back.
     beam = Beam(
         fwhm_major=22.6, fwhm_minor=17.4, angle=30.0, halo_height=0.15, halo_fwhm=55.0
     )
@@ -506,11 +608,10 @@ def test_map_round_trip_gain_beam(tmp_path):
     assert header["BPA"] == pytest.approx(-60.0)
     assert header["HALOAMP"] == 0.15
     assert header["HALOFWHM"] == pytest.approx(55.0 / 3600, rel=1e-12)
-    assert "GAINBEAM" not in header
-    assert "GAINFREQ" not in header
+    assert not {"BMAJ", "BMIN", "BPA"} & set(fits.getheader(path, "GAIN"))
     read = read_map(path).gain
     assert read.model_copy(update={"beam": None}) == gain.model_copy(
-        update={"frequency": None, "beam": None}
+        update={"beam": None}
     )
     assert read.beam.model_dump() == pytest.approx(beam.model_dump(), rel=1e-12)
 

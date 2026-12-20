@@ -13,11 +13,14 @@ from tolomeo.io import read_gain
 MJD = 60600.9
 GAIN = 0.03  # K/Jy
 # the keywords of a map of `tolomeo map` with a calibration section
-CALIBRATED = {"CALIB": True, "TATM": 267.0, "TAUATM": 0.16, "OPACORR": True}
+# the CALIB extension of a map of `tolomeo map` calibrated on the skydips
+CALIBRATED = {"TATM": 267.0, "TAUATM": 0.16, "OPACORR": True}
 
 
-def _calibrator_fits(path, amplitude, diameter, mjd=MJD, header=None):
-    return write_calibrator_map(path, amplitude, diameter, mjd=mjd, header=header)
+def _calibrator_fits(path, amplitude, diameter, mjd=MJD, calibration=None):
+    return write_calibrator_map(
+        path, amplitude, diameter, mjd=mjd, calibration=calibration
+    )
 
 
 def test_run_gain_of_a_planet_with_the_mjd_of_the_map(tmp_path):
@@ -160,11 +163,11 @@ def test_run_gain_of_a_source_of_known_flux_takes_the_mjd_of_the_map(tmp_path):
 # -----------------------------------------------------------------------------
 
 
-def _uranus(tmp_path, header=None, **kwargs):
+def _uranus(tmp_path, calibration=None, **kwargs):
     """The configuration of a synthetic map of Uranus, with the given fields."""
     flux, diameter, _ = planet_flux("uranus", MJD)
     path = _calibrator_fits(
-        tmp_path / "uranus.fits", GAIN * flux, diameter, header=header
+        tmp_path / "uranus.fits", GAIN * flux, diameter, calibration=calibration
     )
     return GainConfig(map=path, source={"body": "uranus"}, **kwargs)
 
@@ -202,7 +205,7 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
 def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
     # A map of `tolomeo map` with the skydips: its calibration goes with the gain.
     output = tmp_path / "gain.yaml"
-    config = _uranus(tmp_path, header=CALIBRATED, output={"gain": output})
+    config = _uranus(tmp_path, calibration=CALIBRATED, output={"gain": output})
 
     GainPipeline(config).run()
 
@@ -214,15 +217,20 @@ def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
     }
 
 
-def test_run_gain_opacity_of_the_scan_in_the_provenance(tmp_path):
-    # The opacity of the correction of the map, TAUSCAN, goes with its calibration.
+@pytest.mark.parametrize(
+    "taus, expected",
+    [({"TAU1": 0.12}, 0.12), ({"TAU1": 0.12, "TAU2": 0.15}, [0.12, 0.15])],
+    ids=["one_scan", "two_scans"],
+)
+def test_run_gain_opacity_of_the_scans_in_the_provenance(tmp_path, taus, expected):
+    # The opacities of the correction of the map, TAU1, TAU2, ..., go with its
+    # calibration as `tau_scan` in the YAML file of a map: a value for one scan.
     output = tmp_path / "gain.yaml"
-    header = CALIBRATED | {"TAUSCAN": 0.12}
-    config = _uranus(tmp_path, header=header, output={"gain": output})
+    config = _uranus(tmp_path, calibration=CALIBRATED | taus, output={"gain": output})
 
     GainPipeline(config).run()
 
-    assert _provenance(output)["calibration"]["tau_scan"] == 0.12
+    assert _provenance(output)["calibration"]["tau_scan"] == expected
 
 
 def test_run_gain_without_the_calibration_of_the_map(tmp_path):

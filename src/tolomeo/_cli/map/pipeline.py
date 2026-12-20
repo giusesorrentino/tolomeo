@@ -3,7 +3,6 @@ import time
 
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 
 from ..._lib.messages import _warn
 from ...calibration import antenna_temperature, skydip_responsivity
@@ -61,8 +60,10 @@ class MapPipeline:
         scan = self._calibrate(scan)
         scan = self._patch(scan)
         inv_noise = self._estimate_noise(scan)
+        header = self._header(self.config.scan)
+        calibration = self._calibration_keywords(self.config.scan)
         # after the noise estimate: NPERSEG is the value used, also when it is automatic
-        header = self._header(self.config.scan, inv_noise)
+        mapmaking = self._mapmaking_keywords(self.config.scan, inv_noise)
         result = self._make_map(scan, self.config.geometry, inv_noise)
 
         unit = self.config.output.unit
@@ -70,69 +71,115 @@ class MapPipeline:
         if unit is not None:
             result = result.to(unit, gain=gain)
 
-        self._save(result, header)
+        self._save(result, header, calibration, mapmaking)
 
         return result
 
-    def _header(self, scan: Scan, inv_noise: InverseNoise) -> dict:
+    def _header(self, scan: Scan) -> dict:
         """
-        FITS keywords of the run, from ``scan``, ``inv_noise`` and the config.
+        FITS keywords of the image HDUs of the map, from ``scan`` and the config.
 
         ``TELESCOP`` and ``INSTRUME`` (``scan.telescope`` and ``scan.instrument``, if
-        not None), ``NDET``, ``CALIB`` and, with a calibration, ``TATM``, ``TAUATM``,
-        ``OPACORR`` and, with the correction of the opacity, ``TAUSCAN`` (the opacity it
-        used), ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
-        then ``NPERSEG`` (from ``inv_noise``, so it is the value used also when
-        ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and ``MINHITS``. The
-        keywords of ``config.output.header`` come last, so they replace these if they
-        have the same name. ``MJD-OBS`` and ``DATE-OBS`` are written by ``write_map``
-        from ``MapResult.mjd``.
+        not None), then the keywords of ``config.output.header``, which replace these
+        if they have the same name. ``MJD-OBS`` and ``DATE-OBS`` are written by
+        ``write_map`` from ``MapResult.mjd``. The calibration and the run have their
+        own extensions (:meth:`_calibration_keywords`, :meth:`_mapmaking_keywords`).
         """
-        config = self.config
-
         header = {}
         if scan.telescope is not None:
             header["TELESCOP"] = (scan.telescope, "Telescope")
         if scan.instrument is not None:
             header["INSTRUME"] = (scan.instrument, "Instrument")
 
-        header |= {
-            "NDET": (scan.tod.n_det, "Detectors read from the beammap"),
-            "CALIB": (config.calibration is not None, "Skydip calibration applied"),
+        header.update(self.config.output.header)
+        return header
+
+    def _calibration_keywords(self, scan: Scan) -> dict | None:
+        """
+        FITS keywords of the ``"CALIB"`` extension, from ``config.calibration``.
+
+        ``TATM`` and ``TAUATM`` (temperature in K and zenith opacity of the
+        atmosphere of the skydips), ``OPACORR`` (whether the TOD were divided by the
+        transmission of the atmosphere) and, with that correction, ``TAU1``,
+        ``TAU2``, ...: the zenith opacity of the correction of each scan
+        (``config.calibration.tau_correction``), in the order of ``scan.tods``, the
+        same for all when one value is given.
+
+        Parameters
+        ----------
+        scan : :class:`~tolomeo.tod.Scan`
+            The scan read, for the number of scans: one per chunk of its TOD,
+            ``len(scan.tod.chunks) - 1``.
+
+        Returns
+        -------
+        dict or None
+            ``{name: (value, comment)}``; None without a ``calibration`` section.
+        """
+        calibration = self.config.calibration
+        if calibration is None:
+            return None
+
+        keywords = {
+            "TATM": (calibration.T_atm, "[K] Atmosphere temperature"),
+            "TAUATM": (calibration.tau_atm, "Zenith opacity of skydips"),
+            "OPACORR": (calibration.correct_opacity, "Divided by the transmission"),
         }
-        if config.calibration is not None:
-            header["TATM"] = (config.calibration.T_atm, "[K] Atmosphere temperature")
-            header["TAUATM"] = (config.calibration.tau_atm, "Zenith opacity of skydips")
-            header["OPACORR"] = (
-                config.calibration.correct_opacity,
-                "Divided by the transmission",
-            )
-            if config.calibration.correct_opacity:
-                tau_correction = config.calibration.tau_correction
-                comment = (
-                    "Mean zenith" if isinstance(tau_correction, list) else "Zenith"
-                )
-                header["TAUSCAN"] = (
-                    np.mean(tau_correction),
-                    comment + " opacity of the transmission",
-                )
+        if calibration.correct_opacity:
+            # one opacity per scan: the one given for all of them, or one each
+            n_scans = len(scan.tod.chunks) - 1
+            tau = calibration.tau_correction
+            taus = tau if isinstance(tau, list) else [tau] * n_scans
+            for n, value in enumerate(taus, start=1):
+                comment = f"Zenith opacity of the correction, scan {n}"
+                keywords[f"TAU{n}"] = (value, comment)
+        return keywords
 
-        header["PATCH"] = (config.patch is not None, "Holes of the TOD filled")
+    def _mapmaking_keywords(self, scan: Scan, inv_noise: InverseNoise) -> dict:
+        """
+        FITS keywords of the run, in the ``"MAPMAKING"`` extension of the map.
+
+        ``write_map`` writes those of the solver first (``NITER``, ``RESID``,
+        ``CONVERGD``, ``SOLVER``); these follow: ``NDET`` (detectors read),
+        ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
+        ``NPERSEG`` (from ``inv_noise``: the value used, also when
+        ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and, if set,
+        ``MINHITS``.
+
+        Parameters
+        ----------
+        scan : :class:`~tolomeo.tod.Scan`
+            The scan read, for the number of detectors.
+        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
+            The noise model of the map, for its ``nperseg``.
+
+        Returns
+        -------
+        dict
+            ``{name: (value, comment)}``.
+        """
+        config = self.config
+
+        keywords = {
+            "NDET": (scan.tod.n_det, "Detectors read from the beammap"),
+            "PATCH": (config.patch is not None, "Holes of the TOD filled"),
+        }
         if config.patch is not None:
-            header["PATCHMOD"] = (config.patch.mode, "How the holes are filled")
-            header["PATCHWHR"] = (config.patch.where, "Holes filled: gap, flag, both")
+            keywords["PATCHMOD"] = (config.patch.mode, "How the holes are filled")
+            keywords["PATCHWHR"] = (config.patch.where, "Holes filled: gap, flag, both")
 
-        header["NPERSEG"] = (inv_noise.nperseg, "Samples per noise block")
-        header["GLSTOL"] = (config.mapmaking.tol, "Tolerance of the solver")
-        header["MAXITER"] = (
+        keywords["NPERSEG"] = (inv_noise.nperseg, "Samples per noise block")
+        keywords["GLSTOL"] = (config.mapmaking.tol, "Tolerance of the solver")
+        keywords["MAXITER"] = (
             config.mapmaking.maxiter,
             "Maximum iterations of the solver",
         )
         if config.mapmaking.min_hits_frac is not None:
-            header["MINHITS"] = (config.mapmaking.min_hits_frac, "Min hits / max hits")
-
-        header.update(config.output.header)
-        return header
+            keywords["MINHITS"] = (
+                config.mapmaking.min_hits_frac,
+                "Min hits / max hits",
+            )
+        return keywords
 
     def _calibrate(self, scan: Scan) -> Scan:
         """
@@ -299,19 +346,29 @@ class MapPipeline:
             workers=self.config.mapmaking.workers,
         )
 
-    def _save(self, result: MapResult, header: dict) -> None:
+    def _save(
+        self,
+        result: MapResult,
+        header: dict,
+        calibration: dict | None,
+        mapmaking: dict,
+    ) -> None:
         """
         Write the FITS map and, if asked, the image.
 
         1. Create the folder of ``config.output.path`` if it does not exist
            (``mkdir(parents=True, exist_ok=True)``).
-        2. ``write_map(result, path, extra_header=header, config=config.yaml_text,
-           location=location, if_exists=config.output.if_exists)``, with ``header``
-           from ``_header``, ``path`` from :func:`~tolomeo.io.output_path`, so that the
-           log names the file written (free, ``write_map`` keeps it), and ``location``
-           the :class:`~astropy.coordinates.EarthLocation` of ``config.location``, or
-           None without it: ``write_map`` then writes no ``OBSGEO-X/Y/Z`` and warns for
-           an ``"azel"`` map.
+        2. :func:`~tolomeo.io.write_map` of ``result`` to ``path``, with
+           ``extra_header=header``, ``calibration=calibration``,
+           ``mapmaking=mapmaking``, ``config=config.yaml_text``,
+           ``location=location`` and ``if_exists=config.output.if_exists``. The three
+           dictionaries come from :meth:`_header`, :meth:`_calibration_keywords` and
+           :meth:`_mapmaking_keywords`; ``path`` from
+           :func:`~tolomeo.io.output_path`, so that the log names the file written
+           (free, ``write_map`` keeps it); ``location`` is the
+           :class:`~astropy.coordinates.EarthLocation` of ``config.location``, or
+           None without it: ``write_map`` then writes no ``OBSGEO-X/Y/Z`` and warns
+           for an ``"azel"`` map.
         3. If ``config.output.plot`` is set: ``plot_map(result)``, ``fig.savefig(...)``
            to the file of :func:`~tolomeo.io.output_path`
            and ``plt.close(fig)`` so the figure does not stay in memory. The command
@@ -334,6 +391,8 @@ class MapPipeline:
             result=result,
             path=map_path,
             extra_header=header,
+            calibration=calibration,
+            mapmaking=mapmaking,
             config=self.config.yaml_text,
             location=location,
             if_exists=out.if_exists,

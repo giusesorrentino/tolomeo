@@ -9,11 +9,11 @@ Go in this order. Each step is cheap and rules out a whole class of causes. Whil
 the user can repeat it. When the cause is found, name the fix; if the output style `Tutor` is active, name it in words
 and let the user write it.
 
-0. **Find out what was run.** The header of the `SCI` extension of the FITS map has `NITER`, `RESID` and `CONVERGD`; a map
-   made with the command line also has `NPERSEG`, `GLSTOL` and `MAXITER`, and the YAML of the run, line by line, in the
-   `CONFIG` extension. Check: raw or cleaned TOD, the filtering steps and the mask, the filters of the inverse spectra,
-   the geometry (centre, pixel size, projection, frame), the solver tolerance and the iteration limit. A diagnosis for
-   the wrong configuration wastes time.
+0. **Find out what was run.** The `MAPMAKING` extension of the FITS map has `NITER`, `RESID` and `CONVERGD`; a map made
+   with the command line also has `NPERSEG`, `GLSTOL` and `MAXITER` there, and the YAML of the run, line by line, in the
+   `CONFIG` extension (`fitsheader -e MAPMAKING map.fits`). Check: raw or cleaned TOD, the filtering steps and the mask,
+   the filters of the inverse spectra, the geometry (centre, pixel size, projection, frame), the solver tolerance and
+   the iteration limit. A diagnosis for the wrong configuration wastes time.
 1. **Pointing.**
    - Units: radians versus degrees, arcsec versus degrees. Inside the package angles are radians and `pixel_size` is arcsec.
    - Fraction of samples outside the map: `gls_map` logs it (`[POINTING] ... fall outside the map`). A large fraction is

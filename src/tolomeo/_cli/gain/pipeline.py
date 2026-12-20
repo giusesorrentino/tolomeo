@@ -42,9 +42,10 @@ class GainPipeline:
 
         With ``output.gain`` the gain, with its source and its fit, is also written with
         :func:`~tolomeo.io.write_gain`, with its provenance: the map and, if the map was
-        calibrated on the skydips by ``tolomeo map`` (``CALIB`` in its header), its
+        calibrated on the skydips by ``tolomeo map`` (its ``"CALIB"`` extension), its
         calibration (``T_atm``, ``tau_atm``, ``correct_opacity`` and, with the
-        correction of the opacity, ``tau_scan``). With ``output.if_exists`` ``"error"``
+        correction of the opacity, ``tau_scan``, from the ``TAUn`` of the scans). With
+        ``output.if_exists`` ``"error"``
         an existing file stops the run before the map is read.
 
         Returns
@@ -115,17 +116,25 @@ class GainPipeline:
                 gain = gain.model_copy(update={"source": named})
 
         if config.output.gain is not None:
-            map_header = fits.getheader(config.map)
             provenance = {"map": str(config.map)}
-            if map_header.get("CALIB"):
-                calibration = {
-                    "T_atm": map_header.get("TATM"),
-                    "tau_atm": map_header.get("TAUATM"),
-                    "correct_opacity": map_header.get("OPACORR"),
-                }
-                if "TAUSCAN" in map_header:
-                    calibration["tau_scan"] = map_header["TAUSCAN"]
-                provenance["calibration"] = calibration
+            with fits.open(config.map) as hdul:
+                if "CALIB" in hdul:
+                    header = hdul["CALIB"].header
+                    calibration = {
+                        "T_atm": header.get("TATM"),
+                        "tau_atm": header.get("TAUATM"),
+                        "correct_opacity": header.get("OPACORR"),
+                    }
+                    # one opacity per scan, TAU1, TAU2, ...: a value with one scan, as
+                    # `tau_scan` in the YAML file of the map
+                    taus = [
+                        value
+                        for key, value in header.items()
+                        if key.startswith("TAU") and key[3:].isdigit()
+                    ]
+                    if taus:
+                        calibration["tau_scan"] = taus[0] if len(taus) == 1 else taus
+                    provenance["calibration"] = calibration
             try:
                 provenance["tolomeo"] = version("tolomeo")
             except PackageNotFoundError:
