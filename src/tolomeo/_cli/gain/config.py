@@ -16,8 +16,10 @@ Only ``map`` and ``source`` are required. Example::
       # spectral_index: -0.7         # optional, with a passband: `flux` is the one at
                                      #   its center, averaged over it with this index
     frequency: 89.39 GHz             # default: the center of the band of MISTRAL
-    # frequency:                     # or a passband, averaged over
-    #   path: mistral_bandpass.dat   #   two columns: GHz and efficiency
+    # frequency: band.dat            # or a passband, averaged over: its file, two
+                                     #   columns, GHz and efficiency (.dat, .txt)
+    # frequency:                     # or the mapping, with its throughput
+    #   path: band.dat
     #   throughput_exponent: -2      #   optional, default -2
     mjd: 60765.92                    # optional: default, MJD-OBS of the map
     fit:
@@ -41,7 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..._lib.units import Arcsec, Jansky, Kelvin
 from ..._typing import IfExists, SolarSystemBody
-from .._yaml import Frequency, _required, _resolve
+from .._yaml import Frequency, _load_frequency, _required, _resolve
 
 
 class SourceConfig(BaseModel):
@@ -230,7 +232,9 @@ class GainConfig(BaseModel):
         number is in GHz; ``"90 GHz"`` or an :class:`~astropy.units.Quantity` is
         converted to GHz. A mapping with ``path`` and ``throughput_exponent`` is a
         passband: the flux density of the calibrator is averaged over it, and the
-        gain keeps it. Defaults to ``89.39``, the center of the band of MISTRAL.
+        gain keeps it; the path alone, a string that ends with ``.dat`` or ``.txt``,
+        is the same with ``throughput_exponent`` -2. Defaults to ``89.39``, the
+        center of the band of MISTRAL.
     mjd : float, optional
         Modified Julian date of the observation, for the ephemeris of a planet.
         Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its
@@ -256,7 +260,8 @@ class GainConfig(BaseModel):
         """
         Read the YAML file of ``tolomeo gain``.
 
-        A relative path in the file (``map``, ``output.gain`` and ``frequency.path``)
+        A relative path in the file (``map``, ``output.gain`` and the passband of
+        ``frequency``)
         is resolved from the folder of the YAML file, not from the directory where
         ``tolomeo`` is launched,
         as in :meth:`MapConfig.from_yaml`. An unknown key is an error, at every level,
@@ -299,9 +304,7 @@ class GainConfig(BaseModel):
             if raw_output.get("gain"):
                 raw_output["gain"] = _resolve(raw_output["gain"], YAML_FOLDER)
 
-        # a passband without `path` is left to pydantic, which says that it is missing
-        if isinstance(raw.get("frequency"), dict) and raw["frequency"].get("path"):
-            raw_frequency = raw["frequency"]
-            raw_frequency["path"] = _resolve(raw_frequency["path"], YAML_FOLDER)
+        if "frequency" in raw:
+            raw["frequency"] = _load_frequency(raw["frequency"], YAML_FOLDER)
 
         return cls(**raw)

@@ -533,6 +533,19 @@ def test_from_yaml_band_relative_to_the_yaml_file(tmp_path, monkeypatch):
     assert band.throughput_exponent == 0.0
 
 
+def test_from_yaml_band_by_its_file_alone(tmp_path):
+    # `frequency: bands/band.dat`, without the mapping: the same band, with the
+    # throughput of a single-mode detector.
+    band_path = _band_file(tmp_path / "bands" / "band.dat")
+    text = MAP_YAML + "frequency: bands/band.dat\n"
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.frequency == BandpassConfig(path=band_path.resolve())
+    assert isinstance(config.scan.tod.frequency, Passband)
+    assert config.scan.tod.frequency.throughput_exponent == -2.0
+
+
 @pytest.mark.parametrize(
     "lines",
     [

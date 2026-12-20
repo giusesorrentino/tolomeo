@@ -211,6 +211,16 @@ def test_gain_from_yaml_band_relative_to_the_yaml_file(tmp_path):
     assert config.frequency.throughput_exponent == -2.0
 
 
+def test_gain_from_yaml_band_by_its_file_alone(tmp_path):
+    text = _GAIN_YAML + "frequency: bands/mistral.dat\n"
+
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+    assert config.frequency == BandpassConfig(
+        path=(tmp_path / "bands" / "mistral.dat").resolve()
+    )
+
+
 def test_gain_from_yaml_band_without_path_raises(tmp_path):
     text = _GAIN_YAML + "frequency:\n  throughput_exponent: 0\n"
 

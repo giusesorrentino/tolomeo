@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo._cli._yaml import BandpassConfig, _load_gain
+from tolomeo._cli._yaml import BandpassConfig, _load_frequency, _load_gain
 from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.instrument import Bandpass
 from tolomeo.io import write_gain
@@ -63,3 +63,35 @@ def test_load_gain_leaves_the_other_values(value):
 def test_load_gain_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         _load_gain("missing.yml", tmp_path)
+
+
+@pytest.mark.parametrize("name", ["band.dat", "band.txt"])
+def test_load_frequency_file_alone_is_a_passband(tmp_path, name):
+    # The path of the file of a band becomes the mapping, with the path resolved.
+    assert _load_frequency(f"bands/{name}", tmp_path) == {
+        "path": (tmp_path / "bands" / name).resolve()
+    }
+
+
+def test_load_frequency_resolves_the_path_of_the_mapping(tmp_path):
+    # In a new mapping, which keeps the throughput: the one of the YAML file is left as
+    # it is, since the same parsed file can be used again.
+    raw = {"path": "band.dat", "throughput_exponent": 0}
+
+    loaded = _load_frequency(raw, tmp_path)
+
+    assert loaded == {
+        "path": (tmp_path / "band.dat").resolve(),
+        "throughput_exponent": 0,
+    }
+    assert raw == {"path": "band.dat", "throughput_exponent": 0}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [89.39, "90 GHz", None, {"throughput_exponent": 0}, "gain.yaml"],
+    ids=["number", "unit", "none", "without_path", "not_a_band"],
+)
+def test_load_frequency_leaves_the_other_values(value):
+    # They are left to the validation of the field, which says what is wrong.
+    assert _load_frequency(value, Path("/nowhere")) == value

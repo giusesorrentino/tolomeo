@@ -36,8 +36,10 @@ Example::
                                      #   (FREQ), for the brightness and CMB
                                      #   temperatures; default: not known, the one of
                                      #   calibration.gain when the map is converted
-    # frequency:                     # or a passband
-    #   path: mistral_bandpass.dat   #   two columns: GHz and efficiency
+    # frequency: band.dat            # or a passband: its file, two columns, GHz and
+                                     #   efficiency (.dat, .txt)
+    # frequency:                     # or the mapping, with its throughput
+    #   path: band.dat
     #   throughput_exponent: -2      #   optional, default -2
 
     geometry:                        # MapGeometry
@@ -172,6 +174,7 @@ from .._yaml import (
     BandpassConfig,
     Frequency,
     _check_keys,
+    _load_frequency,
     _load_gain,
     _required,
     _resolve,
@@ -753,10 +756,8 @@ class MapConfig(BaseModel):
                 "`height`."
             )
 
-        # a passband without `path` is left to pydantic, which says that it is missing
-        if isinstance(raw.get("frequency"), dict) and raw["frequency"].get("path"):
-            raw_frequency = raw["frequency"]
-            raw_frequency["path"] = _resolve(raw_frequency["path"], folder)
+        if "frequency" in raw:
+            raw["frequency"] = _load_frequency(raw["frequency"], folder)
 
         # the value of the YAML as the field takes it: a float, a BandpassConfig or None
         frequency = TypeAdapter(Frequency | None).validate_python(raw.get("frequency"))

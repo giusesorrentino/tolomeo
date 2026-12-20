@@ -49,14 +49,19 @@ class BandpassConfig(BaseModel):
     A passband in a YAML file: the file of the band and its throughput.
 
     The key ``frequency`` of ``tolomeo gain`` and ``tolomeo map`` takes a number, a
-    single frequency, or this mapping::
+    single frequency; the path of the file of a passband, a string that ends with
+    ``.dat`` or ``.txt`` (``_BANDPASS_SUFFIXES``)::
+
+        frequency: mistral_bandpass.dat  # two columns: GHz and efficiency
+
+    or this mapping, which also gives the throughput::
 
         frequency:
-          path: mistral_bandpass.dat     # two columns: GHz and efficiency
+          path: mistral_bandpass.dat
           throughput_exponent: -2        # optional
 
-    A relative ``path`` is resolved from the folder of the YAML file by the
-    ``from_yaml`` of the configuration, as the other paths.
+    :func:`_load_frequency` turns the path alone into the mapping and resolves a
+    relative ``path`` from the folder of the YAML file, as the other paths.
 
     Attributes
     ----------
@@ -135,4 +140,41 @@ def _load_gain(value: Any, folder: Path) -> Any:
     """
     if isinstance(value, str) and value.endswith((".yaml", ".yml")):
         return read_gain(_resolve(value, folder))
+    return value
+
+
+# the suffixes of the file of a passband that the key `frequency` takes alone, without
+# the mapping: text files of two columns, as read_bandpass reads them
+_BANDPASS_SUFFIXES = (".dat", ".txt")
+
+
+def _load_frequency(value: Any, folder: Path) -> Any:
+    """
+    The key ``frequency`` of a YAML file, with the path of its passband resolved.
+
+    A string that ends with one of ``_BANDPASS_SUFFIXES`` is the file of a passband:
+    it becomes the mapping ``{"path": value}`` of :class:`BandpassConfig`. The
+    ``path`` of a mapping, written so or made from the string, is resolved from
+    ``folder`` (:func:`_resolve`), in a new mapping. Anything else (a number, a string
+    with a unit as ``"90 GHz"``, a mapping without ``path``, None) is returned as it
+    is, for the validation of the field (:data:`Frequency`), which says what is wrong.
+
+    Parameters
+    ----------
+    value : Any
+        The value of ``frequency`` in the YAML file of ``tolomeo map`` or of
+        ``tolomeo gain``.
+    folder : :class:`~pathlib.Path`
+        Folder of the YAML file, which a relative path is resolved from.
+
+    Returns
+    -------
+    Any
+        The mapping of the passband with its ``path`` resolved, or ``value`` as it
+        is.
+    """
+    if isinstance(value, str) and value.endswith(_BANDPASS_SUFFIXES):
+        value = {"path": value}
+    if isinstance(value, dict) and value.get("path"):
+        return {**value, "path": _resolve(value["path"], folder)}
     return value
