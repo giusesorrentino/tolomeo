@@ -55,8 +55,9 @@ class _BrightnessModel(NamedTuple):
         Index of the distance from the Sun: 1/2 for a body heated by the Sun, 0 for
         one whose emission comes from inside.
     nu_min, nu_max : float
-        Frequencies, in GHz, between which the model holds. Defaults to 90 and 217:
-        the bands of Planck HFI of the fit, extrapolated down to 90 GHz.
+        Frequencies, in GHz, between which the model holds. Defaults to 70 and 217:
+        the bands of Planck HFI of the fit (100 to 217 GHz), extrapolated down to 70
+        GHz, below the band of MISTRAL (80 to 98 GHz at half power).
     """
 
     t0: float
@@ -66,7 +67,7 @@ class _BrightnessModel(NamedTuple):
     sigma_alpha: float
     r_ref: float
     beta: float
-    nu_min: float = 90.0
+    nu_min: float = 70.0
     nu_max: float = 217.0
 
 
@@ -159,7 +160,7 @@ def _planck(frequency: float, temperature: float) -> float:
 def brightness_temperature(
     body: SolarSystemBody,
     sun_distance: float,
-    frequency: float | str | u.Quantity = 90.0,
+    frequency: float | str | u.Quantity = 89.39,
 ) -> float:
     r"""
     Brightness temperature of a planet.
@@ -177,7 +178,8 @@ def brightness_temperature(
     Jupiter, Uranus and Neptune comes from their deep atmosphere, so
     :math:`\beta = 0`: their temperatures are those of Planck (Planck Collaboration
     LII 2017) at 100, 143 and 217 GHz, made absolute band by band and fitted with a
-    power law. The models of Mars and of the giants hold between 90 and 217 GHz. At
+    power law. The models of Mars and of the giants hold between 70 and 217 GHz,
+    extrapolated below 100 GHz. At
     90 GHz Jupiter, Uranus and Neptune are 173.1, 124.5 and 120.4 K, with errors of
     0.5%, 1.0% and 1.3% (see :func:`_brightness_error`). The emission of Venus also
     comes from its atmosphere, :math:`\beta = 0`: its temperatures are those of CLASS
@@ -197,7 +199,8 @@ def brightness_temperature(
     sun_distance : float
         Distance of the planet from the Sun, in au.
     frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``90``.
+        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
+        of MISTRAL.
 
     Returns
     -------
@@ -289,7 +292,7 @@ def planet_flux(
     body: SolarSystemBody,
     mjd: float,
     *,
-    frequency: float | str | u.Quantity = 90.0,
+    frequency: float | str | u.Quantity = 89.39,
     t_b: float | None = None,
     location: EarthLocation | None = None,
     ephemeris: EphemeridesType = "builtin",
@@ -317,7 +320,8 @@ def planet_flux(
     mjd : float
         Time of the observation, MJD (UTC): the mean time of the samples of the map.
     frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``90``.
+        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
+        of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
         (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
@@ -361,7 +365,7 @@ def planet_gain(
     body: SolarSystemBody,
     mjd: float,
     *,
-    frequency: float | str | u.Quantity = 90.0,
+    frequency: float | str | u.Quantity = 89.39,
     t_b: float | None = None,
     t_b_error: float | None = None,
     location: EarthLocation | None = None,
@@ -399,7 +403,8 @@ def planet_gain(
     mjd : float
         Time of the map, MJD (UTC): the mean time of its samples.
     frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``90``.
+        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
+        of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
         (with nothing of the CMB subtracted) and thermodynamic (that of the Planck

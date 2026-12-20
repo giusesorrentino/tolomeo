@@ -368,7 +368,7 @@ def test_gain_config_options_not_given_take_the_defaults(tmp_path):
     assert config.source.body is None
     assert config.fit == FitConfig()
     assert config.output == GainOutputConfig()  # no file of the gain
-    assert config.frequency == 90.0
+    assert config.frequency == 89.39
     assert config.mjd is None
 
 

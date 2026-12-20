@@ -13,7 +13,7 @@ Only ``map`` and ``source`` are required. Example::
       # flux_error: 0.05 Jy          # optional: error of `flux`
       # diameter: 6 arcsec           # optional: an extended source, a uniform disc
       # name: 3C84                   # optional: the calibrator in the file of the gain
-    frequency: 90 GHz                # default
+    frequency: 89.39 GHz             # default: the centre of the band of MISTRAL
     mjd: 60765.92                    # optional: default, MJD-OBS of the map
     fit:
       fwhm: 20 arcsec                # starting point of the beam (default 12)
@@ -205,9 +205,10 @@ class GainConfig(BaseModel):
         The calibrator.
     frequency : float
         Frequency of the observation, for the brightness temperature and the flux
-        density of a planet: between 90 and 217 GHz (see
-        :func:`~tolomeo.calibration.brightness_temperature`), or any with ``t_b``. A number is in GHz; ``"90 GHz"`` or an
-        :class:`~astropy.units.Quantity` is converted to GHz. Defaults to ``90``.
+        density of a planet: in the range of the model of the planet (see
+        :func:`~tolomeo.calibration.brightness_temperature`), or any with ``t_b``. A
+        number is in GHz; ``"90 GHz"`` or an :class:`~astropy.units.Quantity` is
+        converted to GHz. Defaults to ``89.39``, the centre of the band of MISTRAL.
     mjd : float, optional
         Modified Julian date of the observation, for the ephemeris of a planet.
         Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its
@@ -223,7 +224,7 @@ class GainConfig(BaseModel):
 
     map: Path
     source: SourceConfig
-    frequency: GHz = Field(default=90.0, gt=0)
+    frequency: GHz = Field(default=89.39, gt=0)
     mjd: float | None = None
     fit: FitConfig = Field(default_factory=FitConfig)
     output: GainOutputConfig = Field(default_factory=GainOutputConfig)

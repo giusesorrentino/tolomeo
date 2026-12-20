@@ -20,7 +20,7 @@ def test_gain_config_defaults():
 
     assert config.map == Path("mars.fits")
     assert config.source.body == "mars"
-    assert config.frequency == 90.0
+    assert config.frequency == 89.39
     assert config.mjd is None
     assert config.fit == FitConfig(fwhm=12.0, radius=None)
     assert config.output == GainOutputConfig(gain=None, if_exists="error")
@@ -145,7 +145,7 @@ def test_gain_from_yaml_minimal(tmp_path):
 
     assert config.map == (tmp_path / "maps" / "mars.fits").resolve()
     assert config.source == SourceConfig(body="mars")
-    assert config.frequency == 90.0
+    assert config.frequency == 89.39
     assert config.output.gain is None
 
 

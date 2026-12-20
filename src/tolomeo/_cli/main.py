@@ -116,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
         "--t-b", dest="t_b", help="Brightness temperature of the planet, in K."
     )
     source.add_argument("--t-b-error", dest="t_b_error", help="Error of --t-b, in K.")
-    source.add_argument("--frequency", help="Frequency, in GHz (default 90).")
+    source.add_argument("--frequency", help="Frequency, in GHz (default 89.39).")
     source.add_argument("--mjd", help="MJD of the observation (default: MJD-OBS).")
     source.add_argument("--fwhm", help="Starting FWHM of the beam, in arcsec.")
     source.add_argument(

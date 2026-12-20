@@ -70,7 +70,7 @@ def test_run_gain_of_a_source_of_known_flux(tmp_path, diameter):
     assert abs(result.value - GAIN) < 4 * result.stat_error
     assert result.source.diameter == (0.0 if diameter is None else diameter)
     assert result.source.flux == flux
-    assert result.frequency == 90.0  # the frequency of the YAML file, by default
+    assert result.frequency == 89.39  # the frequency of the YAML file, by default
     assert result.source.t_b is None  # no planet, no temperature
     assert result.source.name == "SRC"  # the name of the YAML file, not OBJECT
 
@@ -133,7 +133,7 @@ def test_run_gain_writes_the_gain_and_its_provenance(tmp_path):
     assert gain == result
     assert gain.mean_elevation == 45.0  # MEANEL of the map of the calibrator
     # the frequency and the MJD of the map go with the gain
-    assert gain.frequency == 90.0
+    assert gain.frequency == 89.39
     assert gain.mjd == MJD
     # what was used, not what the YAML file says: the flux density, the diameter and
     # the temperature of the ephemeris and of the model
