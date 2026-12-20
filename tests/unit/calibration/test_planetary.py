@@ -11,6 +11,7 @@ from tolomeo.calibration import (
     planet_gain,
 )
 from tolomeo.calibration._planetary import (
+    _BAND_TOLERANCE,
     _BRIGHTNESS,
     _brightness_error,
     _planck,
@@ -373,14 +374,41 @@ def test_planet_flux_over_a_band_averages_the_single_frequencies(t_b):
 
 
 def test_planet_flux_band_out_of_the_model_raises():
-    # The model must hold where the band sees something; with t_b it is not used.
+    # The model must hold where the band has its weight: here 8% of it is below 70
+    # GHz, more than _BAND_TOLERANCE. With t_b the model is not used.
     band = Bandpass(
         frequency=np.array([60.0, 80.0, 100.0]), efficiency=np.array([0.2, 1.0, 0.2])
     )
 
-    with pytest.raises(ValueError, match="holds between"):
+    with pytest.raises(ValueError, match=r"holds between 70 and 217 GHz, but 8\.3e-02"):
         planet_flux("uranus", MJD, frequency=band)
     assert planet_flux("uranus", MJD, frequency=band, t_b=120.0)[0] > 0
+
+
+@pytest.mark.parametrize("throughput_exponent", [-2.0, 0.0])
+def test_planet_flux_band_tails_out_of_the_model_are_left_out(throughput_exponent):
+    # The tails of a measured band below 70 GHz, of a weight under _BAND_TOLERANCE,
+    # are left out: the flux density is the one of the band without them, with the
+    # same throughput.
+    frequency = np.linspace(50.0, 110.0, 301)
+    efficiency = np.exp(-0.5 * ((frequency - 89.4) / 6.0) ** 2)
+    band = Bandpass(
+        frequency=frequency,
+        efficiency=efficiency,
+        throughput_exponent=throughput_exponent,
+    )
+    inside = frequency >= 70.0
+    cut = Bandpass(
+        frequency=frequency[inside],
+        efficiency=efficiency[inside],
+        throughput_exponent=throughput_exponent,
+    )
+    assert 0 < band.average(lambda nu: nu < 70.0) < _BAND_TOLERANCE
+
+    flux, _, _ = planet_flux("uranus", MJD, frequency=band)
+
+    expected, _, _ = planet_flux("uranus", MJD, frequency=cut)
+    assert flux == pytest.approx(expected, rel=1e-12)
 
 
 def test_planet_flux_band_beyond_the_model_where_it_sees_nothing():

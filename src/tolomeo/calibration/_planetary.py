@@ -32,6 +32,14 @@ __all__ = [
 # one jansky, in W m-2 Hz-1
 _JANSKY = 1e-26
 
+# fraction of the weight of a band that may lie out of the range of the model of a
+# planet: planet_flux leaves that part out and averages over the rest. Leaving out a
+# fraction f of the weight moves the average by about f times the relative
+# difference of the flux density there, so by less than about 1e-3: far below the
+# error of any model of a planet (1% for Uranus). The tails of the measured band of
+# MISTRAL, 60 to 70 GHz, hold 3.7e-4 of its weight
+_BAND_TOLERANCE = 1e-3
+
 
 class _BrightnessModel(NamedTuple):
     """
@@ -335,8 +343,12 @@ def planet_flux(
     frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
         Frequency. A number is in GHz. A band gives the flux density averaged over it
         for a compact source (see the formula above), with the brightness temperature
-        of the model at each frequency of the band, or ``t_b`` at all of them.
-        Defaults to ``89.39``, the centre of the band of MISTRAL.
+        of the model at each frequency of the band, or ``t_b`` at all of them. The
+        part of the band out of the range of the model (``nu_min`` to ``nu_max`` of
+        :data:`_BRIGHTNESS`), as the tails of a measured band, is left out if it holds
+        at most ``_BAND_TOLERANCE`` of the weight of the band, and the average is over
+        the rest; with ``t_b`` nothing is left out. Defaults to ``89.39``, the centre
+        of the band of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
         (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
@@ -362,8 +374,9 @@ def planet_flux(
     Raises
     ------
     ValueError
-        If ``t_b`` is None and there is no model for ``body``, or if ``frequency`` (a
-        band, where its efficiency is not zero) is out of the range of its model.
+        If ``t_b`` is None and there is no model for ``body``, if a single
+        ``frequency`` is out of the range of its model, or if more than
+        ``_BAND_TOLERANCE`` of the weight of a band is.
     """
     track = body_ephemeris(body, mjd, location=location, ephemeris=ephemeris)
     sun_distance = float(track.sun_distance)
@@ -382,7 +395,27 @@ def planet_flux(
         return solid_angle * (_planck(nu, t) - _planck(nu, _T_CMB)) / _JANSKY
 
     if isinstance(frequency, Bandpass):
-        flux = frequency.average(spectrum)
+        band = frequency
+        model = _BRIGHTNESS.get(body.lower())
+        if t_b is None and model is not None:
+            low, high = model.nu_min, model.nu_max
+            outside = band.average(lambda nu: (nu < low) | (nu > high))
+            if outside > _BAND_TOLERANCE:
+                raise ValueError(
+                    f"The model of the brightness temperature of {body!r} holds "
+                    f"between {low:g} and {high:g} GHz, but {outside:.1e} of the "
+                    f"weight of the band is out of it (at most {_BAND_TOLERANCE:g} "
+                    "can be left out): pass `t_b`."
+                )
+            if outside > 0:
+                # the tails out of the model, of a negligible weight, are left out
+                inside = (band.frequency >= low) & (band.frequency <= high)
+                band = Bandpass(
+                    frequency=band.frequency[inside],
+                    efficiency=band.efficiency[inside],
+                    throughput_exponent=band.throughput_exponent,
+                )
+        flux = band.average(spectrum)
     else:
         flux = spectrum(np.array([_to_unit(frequency, u.GHz)]))[0]
 
