@@ -6,9 +6,11 @@ import warnings
 from pathlib import Path
 from typing import get_args
 
+from astropy.io import fits
 from yaml import YAMLError
 
 from .._typing import IfExists
+from ..io import header_table
 from .gain import GainConfig, GainPipeline
 from .map import MapConfig, MapPipeline
 
@@ -18,7 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     Run the command ``tolomeo``: read the subcommand and run it.
 
     ``tolomeo map map.yaml`` makes a map, ``tolomeo gain gain.yaml`` measures the
-    antenna gain on a calibrator. The progress messages are shown by default; ``-v``,
+    antenna gain on a calibrator, ``tolomeo header map.fits GAIN`` prints the keywords
+    of an extension of a map. The progress messages are shown by default; ``-v``,
     written after the subcommand, adds the detailed ones and the traceback of an
     error, ``-q`` leaves only the warnings and the errors.
 
@@ -30,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit code of the subcommand (see :func:`_map` and :func:`_gain`). A
+        The exit code of the subcommand (see :func:`_map`, :func:`_gain` and
+        :func:`_header`). A
         command line that cannot be read exits with 2, from ``argparse``.
     """
     args = _parser().parse_args(argv)
@@ -46,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     warnings.showwarning = _show_warning
 
     # the function of each subcommand, by the name that the user wrote
-    commands = {"map": _map, "gain": _gain}
+    commands = {"map": _map, "gain": _gain, "header": _header}
     return commands[args.command](args)
 
 
@@ -54,7 +58,8 @@ def _parser() -> argparse.ArgumentParser:
     """
     The parser of the command line.
 
-    Two subcommands, ``map`` and ``gain``, each with the path to its YAML file and
+    Three subcommands: ``map`` and ``gain``, each with the path to its YAML file,
+    and ``header``, with a FITS map and the name of one of its extensions; all with
     the options ``-v`` and ``-q``, written after the name of the subcommand.
     """
     # the options shared by the subcommands, given to each of them with `parents`.
@@ -139,6 +144,21 @@ def _parser() -> argparse.ArgumentParser:
         "--if-exists",
         choices=get_args(IfExists),
         help="What to do if the file of --output exists (default error).",
+    )
+
+    header_parser = subcommands.add_parser(
+        "header",
+        parents=[common],
+        help="Print the keywords of an extension of a FITS map.",
+        description="Print the keywords of an extension of a FITS map as a table, "
+        "with their units.",
+    )
+    header_parser.add_argument("map", type=Path, help="FITS map.")
+    header_parser.add_argument(
+        "extension",
+        nargs="?",
+        help="Name of the extension, as GAIN or SCI (default: "
+        f"{', '.join(_HEADER_EXTENSIONS)}, those that the map has).",
     )
 
     return parser
@@ -309,6 +329,60 @@ def _gain_config(args: argparse.Namespace) -> GainConfig:
     raw["output"] = output
 
     return GainConfig(**raw)
+
+
+# the extensions with only a header of a map, which `tolomeo header` prints without
+# the name of one
+_HEADER_EXTENSIONS = ("GAIN", "CALIB", "MAPMAKING")
+
+
+def _header(args: argparse.Namespace) -> int:
+    """
+    Run the subcommand ``tolomeo header``: print the keywords of an extension.
+
+    Each extension is printed as the table of :func:`~tolomeo.io.header_table`, with
+    all its rows and the columns aligned to the left, under a title with its name
+    between ``=`` as wide as the table, and a blank line between two tables. Without
+    ``args.extension``, the extensions of ``_HEADER_EXTENSIONS`` that the map has, in
+    that order. Every HDU of a map has a name (``"SCI"`` too), so the command line
+    takes only names.
+
+    Parameters
+    ----------
+    args : :class:`argparse.Namespace`
+        The parsed command line: ``args.map`` is the FITS file, ``args.extension``
+        the name of the extension (None for those of
+        ``_HEADER_EXTENSIONS``), and ``args.verbose`` whether to show the traceback
+        of an error.
+
+    Returns
+    -------
+    int
+        The exit code: 0 if the keywords were printed, 2 if the file or the
+        extension does not exist.
+    """
+    try:
+        if args.extension is not None:
+            extensions = [args.extension]
+        else:
+            with fits.open(args.map) as hdul:
+                extensions = [name for name in _HEADER_EXTENSIONS if name in hdul]
+
+        for n, extension in enumerate(extensions):
+            table = header_table(args.map, extension)
+            lines = table.pformat(align="<")
+            width = len(lines[0])
+
+            if n > 0:
+                print()
+            print(f" {extension} ".center(width, "="))
+            print("\n".join(lines))
+
+    except (FileNotFoundError, KeyError) as e:
+        _report(e, verbose=args.verbose)
+        return 2
+
+    return 0
 
 
 def _report(error: Exception, *, verbose: bool) -> None:

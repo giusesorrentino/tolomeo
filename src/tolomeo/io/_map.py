@@ -7,6 +7,7 @@ import astropy.units as u
 import numpy as np
 from astropy.coordinates import EarthLocation
 from astropy.io import fits
+from astropy.table import Table
 from astropy.time import Time
 
 from .._lib.messages import _warn
@@ -18,7 +19,7 @@ from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry, MapResult
 from ._output import output_path
 
-__all__ = ["check_fits_suffix", "read_map", "write_map"]
+__all__ = ["check_fits_suffix", "header_table", "read_map", "write_map"]
 
 _SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
 
@@ -371,6 +372,76 @@ def read_map(path: str | Path) -> MapResult:
             mean_elevation=header.get("MEANEL"),
             gain=gain,
         )
+
+
+# the keywords of the structure of an HDU, not of its content, which header_table
+# leaves out with NAXIS1, NAXIS2, ...
+_STRUCTURE_KEYWORDS = (
+    "SIMPLE",
+    "XTENSION",
+    "BITPIX",
+    "NAXIS",
+    "EXTEND",
+    "PCOUNT",
+    "GCOUNT",
+    "EXTNAME",
+)
+
+
+def header_table(path: str | Path, extension: str | int) -> Table:
+    """
+    The keywords of an extension of a FITS file, as a table to read.
+
+    Made for the extensions with only a header of a map (``"GAIN"``, ``"CALIB"``,
+    ``"MAPMAKING"``, see :func:`write_map`), but it works on any HDU. The keywords of
+    the structure of the HDU (``_STRUCTURE_KEYWORDS`` and ``NAXISn``) are left out.
+    The unit of a keyword is the one in brackets at the start of its comment, as
+    tolomeo writes it (``"[K/Jy] Antenna gain"``).
+
+    In a notebook the table is shown as HTML; in a terminal ``print(table)``, or
+    ``table.pprint_all()`` for all its rows. ``tolomeo header map.fits GAIN`` prints
+    it from the command line.
+
+    Parameters
+    ----------
+    path : str or :class:`~pathlib.Path`
+        The FITS file.
+    extension : str or int
+        Name (``EXTNAME``, as ``"GAIN"``) or index (0 for the primary HDU) of the
+        HDU.
+
+    Returns
+    -------
+    :class:`~astropy.table.Table`
+        One row per keyword, in the order of the header, with the columns
+        ``keyword``, ``value`` (as text, as it is printed: ``fits.getheader`` gives
+        the values to compute with), ``unit`` (empty without one) and
+        ``description`` (the comment without the unit).
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``path`` does not exist.
+    KeyError
+        If the file has no such extension.
+    """
+    header = fits.getheader(path, extension)
+
+    rows = []
+    for card in header.cards:
+        if card.keyword in _STRUCTURE_KEYWORDS or card.keyword.startswith("NAXIS"):
+            continue
+        comment = card.comment
+        if comment.startswith("["):
+            unit, _, description = comment.partition("] ")
+            unit = unit[1:]  # without the "["
+        else:
+            unit = ""
+            description = comment
+        # as text: in a column of numbers numpy would turn True into 1.0
+        rows.append((card.keyword, str(card.value), unit, description))
+
+    return Table(rows=rows, names=("keyword", "value", "unit", "description"))
 
 
 def _header_only_hdu(name: str, keywords: dict) -> fits.ImageHDU:

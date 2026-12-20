@@ -11,7 +11,7 @@ from tests.common import DEC0, RA0
 from tolomeo.calibration import AntennaGain, Beam, Calibrator, CalibratorFit
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.instrument import Bandpass
-from tolomeo.io import read_map, write_map
+from tolomeo.io import header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry, MapResult
 
@@ -660,3 +660,71 @@ def test_map_beam_position_angle(tmp_path, angle, bpa):
 
     assert fits.getheader(path, 0)["BPA"] == pytest.approx(bpa)
     assert read_map(path).gain.beam.angle == pytest.approx(angle)
+
+
+# -----------------------------------------------------------------------------
+# header_table
+# -----------------------------------------------------------------------------
+
+
+def test_header_table_of_the_gain(tmp_path):
+    # One row per keyword, in the order of the header, with the unit taken out of the
+    # brackets at the start of the comment; the keywords of the structure stay out.
+    path = tmp_path / "map.fits"
+    write_map(_map_result().to("mJy/beam", gain=_FULL_GAIN), path)
+
+    table = header_table(path, "GAIN")
+
+    assert table.colnames == ["keyword", "value", "unit", "description"]
+    assert list(table["keyword"]) == [
+        "VALUE",
+        "STATERR",
+        "MODELERR",
+        "FREQ",
+        "MJD",
+        "MEANEL",
+        "SOURCE",
+        "FLUX",
+        "FLUXERR",
+        "TB",
+        "TBERR",
+        "DIAMETER",
+        "SPECIDX",
+    ]
+    value, source = table[0], table[6]
+    assert (value["unit"], value["description"]) == ("K/Jy", "Antenna gain")
+    assert value["value"] == "0.028"
+    assert (source["value"], source["unit"]) == ("MARS", "")
+    assert source["description"] == "Source the gain was measured on"
+
+
+def test_header_table_of_the_map_without_its_structure(tmp_path):
+    # The primary HDU, by name or by index: neither SIMPLE, BITPIX nor NAXISn.
+    path = tmp_path / "map.fits"
+    write_map(_map_result(), path)
+
+    by_name, by_index = header_table(path, "SCI"), header_table(path, 0)
+
+    keywords = set(by_name["keyword"])
+    assert not {"SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "EXTNAME"} & keywords
+    assert "BUNIT" in keywords
+    assert list(by_index["keyword"]) == list(by_name["keyword"])
+
+
+def test_header_table_missing_extension_raises(tmp_path):
+    path = tmp_path / "map.fits"
+    write_map(_map_result(), path)
+
+    with pytest.raises(KeyError, match="GAIN"):
+        header_table(path, "GAIN")
+
+
+def test_header_table_keeps_a_boolean_among_numbers(tmp_path):
+    # A column of numbers and a boolean would turn True into 1.0: the values are text.
+    path = tmp_path / "map.fits"
+    calibration = {"TATM": (267.0, "[K] Atmosphere temperature"), "OPACORR": True}
+    write_map(_map_result(), path, calibration=calibration)
+
+    table = header_table(path, "CALIB")
+
+    assert list(table["value"]) == ["267.0", "True"]

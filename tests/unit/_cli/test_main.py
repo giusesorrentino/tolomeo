@@ -144,6 +144,7 @@ def test_main_help_lists_the_subcommands(capsys):
     assert exc.value.code == 0
     assert "map" in out
     assert "gain" in out
+    assert "header" in out
 
 
 def test_main_options_go_after_the_subcommand(tmp_path):
@@ -475,3 +476,75 @@ def test_main_gain_yaml_file_with_options_exits_2(tmp_path, capsys):
     assert code == 2
     assert err.startswith("ERROR: ")
     assert "--body only go with a FITS map" in err
+
+
+# -----------------------------------------------------------------------------
+# tolomeo header
+# -----------------------------------------------------------------------------
+
+# the CALIB extension of a map calibrated on the skydips
+_CALIBRATION = {"TATM": (267.0, "[K] Atmosphere temperature"), "OPACORR": True}
+
+
+def _calibrated_map(folder):
+    """A map in K with the extensions CALIB and MAPMAKING, without GAIN."""
+    return write_calibrator_map(folder / "map.fits", 1.0, 0.0, calibration=_CALIBRATION)
+
+
+@pytest.mark.parametrize(
+    ("words", "extension"),
+    [(["map.fits"], None), (["map.fits", "GAIN"], "GAIN")],
+    ids=["all", "one"],
+)
+def test_header_arguments(words, extension):
+    args = _parser().parse_args(["header", *words])
+
+    assert args.map == Path("map.fits")
+    assert args.extension == extension
+
+
+def test_main_header_prints_the_extension(tmp_path, capsys):
+    path = _calibrated_map(tmp_path)
+
+    code = main(["header", str(path), "CALIB"])
+
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert err == ""
+    lines = out.splitlines()
+    # the title: the name between "=", as wide as the table
+    assert lines[0].strip("= ") == "CALIB"
+    assert len(lines[0]) == len(lines[1])
+    assert lines[1].split() == ["keyword", "value", "unit", "description"]
+    assert lines[3].split() == ["TATM", "267.0", "K", "Atmosphere", "temperature"]
+    assert "MAPMAKING" not in out
+
+
+def test_main_header_without_extension_prints_those_of_the_map(tmp_path, capsys):
+    # GAIN, CALIB and MAPMAKING, in this order, those that the map has: here no GAIN.
+    path = _calibrated_map(tmp_path)
+
+    code = main(["header", str(path)])
+
+    out, _ = capsys.readouterr()
+    assert code == 0
+    titles = [line.strip("= ") for line in out.splitlines() if line.startswith("=")]
+    assert titles == ["CALIB", "MAPMAKING"]
+    assert "NITER" in out
+    # one blank line between the two tables, none after the last
+    assert out.count("\n\n") == 1
+    assert not out.endswith("\n\n")
+
+
+@pytest.mark.parametrize(
+    "words", [["missing.fits"], ["map.fits", "GAIN"]], ids=["file", "extension"]
+)
+def test_main_header_missing_exits_2(tmp_path, capsys, words):
+    _calibrated_map(tmp_path)
+    path, *extension = words
+
+    code = main(["header", str(tmp_path / path), *extension])
+
+    _, err = capsys.readouterr()
+    assert code == 2
+    assert err.startswith("ERROR: ")
