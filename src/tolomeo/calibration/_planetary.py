@@ -15,6 +15,8 @@ from scipy.constants import c, h, k
 from .._lib.units import _ARCSEC_PER_RAD, _T_CMB, _to_unit
 from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates._ephemeris import body_ephemeris
+from ..instrument import Bandpass
+from ..instrument._bandpass import _as_frequency
 from ._gain import AntennaGain, Calibrator, antenna_gain
 
 # map imports calibration (the gain): here the maps are only annotations
@@ -160,7 +162,7 @@ def _planck(frequency: float, temperature: float) -> float:
 def brightness_temperature(
     body: SolarSystemBody,
     sun_distance: float,
-    frequency: float | str | u.Quantity = 89.39,
+    frequency: float | str | u.Quantity | Bandpass = 89.39,
 ) -> float:
     r"""
     Brightness temperature of a planet.
@@ -198,9 +200,10 @@ def brightness_temperature(
         ``"neptune"``.
     sun_distance : float
         Distance of the planet from the Sun, in au.
-    frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
-        of MISTRAL.
+    frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency. A number is in GHz. A band gives the temperature at its
+        :attr:`~tolomeo.instrument.Bandpass.centre`. Defaults to ``89.39``, the centre
+        of the band of MISTRAL.
 
     Returns
     -------
@@ -243,7 +246,7 @@ def brightness_temperature(
             f"{', '.join(_BRIGHTNESS)}): pass `t_b`."
         ) from None
 
-    frequency = _to_unit(frequency, u.GHz)
+    frequency = _as_frequency(frequency)
     if frequency < body_brightness.nu_min or frequency > body_brightness.nu_max:
         raise ValueError(
             f"The model of the brightness temperature of {body!r} holds between "
@@ -276,7 +279,7 @@ def _brightness_error(
     the smallest at the pivot. ``body`` must have a model and ``frequency``, a number
     in GHz, must be in its range: :func:`brightness_temperature` checks both.
     """
-    frequency = _to_unit(frequency, u.GHz)
+    frequency = _as_frequency(frequency)
 
     body_brightness = _BRIGHTNESS[body.lower()]
     t0 = body_brightness.t0
@@ -292,7 +295,7 @@ def planet_flux(
     body: SolarSystemBody,
     mjd: float,
     *,
-    frequency: float | str | u.Quantity = 89.39,
+    frequency: float | str | u.Quantity | Bandpass = 89.39,
     t_b: float | None = None,
     location: EarthLocation | None = None,
     ephemeris: EphemeridesType = "builtin",
@@ -311,7 +314,17 @@ def planet_flux(
         \Omega_p = \frac{\pi \theta_p^2}{4},
 
     with :math:`B_\nu` the Planck function: the CMB is about 1.1 K at 90 GHz, 0.5% of
-    Mars and 1% of Uranus.
+    Mars and 1% of Uranus. Over a band (a :class:`~tolomeo.instrument.Bandpass` as
+    ``frequency``) it is the average that the detector sees for a compact source,
+
+    .. math::
+
+        \langle S \rangle = \frac{\int \tau\, \nu^{q + 2}\, S(\nu)\, d\nu}
+        {\int \tau\, \nu^{q + 2}\, d\nu},
+
+    with :math:`\tau` the efficiency of the band and :math:`q` its
+    ``throughput_exponent`` (see :meth:`~tolomeo.instrument.Bandpass.average`), and
+    :math:`T_B` at each frequency.
 
     Parameters
     ----------
@@ -319,9 +332,11 @@ def planet_flux(
         The planet.
     mjd : float
         Time of the observation, MJD (UTC): the mean time of the samples of the map.
-    frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
-        of MISTRAL.
+    frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency. A number is in GHz. A band gives the flux density averaged over it
+        for a compact source (see the formula above), with the brightness temperature
+        of the model at each frequency of the band, or ``t_b`` at all of them.
+        Defaults to ``89.39``, the centre of the band of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
         (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
@@ -341,22 +356,38 @@ def planet_flux(
         Apparent diameter, in arcsec.
     t_b : float
         Brightness temperature used, in K: ``t_b`` if given, otherwise that of
-        :func:`brightness_temperature` at ``frequency`` and at the distance of the
-        planet from the Sun.
+        :func:`brightness_temperature` at ``frequency`` (at the centre of a band) and
+        at the distance of the planet from the Sun.
 
     Raises
     ------
     ValueError
-        If ``t_b`` is None and there is no model for ``body``.
+        If ``t_b`` is None and there is no model for ``body``, or if ``frequency`` (a
+        band, where its efficiency is not zero) is out of the range of its model.
     """
-    nu = _to_unit(frequency, u.GHz) * 1e9  # in Hz
     track = body_ephemeris(body, mjd, location=location, ephemeris=ephemeris)
-    if t_b is None:
-        t_b = brightness_temperature(body, float(track.sun_distance), frequency)
-
+    sun_distance = float(track.sun_distance)
     diameter = float(track.diameter)  # radians
     solid_angle = np.pi * diameter**2 / 4
-    flux = solid_angle * (_planck(nu, t_b) - _planck(nu, _T_CMB)) / _JANSKY
+
+    def spectrum(nu_ghz):
+        """Flux density, in Jy, at the frequencies ``nu_ghz`` (GHz, an array)."""
+        if t_b is None:
+            t = np.array(
+                [brightness_temperature(body, sun_distance, f) for f in nu_ghz]
+            )
+        else:
+            t = t_b
+        nu = nu_ghz * 1e9  # in Hz
+        return solid_angle * (_planck(nu, t) - _planck(nu, _T_CMB)) / _JANSKY
+
+    if isinstance(frequency, Bandpass):
+        flux = frequency.average(spectrum)
+    else:
+        flux = spectrum(np.array([_to_unit(frequency, u.GHz)]))[0]
+
+    if t_b is None:
+        t_b = brightness_temperature(body, sun_distance, frequency)
     return float(flux), diameter * _ARCSEC_PER_RAD, float(t_b)
 
 
@@ -365,7 +396,7 @@ def planet_gain(
     body: SolarSystemBody,
     mjd: float,
     *,
-    frequency: float | str | u.Quantity = 89.39,
+    frequency: float | str | u.Quantity | Bandpass = 89.39,
     t_b: float | None = None,
     t_b_error: float | None = None,
     location: EarthLocation | None = None,
@@ -402,9 +433,12 @@ def planet_gain(
         The planet.
     mjd : float
         Time of the map, MJD (UTC): the mean time of its samples.
-    frequency : float, str or :class:`~astropy.units.Quantity`, optional
-        Frequency. A number is in GHz. Defaults to ``89.39``, the centre of the band
-        of MISTRAL.
+    frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency. A number is in GHz. With a band the flux density of
+        :func:`planet_flux` is averaged over it, and the gain is the one of a source
+        with the spectrum of the planet; the ``frequency`` of the gain, and that of
+        the error of the model, is the :attr:`~tolomeo.instrument.Bandpass.centre`.
+        Defaults to ``89.39``, the centre of the band of MISTRAL.
     t_b : float or None, optional
         Brightness temperature, in K: averaged over the disc (not in a beam), absolute
         (with nothing of the CMB subtracted) and thermodynamic (that of the Planck
@@ -448,7 +482,7 @@ def planet_gain(
     if t_b_error is None:
         model_error = None
     else:
-        nu = _to_unit(frequency, u.GHz) * 1e9
+        nu = _as_frequency(frequency) * 1e9
         x = h * nu / (k * t_b_used)
         xc = h * nu / (k * _T_CMB)
         num = x * np.exp(x) / np.expm1(x) ** 2
@@ -468,7 +502,7 @@ def planet_gain(
     return result.model_copy(
         update={
             "model_error": model_error,
-            "frequency": _to_unit(frequency, u.GHz),
+            "frequency": _as_frequency(frequency),
             "mjd": float(mjd),
             "source": source,
         }

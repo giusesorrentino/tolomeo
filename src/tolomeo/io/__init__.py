@@ -1,3 +1,4 @@
+from ._bandpass import read_bandpass
 from ._beammap import read_beammap, write_beammap
 from ._gain import read_gain, write_gain
 from ._map import read_map, write_map
@@ -8,6 +9,7 @@ from ._skydip import SkyDip, read_skydip
 __all__ = [
     "SkyDip",
     "output_path",
+    "read_bandpass",
     "read_beammap",
     "read_gain",
     "read_map",

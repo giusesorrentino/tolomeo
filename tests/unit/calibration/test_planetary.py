@@ -16,6 +16,7 @@ from tolomeo.calibration._planetary import (
     _planck,
 )
 from tolomeo.coordinates._ephemeris import body_ephemeris
+from tolomeo.instrument import Bandpass
 from tolomeo.map import MapResult
 
 MJD = 60600.9
@@ -326,3 +327,82 @@ def test_planet_gain_negative_temperature_error_raises():
 
     with pytest.raises(ValueError, match="t_b_error"):
         planet_gain(sky_map, "uranus", MJD, t_b=130.0, t_b_error=-2.6)
+
+
+# -----------------------------------------------------------------------------
+# over a band
+# -----------------------------------------------------------------------------
+
+# a band like the one of MISTRAL (half power about 82-97 GHz), within the 70 GHz of the
+# models, and one so narrow that it is a single frequency
+_BAND_FREQUENCY = np.linspace(72.0, 108.0, 181)
+_BAND = Bandpass(
+    frequency=_BAND_FREQUENCY,
+    efficiency=np.exp(-0.5 * ((_BAND_FREQUENCY - 89.4) / 6.0) ** 2),
+)
+_NARROW = Bandpass(
+    frequency=np.array([89.38, 89.39, 89.40]), efficiency=np.array([0.0, 1.0, 0.0])
+)
+
+
+@pytest.mark.parametrize("t_b", [None, 120.0])
+def test_planet_flux_narrow_band_is_a_single_frequency(t_b):
+    band = planet_flux("uranus", MJD, frequency=_NARROW, t_b=t_b)
+    single = planet_flux("uranus", MJD, frequency=89.39, t_b=t_b)
+
+    assert band == pytest.approx(single, rel=1e-12)
+
+
+@pytest.mark.parametrize("t_b", [None, 120.0])
+def test_planet_flux_over_a_band_averages_the_single_frequencies(t_b):
+    # The flux density over the band is the average, weighted as for a compact
+    # source, of the flux densities at its frequencies, each with the temperature of
+    # the model there (or t_b at all of them). The temperature returned is the one at
+    # the centre.
+    flux, diameter, t_b_used = planet_flux("uranus", MJD, frequency=_BAND, t_b=t_b)
+
+    def single(nu):
+        return np.array(
+            [planet_flux("uranus", MJD, frequency=f, t_b=t_b)[0] for f in nu]
+        )
+
+    at_centre = planet_flux("uranus", MJD, frequency=_BAND.centre, t_b=t_b)
+    assert flux == pytest.approx(_BAND.average(single), rel=1e-12)
+    assert diameter == at_centre[1]
+    assert t_b_used == pytest.approx(at_centre[2])
+
+
+def test_planet_flux_band_out_of_the_model_raises():
+    # The model must hold where the band sees something; with t_b it is not used.
+    band = Bandpass(
+        frequency=np.array([60.0, 80.0, 100.0]), efficiency=np.array([0.2, 1.0, 0.2])
+    )
+
+    with pytest.raises(ValueError, match="holds between"):
+        planet_flux("uranus", MJD, frequency=band)
+    assert planet_flux("uranus", MJD, frequency=band, t_b=120.0)[0] > 0
+
+
+def test_planet_flux_band_beyond_the_model_where_it_sees_nothing():
+    # Below 70 GHz the efficiency is zero: the model is not called there.
+    band = Bandpass(
+        frequency=np.array([60.0, 80.0, 90.0, 100.0]),
+        efficiency=np.array([0.0, 0.5, 1.0, 0.5]),
+    )
+
+    assert planet_flux("uranus", MJD, frequency=band)[0] > 0
+
+
+def test_planet_gain_over_a_band():
+    # A synthetic Uranus with the flux density over the band: the fit finds the gain,
+    # whose frequency is the centre of the band.
+    gain = 0.03
+    flux, diameter, t_b = planet_flux("uranus", MJD, frequency=_BAND)
+    image = synthetic_map(model_params(gain * flux), diameter)
+
+    result = planet_gain(binned_map(image, 2.0, 0.005), "uranus", MJD, frequency=_BAND)
+
+    assert abs(result.value - gain) < 4 * result.stat_error
+    assert result.frequency == pytest.approx(_BAND.centre)
+    assert result.source.flux == pytest.approx(flux)
+    assert result.source.t_b == pytest.approx(t_b)
