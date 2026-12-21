@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "tolomeo"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "A maximum-likelihood mapmaker for MISTRAL based on ROMA."
 readme = "README.md"
 license = "MPL-2.0"
