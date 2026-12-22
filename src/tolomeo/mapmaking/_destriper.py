@@ -45,7 +45,9 @@ from scipy.sparse import csr_array
 from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
+from .._lib.units import _ARCSEC_PER_RAD
 from .._typing import ResidualNorm
+from ..coordinates._transforms import radec2xy, rot
 from ..map import MapGeometry, MapResult
 from ..masks import RadiusMask
 from ..tod import Scan, TimeOrderedData
@@ -62,7 +64,7 @@ logger = logging.getLogger(__name__)
 # the arrays of a block are a few MB
 _BLOCK = 2048
 
-# the fit of the plane of a destriped map without a mask: the pixels farther than
+# the fit of the plane of the map in destripe without a mask: the pixels farther than
 # _PLANE_CLIP standard deviations from the plane are the source, and are left out; the
 # fit is repeated until they do not change, _PLANE_MAXITER times at most
 _PLANE_CLIP = 3.0
@@ -705,6 +707,117 @@ def _pointing_and_weights(
     return pixels, used, weights
 
 
+def _weighted_map(
+    signal: NDArray[np.float64],
+    pixels: NDArray[np.uintp],
+    used: NDArray[np.bool_],
+    weights: NDArray[np.float64],
+    geometry: MapGeometry,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """
+    Binned map of a TOD, with the weights of the detectors.
+
+    Parameters
+    ----------
+    signal : :class:`~numpy.ndarray` of float64
+        The TOD. Shape ``(n_samples, n_det)``.
+    pixels, used, weights : :class:`~numpy.ndarray`
+        From :func:`_pointing_and_weights`.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid.
+
+    Returns
+    -------
+    image : :class:`~numpy.ndarray` of float64
+        The map, NaN in the pixels without samples. Shape ``(ny, nx)``.
+    den : :class:`~numpy.ndarray` of float64
+        Weight map, 0 in the pixels without samples. Shape ``(ny, nx)``.
+    """
+    num = _bin(pixels, used, geometry.n_pixels, values=signal, det_weights=weights)
+    den = _bin(pixels, used, geometry.n_pixels, det_weights=weights)
+    image = np.divide(num, den, out=np.full_like(num, np.nan), where=den > 0)
+
+    shape = (geometry.ny, geometry.nx)
+    return image.reshape(shape), den.reshape(shape)
+
+
+def _plane_as_baselines(
+    plane: NDArray[np.float64],
+    scan: Scan,
+    geometry: MapGeometry,
+    starts: NDArray[np.int64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""
+    A plane of the map read along the pointing, as offsets and common mode.
+
+    On the plane :math:`c_0 + \mathbf g \cdot \mathbf r` the detector :math:`j`, at
+    :math:`\mathbf o_j` from the boresight :math:`\mathbf r_t`, reads
+
+    .. math::
+
+        \big[c_0 + \mathbf g \cdot (\mathbf r_t + \bar{\mathbf o})\big]
+        + \mathbf g \cdot (\mathbf o_j - \bar{\mathbf o}),
+
+    with :math:`\bar{\mathbf o}` the mean of :math:`\mathbf o_j` over the detectors.
+    The first term is the same for all of them, a common mode; the second does not
+    depend on the boresight, an offset. With ``frame="radec"`` :math:`\mathbf o_j`
+    turns with the parallactic angle, which hardly changes in a subscan: the offset is
+    the mean over the baseline.
+
+    Parameters
+    ----------
+    plane : :class:`~numpy.ndarray` of float64
+        The plane in every pixel, from :func:`_fit_plane`. Shape ``(ny, nx)``.
+    scan : :class:`~tolomeo.tod.Scan`
+        The scan, with its pointing and its detector offsets.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid of ``plane``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines (:func:`baseline_starts`). Shape
+        ``(n_baselines + 1,)``.
+
+    Returns
+    -------
+    amplitudes : :class:`~numpy.ndarray` of float64
+        The offsets, with zero mean over the detectors. Shape ``(n_baselines, n_det)``.
+    common_mode : :class:`~numpy.ndarray` of float64
+        The common mode, 0 in the samples without pointing (NaN). Shape
+        ``(n_samples,)``.
+    """
+    ny, nx = plane.shape
+    pixel_size = geometry.pixel_size / _ARCSEC_PER_RAD  # arcsec -> radians
+    slope_x = (plane[0, -1] - plane[0, 0]) / ((nx - 1) * pixel_size)
+    slope_y = (plane[-1, 0] - plane[0, 0]) / ((ny - 1) * pixel_size)
+
+    # boresight on the map, and the slopes along the offsets lon and lat, as the
+    # positions of the detectors in _pointing_matrix
+    coords = scan.pointing
+    x, y = radec2xy(
+        coords.ra, coords.dec, *geometry.center, projection=geometry.projection
+    )
+    if geometry.frame == "azel":
+        x, y = rot(-x, y, -coords.par_angle)
+        slope_lon = np.full_like(x, slope_x)
+        slope_lat = np.full_like(x, slope_y)
+    else:
+        x = -x
+        slope_lon, slope_lat = rot(slope_x, slope_y, -coords.par_angle)
+
+    lon, lat = scan.offsets["lon"], scan.offsets["lat"]
+
+    # the center of the map, x = y = 0, is where the plane has its mean
+    common_mode = plane.mean() + slope_x * x + slope_y * y
+    common_mode += slope_lon * lon.mean() + slope_lat * lat.mean()
+
+    slopes = np.stack([slope_lon, slope_lat], axis=1)  # (n_samples, 2)
+    known = np.isfinite(slopes)
+    n_known = np.maximum(_sum_baselines(known.astype(np.float64), starts), 1.0)
+    means = _sum_baselines(np.where(known, slopes, 0.0), starts) / n_known
+    amplitudes = means @ np.stack([lon - lon.mean(), lat - lat.mean()])
+
+    return amplitudes, np.where(np.isfinite(common_mode), common_mode, 0.0)
+
+
 def destripe(
     scan: Scan,
     geometry: MapGeometry,
@@ -712,6 +825,7 @@ def destripe(
     *,
     common_mode: bool = True,
     baseline_length: float | None = None,
+    mask: RadiusMask | None = None,
     residual_norm: ResidualNorm = "plain",
     tol: float = 1e-6,
     maxiter: int = 300,
@@ -727,10 +841,13 @@ def destripe(
 
     The data do not determine everything, and the map keeps what is left:
 
-    * its mean is arbitrary: the offsets, or the common mode, are given zero mean after
-      the solver;
+    * without the common mode its mean is arbitrary: the offsets are given zero mean
+      after the solver;
     * with the common mode a gradient of the sky over the whole map is arbitrary too
-      (see :class:`CommonModeOperator`): :func:`destriped_map` removes a plane;
+      (see :class:`CommonModeOperator`), and what the solver leaves there is not a
+      measurement. A plane, fitted on the pixels without the source, is moved from the
+      map to the offsets and the common mode: every map of the scan without them has
+      the background at 0. A real gradient of the sky as large as the field is lost;
     * without subscans in two crossed directions, a sky that changes only across the
       subscans is the same as an offset per subscan: stripes stay in the map.
 
@@ -755,6 +872,10 @@ def destripe(
     baseline_length : float, optional
         Length of a baseline, in seconds (see :func:`baseline_starts`). Defaults to
         ``None``: one baseline per subscan.
+    mask : :class:`~tolomeo.masks.RadiusMask`, optional
+        Where the source is: the pixels inside its radius are not used to fit the plane.
+        It is needed when the source fills a large part of the map. Not used without the
+        common mode. Defaults to ``None``: the source is found by its amplitude.
     residual_norm : :class:`~tolomeo._typing.ResidualNorm`
         Norm of the relative residual that stops the solver, as in
         :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``"plain"``.
@@ -776,8 +897,9 @@ def destripe(
     ------
     ValueError
         If ``inv_noise`` is not of the detectors of ``scan``, if ``baseline_length`` is
-        not positive, or if ``common_mode`` is True with a single detector, whose
-        common mode would be its whole TOD, sky included.
+        not positive, if ``common_mode`` is True with a single detector, whose common
+        mode would be its whole TOD, sky included, or if ``mask`` leaves fewer than 3
+        pixels to fit the plane.
     """
     if common_mode and scan.tod.n_det == 1:
         raise ValueError(
@@ -805,13 +927,31 @@ def destripe(
     amplitudes = x[:n_offsets].reshape(len(starts) - 1, scan.tod.n_det)
     common = None
 
-    # what is not determined is fixed here, without changing the map but for its mean
+    # what is not determined is fixed here: it changes the map by a plane at most
     if common_mode:
         # an offset common to all the detectors of a baseline is a common mode too
         shared = amplitudes.mean(axis=1, keepdims=True)
         amplitudes -= shared
         common = x[n_offsets:] + _expand(shared, starts)[:, 0]
-        common -= common.mean()
+
+        # and so is a plane of the sky: the background of the map goes to 0
+        cleaned = scan.tod.signal - _expand(amplitudes, starts)
+        cleaned -= common[:, None]
+        image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
+        background = None
+        if mask is not None:
+            # a pixel is of the background if none of its samples is on the source
+            on_source = used & ~mask.build(scan, geometry)
+            background = _bin(pixels, on_source, n_pixels).reshape(image.shape) == 0
+        plane = _fit_plane(image, den, background)
+        plane_offsets, plane_common = _plane_as_baselines(plane, scan, geometry, starts)
+        amplitudes += plane_offsets
+        common += plane_common
+        logger.info(
+            "[DESTRIPER] Removed a plane: from one side of the map to the other it "
+            f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
+            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})"
+        )
     else:
         amplitudes -= amplitudes.mean()
 
@@ -909,9 +1049,7 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
 
     What is left is the sky plus the noise that is not in the model, as the :math:`1/f`
     of the single detector inside a baseline: the input of
-    :func:`~tolomeo.mapmaking.gls_map`, which weights it by its spectrum. With the
-    common mode the sky is known up to a plane, as in :func:`destriped_map`, and the
-    plane is still in the TOD.
+    :func:`~tolomeo.mapmaking.gls_map`, which weights it by its spectrum.
 
     In the flagged samples the common mode is not measured, so the noise stays there and
     the signal jumps at their edges: fill them after this function, not before, with
@@ -963,18 +1101,14 @@ def destriped_map(
     baselines: Baselines,
     inv_noise: InverseNoise | None = None,
     *,
-    mask: RadiusMask | None = None,
     workers: int | None = None,
 ) -> MapResult:
     r"""
     Map of a scan without the offsets of its baselines and its common mode: the binned
     map of :math:`y - F a`, weighted by :math:`C_n^{-1}` (Keihänen et al. 2010, eq. 10).
 
-    With the common mode the data do not determine the mean of the map nor a gradient of
-    the sky over the whole field (see :class:`CommonModeOperator`): what the solver
-    leaves there is not a measurement. So a plane, fitted on the pixels without the
-    source, is removed from the map, whose background is then 0. A real gradient of the
-    sky as large as the field is removed with it.
+    With the common mode the background of the map is at 0: :func:`destripe` leaves no
+    plane.
 
     Parameters
     ----------
@@ -988,10 +1122,6 @@ def destriped_map(
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
         The noise model given to :func:`destripe`, for the weights of the detectors.
         Defaults to ``None``: the same weight for every detector.
-    mask : :class:`~tolomeo.masks.RadiusMask`, optional
-        Where the source is: the pixels inside its radius are not used to fit the plane.
-        It is needed when the source fills a large part of the map. Not used without the
-        common mode. Defaults to ``None``: the source is found by its amplitude.
     workers : int, optional
         Threads of the pointing. Defaults to ``None``: one.
 
@@ -1006,7 +1136,7 @@ def destriped_map(
     ------
     ValueError
         If ``baselines`` is not of ``scan`` (another number of samples or of
-        detectors), or if ``mask`` leaves fewer than 3 pixels to fit the plane.
+        detectors).
     """
 
     cleaned = remove_baselines(scan, baselines).tod.signal
@@ -1015,36 +1145,15 @@ def destriped_map(
 
     pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
 
-    num = _bin(pixels, used, geometry.n_pixels, values=cleaned, det_weights=weights)
-    den = _bin(pixels, used, geometry.n_pixels, det_weights=weights)
+    image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
     hits = _bin(pixels, used, geometry.n_pixels).astype(np.int64)
-
-    image = np.divide(num, den, out=np.full_like(num, np.nan), where=den > 0)
-
-    shape = (geometry.ny, geometry.nx)
-    image, den = image.reshape(shape), den.reshape(shape)
-
-    if baselines.common_mode is not None:
-        background = None
-        if mask is not None:
-            # a pixel is of the background if none of its samples is on the source
-            on_source = used & ~mask.build(scan, geometry)
-            source_hits = _bin(pixels, on_source, geometry.n_pixels)
-            background = source_hits.reshape(shape) == 0
-        plane = _fit_plane(image, den, background)
-        image = image - plane
-        logger.info(
-            "[DESTRIPER] Removed a plane: from one side of the map to the other it "
-            f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
-            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})"
-        )
 
     el = np.rad2deg(scan.pointing.el)
     mean_el = np.nanmean(el[used.any(axis=1)])
 
     return MapResult(
         image=image,
-        hits=hits.reshape(shape),
+        hits=hits.reshape(image.shape),
         n_iter=baselines.n_iter,
         residual=baselines.residual,
         geometry=geometry,

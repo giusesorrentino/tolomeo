@@ -15,7 +15,7 @@ from tests.common import (
     with_signal,
 )
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import binned_map
+from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
 from tolomeo.mapmaking._destriper import (
     _BLOCK,
     Baselines,
@@ -24,6 +24,7 @@ from tolomeo.mapmaking._destriper import (
     _baseline_blocks,
     _expand,
     _fit_plane,
+    _plane_as_baselines,
     _remove_binned_map,
     _sum_baselines,
     baseline_starts,
@@ -442,11 +443,12 @@ def test_remove_baselines_changes_only_the_signal_of_a_copy():
     assert result.tod.unit == scan.tod.unit
 
 
-def test_remove_baselines_then_binned_map_is_the_destriped_map():
-    # With the same weight for every detector and no plane to remove (no common mode),
-    # the destriped map is the binned map of the scan without the offsets.
+@pytest.mark.parametrize("common_mode", [True, False])
+def test_remove_baselines_then_binned_map_is_the_destriped_map(common_mode):
+    # With the same weight for every detector the destriped map is the binned map of the
+    # scan without the offsets and the common mode: no plane is left to remove.
     scan, _ = _striped(_crossed_passes())
-    baselines = destripe(scan, GEOMETRY, common_mode=False)
+    baselines = destripe(scan, GEOMETRY, common_mode=common_mode)
 
     result = binned_map(remove_baselines(scan, baselines), GEOMETRY)
 
@@ -714,8 +716,8 @@ def test_destripe_with_the_common_mode_gives_the_sky_back():
 
 
 def test_destripe_common_mode_is_what_the_detectors_share():
-    # The offsets of a baseline have zero mean over the detectors, and the common mode
-    # zero mean over the samples; together they are the noise put in, up to a constant.
+    # The offsets of a baseline have zero mean over the detectors; with the common mode
+    # they are the noise put in, up to a constant.
     striped, offsets = _striped(_crossed_passes())
     scan, atmosphere = _with_atmosphere(striped)
 
@@ -723,7 +725,6 @@ def test_destripe_common_mode_is_what_the_detectors_share():
 
     assert baselines.common_mode.shape == (scan.tod.n_samples,)
     np.testing.assert_allclose(baselines.amplitudes.mean(axis=1), 0.0, atol=1e-12)
-    assert baselines.common_mode.mean() == pytest.approx(0.0, abs=1e-12)
     noise = _expand(offsets, scan.tod.segments) + atmosphere[:, None]
     found = (
         _expand(baselines.amplitudes, baselines.starts)
@@ -810,23 +811,86 @@ def test_fit_plane_without_pixels_raises():
         _fit_plane(image, weights, np.zeros(image.shape, dtype=bool))
 
 
+def _gradient(scan, geometry=GEOMETRY):
+    """
+    The plane 3 + 0.1 ix - 0.2 iy, with (ix, iy) the pixels of ``geometry``: the map,
+    and the same read by every detector at its position, not at the center of the
+    pixel. The position comes from pixels 50 times smaller.
+    """
+    fine = geometry.model_copy(
+        update={
+            "nx": 50 * geometry.nx,
+            "ny": 50 * geometry.ny,
+            "pixel_size": geometry.pixel_size / 50,
+        }
+    )
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, fine)
+    assert valid.all()
+    iy, ix = np.divmod(pixels.astype(np.int64), fine.nx)
+    signal = 3 + 0.1 * ((ix + 0.5) / 50 - 0.5) - 0.2 * ((iy + 0.5) / 50 - 0.5)
+    y, x = np.indices((geometry.ny, geometry.nx))
+    return 3 + 0.1 * x - 0.2 * y, signal
+
+
+@pytest.mark.parametrize("frame", ["radec", "azel"])
+def test_plane_as_baselines_is_the_plane_read_along_the_pointing(frame):
+    scan = _crossed_passes()
+    geometry = GEOMETRY.model_copy(update={"frame": frame})
+    plane, signal = _gradient(scan, geometry)
+    starts = scan.tod.segments
+
+    amplitudes, common_mode = _plane_as_baselines(plane, scan, geometry, starts)
+
+    found = _expand(amplitudes, starts) + common_mode[:, None]
+    np.testing.assert_allclose(found, signal, atol=0.01)  # 0.003: half a fine pixel
+    np.testing.assert_allclose(amplitudes.mean(axis=1), 0.0, atol=1e-12)
+
+
+def test_plane_as_baselines_without_pointing():
+    # The samples of a patch have no pointing: 0 there, and the rest does not change.
+    scan = _crossed_passes()
+    plane, _ = _gradient(scan)
+    starts = scan.tod.segments
+    ra, dec = scan.pointing.ra.copy(), scan.pointing.dec.copy()
+    par_angle = scan.pointing.par_angle.copy()
+    for values in (ra, dec, par_angle):
+        values[5:10] = np.nan
+    holes = scan.pointing.model_copy(
+        update={"ra": ra, "dec": dec, "par_angle": par_angle}
+    )
+    expected, expected_common = _plane_as_baselines(plane, scan, GEOMETRY, starts)
+
+    amplitudes, common_mode = _plane_as_baselines(
+        plane, scan.model_copy(update={"pointing": holes}), GEOMETRY, starts
+    )
+
+    np.testing.assert_allclose(amplitudes, expected, atol=1e-3)
+    np.testing.assert_array_equal(common_mode[5:10], 0.0)
+    np.testing.assert_allclose(
+        np.delete(common_mode, slice(5, 10)), np.delete(expected_common, slice(5, 10))
+    )
+
+
 @pytest.mark.parametrize("mask", [None, RadiusMask(radius="40 arcsec")])
-def test_destriped_map_with_the_common_mode_has_no_plane(mask):
-    # A gradient of the sky over the whole map cannot be told from the common mode: the
-    # map has the source without it, and a background at 0.
+def test_maps_after_destripe_have_no_plane(mask):
+    # A gradient of the sky over the whole map cannot be told from the common mode: it
+    # goes in the baselines, so the destriped map and the GLS map of the scan without
+    # them have both the source without it, and a background at 0.
     scan = _crossed_passes()
     sky, signal = pixelized_source(scan, GEOMETRY, 1.0, fwhm=15 * ARCSEC)
-    pixels, _ = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
-    gradient = 3.0 + 0.1 * (pixels % GEOMETRY.nx) - 0.2 * (pixels // GEOMETRY.nx)
+    _, gradient = _gradient(scan)
     noise = np.random.default_rng(13).normal(0.0, 1e-3, signal.shape)
+    inv_noise = estimate_inverse_noise(with_signal(scan, noise))
     scan = with_signal(scan, signal + gradient + noise)
-    baselines = destripe(scan, GEOMETRY, tol=1e-9)
 
-    result = destriped_map(scan, GEOMETRY, baselines, mask=mask)
+    baselines = destripe(scan, GEOMETRY, mask=mask, tol=1e-9)
+    destriped = destriped_map(scan, GEOMETRY, baselines)
+    gls = gls_map(remove_baselines(scan, baselines), GEOMETRY, inv_noise, tol=1e-6)
 
-    seen = result.hits > 0
-    np.testing.assert_allclose(result.image[seen], sky[seen], atol=0.02)
-    assert np.all(np.isnan(result.image[~seen]))
+    for result in (destriped, gls):
+        seen = result.hits > 0
+        np.testing.assert_allclose(result.image[seen], sky[seen], atol=0.02)
+        assert np.all(np.isnan(result.image[~seen]))
 
 
 def test_destriped_map_without_the_common_mode_keeps_the_gradient():
