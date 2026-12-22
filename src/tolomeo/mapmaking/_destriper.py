@@ -1,0 +1,1013 @@
+r"""
+Destriping map maker: the correlated noise as offsets constant over baselines, one per
+detector, and a common mode of all the detectors, found together with the map.
+
+The method of Madam (Keihänen et al. 2010, A&A 510, A57). The TOD is
+:math:`y = P m + F a + n`: :math:`P` the pointing, :math:`m` the map, :math:`F a` the
+correlated noise and :math:`n` white noise of covariance :math:`C_n`. For the sample
+:math:`t` of detector :math:`j`, in the baseline :math:`k`,
+
+.. math::
+
+    y_{tj} = m_{p(t, j)} + a_{kj} + c_t + n_{tj},
+
+with :math:`a_{kj}` the offset of the baseline and :math:`c_t` the common mode, one
+unknown per sample and the same for every detector: the atmosphere, which changes
+faster than the baselines. The common mode in the model, with one offset per subscan,
+is the default of the destriper of G. de Gasperis for MISTRAL (2026). It is optional
+here; without it :math:`F` holds the offsets only. The unknowns :math:`a`, offsets and
+common mode, solve (eq. 7 of Keihänen et al., without the noise prior)
+
+.. math::
+
+    F^T C_n^{-1} Z F\,a = F^T C_n^{-1} Z\,y, \qquad
+    Z = I - P\,(P^T C_n^{-1} P)^{-1} P^T C_n^{-1},
+
+where :math:`Z` removes from a TOD its binned map read back along the pointing; the
+map is the binned map of the TOD without them (their eq. 10),
+:math:`m = (P^T C_n^{-1} P)^{-1} P^T C_n^{-1} (y - F a)`.
+
+Whatever is in the model comes back: with :math:`y \to y - F b` the solution is
+:math:`a - b` and the map does not change. What is not in it (a common mode removed
+before with one gain per detector, a slope per subscan) is lost for the map: the TOD
+goes to the destriper calibrated and not cleaned.
+"""
+
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from itertools import pairwise
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict
+from scipy.sparse import csr_array
+from scipy.stats import median_abs_deviation
+
+from .._lib.parallel import _resolve_workers
+from .._typing import ResidualNorm
+from ..map import MapGeometry, MapResult
+from ..masks import RadiusMask
+from ..tod import Scan, TimeOrderedData
+from ._maps import _bin
+from ._noise import InverseNoise
+from ._pointing import _pointing_matrix
+from ._solver import _conjugate_gradient
+
+__all__ = ["Baselines", "destripe", "destriped_map"]
+
+logger = logging.getLogger(__name__)
+
+# samples of a block of CommonModeOperator, at least: with some hundreds of detectors
+# the arrays of a block are a few MB
+_BLOCK = 2048
+
+# the fit of the plane of a destriped map without a mask: the pixels farther than
+# _PLANE_CLIP standard deviations from the plane are the source, and are left out; the
+# fit is repeated until they do not change, _PLANE_MAXITER times at most
+_PLANE_CLIP = 3.0
+_PLANE_MAXITER = 100
+
+
+class Baselines(BaseModel):
+    """
+    Correlated noise found by the destriper: the offsets, one per baseline and per
+    detector, and the common mode, one value per sample.
+
+    Attributes
+    ----------
+    amplitudes : :class:`~numpy.ndarray` of float64
+        Offset of every baseline of every detector, in the unit of the TOD: the
+        correlated noise of the detector as a constant over the baseline. Shape
+        ``(n_baselines, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        First sample of every baseline, followed by ``n_samples``: baseline ``k`` is
+        ``signal[starts[k]:starts[k + 1]]``, as ``segments`` of
+        :class:`~tolomeo.tod.TimeOrderedData`. Shape ``(n_baselines + 1,)``.
+    n_iter : int
+        Iterations of the solver.
+    residual : float
+        Relative residual at which the solver stopped.
+    converged : bool
+        Whether the solver reached its tolerance, as the ``converged`` of
+        :class:`~tolomeo.map.MapResult`.
+    common_mode : :class:`~numpy.ndarray` of float64, optional
+        Common mode of all the detectors at every sample, in the unit of the TOD; the
+        offsets of every baseline then have zero mean over the detectors. Shape
+        ``(n_samples,)``. Defaults to ``None``: a model without common mode.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
+
+    amplitudes: NDArray[np.float64]  # shape (n_baselines, n_det)
+    starts: NDArray[np.int64]  # shape (n_baselines + 1,)
+    n_iter: int
+    residual: float
+    converged: bool
+    common_mode: NDArray[np.float64] | None = None  # shape (n_samples,)
+
+
+def baseline_starts(
+    tod: TimeOrderedData, length: float | None = None
+) -> NDArray[np.int64]:
+    """
+    Boundaries of the baselines: every subscan cut into baselines of about ``length``.
+
+    No baseline crosses the end of a subscan (``tod.segments``), where the telescope
+    turns. A subscan of ``n`` samples is cut into
+    ``max(1, round(n / (length * tod.sample_rate)))`` baselines of equal length, to
+    one sample: none is much shorter than the others.
+
+    Parameters
+    ----------
+    tod : :class:`~tolomeo.tod.TimeOrderedData`
+        The TOD, with its subscans (``segments``) and its ``sample_rate``.
+    length : float, optional
+        Length of a baseline, in seconds. Positive. Defaults to ``None``: one baseline
+        per subscan, the starting point that Madam suggests without the noise prior
+        (Keihänen et al. 2010, Sect. 9).
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of int64
+        First sample of every baseline, followed by ``n_samples``. Shape
+        ``(n_baselines + 1,)``.
+
+    Raises
+    ------
+    ValueError
+        If ``length`` is not positive, or shorter than one sample.
+    """
+    if length is None:
+        return tod.segments.copy()
+
+    if length <= 0:
+        raise ValueError(f"`length` must be positive, got {length}.")
+    if length < 1 / tod.sample_rate:
+        raise ValueError(
+            f"`length` must be at least one sample, {1 / tod.sample_rate:.3g} s, got "
+            f"{length} s."
+        )
+
+    n_baselines = np.maximum(
+        1, np.round(np.diff(tod.segments) / (length * tod.sample_rate))
+    ).astype(np.int64)
+
+    firsts = []
+    for (start, stop), count in zip(pairwise(tod.segments), n_baselines, strict=True):
+        samples = np.arange(start, stop)
+        pieces = np.array_split(samples, count)
+        firsts.append([piece[0] for piece in pieces])
+
+    return np.concatenate(firsts + [[tod.n_samples]])
+
+
+def _expand(
+    amplitudes: NDArray[np.float64], starts: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """
+    :math:`F a`: the offset of every baseline on each of its samples.
+
+    Parameters
+    ----------
+    amplitudes : :class:`~numpy.ndarray` of float64
+        One offset per baseline and per detector. Shape ``(n_baselines, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines (:func:`baseline_starts`). Shape
+        ``(n_baselines + 1,)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        A TOD. Shape ``(n_samples, n_det)``.
+    """
+    return np.repeat(amplitudes, np.diff(starts), axis=0)
+
+
+def _sum_baselines(
+    values: NDArray[np.float64], starts: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """
+    :math:`F^T x`: the sum of the samples of every baseline, detector by detector.
+
+    Parameters
+    ----------
+    values : :class:`~numpy.ndarray` of float64
+        A TOD. Shape ``(n_samples, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines (:func:`baseline_starts`). Shape
+        ``(n_baselines + 1,)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        Shape ``(n_baselines, n_det)``.
+    """
+    return np.add.reduceat(values, starts[:-1], axis=0)
+
+
+def _remove_binned_map(
+    values: NDArray[np.float64],
+    pixels: NDArray[np.integer],
+    used: NDArray[np.bool_],
+    weights: NDArray[np.float64],
+    n_pixels: int,
+) -> NDArray[np.float64]:
+    r"""
+    :math:`Z x`: a TOD without its binned map read back along the pointing.
+
+    The binned map is :math:`(P^T C_n^{-1} P)^{-1} P^T C_n^{-1} x`, the mean of the used
+    samples of every pixel weighted by the detectors (see ``_bin`` in
+    ``mapmaking/_maps.py``); the samples that are not used (flagged, or outside the
+    map) are 0 in the result, as they have no weight.
+
+    Parameters
+    ----------
+    values : :class:`~numpy.ndarray` of float64
+        A TOD. Shape ``(n_samples, n_det)``.
+    pixels, used : :class:`~numpy.ndarray`
+        Pixel of every sample, and whether it is used, as from ``_pointing_matrix``
+        and the flags of the TOD. Shape ``(n_samples, n_det)``.
+    weights : :class:`~numpy.ndarray` of float64
+        :math:`C_n^{-1}` of every detector, :math:`1/\sigma_j^2` up to a factor common
+        to all of them. Shape ``(n_det,)``.
+    n_pixels : int
+        Pixels of the map.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        Shape ``(n_samples, n_det)``.
+    """
+    num = _bin(pixels, used, n_pixels, values=values, det_weights=weights)
+    den = _bin(pixels, used, n_pixels, det_weights=weights)
+    binned = np.divide(num, den, out=np.zeros_like(num), where=den > 0)
+    return np.subtract(values, binned[pixels], out=np.zeros_like(values), where=used)
+
+
+def _baseline_blocks(starts: NDArray[np.int64]) -> list[tuple[int, int, slice]]:
+    """
+    The TOD cut into blocks of whole baselines, of at least ``_BLOCK`` samples each.
+
+    Parameters
+    ----------
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines (:func:`baseline_starts`). Shape
+        ``(n_baselines + 1,)``.
+
+    Returns
+    -------
+    list of tuple
+        ``(first, last, rows)`` for every block: it holds the baselines
+        ``first .. last - 1``, which are the samples ``rows`` of the TOD.
+    """
+    blocks = []
+    first = 0
+    for last in range(1, len(starts)):
+        long_enough = starts[last] - starts[first] >= _BLOCK
+        if long_enough or last == len(starts) - 1:
+            blocks.append((first, last, slice(int(starts[first]), int(starts[last]))))
+            first = last
+    return blocks
+
+
+def _inverse_or_zero(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``1 / values``, and 0 where ``values`` is 0."""
+    return np.divide(1.0, values, out=np.zeros_like(values), where=values > 0)
+
+
+class DestripingOperator:
+    r"""
+    The matrix of the offsets, :math:`A = F^T C_n^{-1} Z F`, for the solvers of
+    ``mapmaking/_solver.py`` (a ``CGOperator``).
+
+    The unknowns are the offsets flattened, ``amplitudes.ravel()``: shape
+    ``(n_baselines * n_det,)``. :math:`A` is singular: an offset common to every
+    baseline of every detector is taken by the map, and :math:`Z` removes it
+    (Keihänen et al. 2010), so :math:`A\,\mathbf{1} = 0`: :func:`destripe` sets the
+    mean of the solution to 0.
+
+    The solver never goes back to the TOD. With :math:`B = P^T C_n^{-1} F`, sparse of
+    shape ``(n_pixels, n_baselines * n_det)``, and the diagonal
+    :math:`M = P^T C_n^{-1} P` and :math:`D = F^T C_n^{-1} F`,
+
+    .. math::
+
+        A = D - B^T M^{-1} B.
+
+    :math:`B_{p,(k,j)} = w_j N_{p,kj}`, with :math:`N_{p,kj}` the used samples of
+    baseline :math:`k` of detector :math:`j` in pixel :math:`p`: every used sample is
+    in one baseline and one pixel, so :math:`M` is the sum of the rows of :math:`B`
+    and :math:`D` the sum of its columns.
+
+    Parameters
+    ----------
+    pixels, used : :class:`~numpy.ndarray`
+        Pixel of every sample, and whether it is used. Shape ``(n_samples, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines. Shape ``(n_baselines + 1,)``.
+    weights : :class:`~numpy.ndarray` of float64
+        :math:`C_n^{-1}` of every detector. Shape ``(n_det,)``.
+    n_pixels : int
+        Pixels of the map.
+    """
+
+    def __init__(
+        self,
+        pixels: NDArray[np.integer],
+        used: NDArray[np.bool_],
+        starts: NDArray[np.int64],
+        weights: NDArray[np.float64],
+        n_pixels: int,
+    ) -> None:
+        self.pixels = pixels
+        self.used = used
+        self.starts = starts
+        self.weights = weights
+        self.n_pixels = n_pixels
+
+        n_used = _sum_baselines(used.astype(float), starts)
+        diagonal = n_used * self.weights
+        self._shape = diagonal.shape  # (n_baselines, n_det)
+        self._diagonal = diagonal.ravel()
+        self._inverse_diagonal = np.divide(
+            1.0, diagonal, out=np.zeros_like(diagonal), where=diagonal > 0
+        )
+
+        # B: the column of (k, j) is k * n_det + j, as in amplitudes.ravel(), and the
+        # samples of a baseline in the same pixel are summed into w_j N_{p,kj}
+        n_baselines, n_det = self._shape
+        sample_baseline = np.repeat(np.arange(n_baselines), np.diff(starts))
+        sample_column = sample_baseline[:, None] * n_det + np.arange(n_det)
+
+        values = np.broadcast_to(self.weights, used.shape)[used]
+        rows = self.pixels[used]
+        columns = sample_column[used]
+        self._coupling = csr_array(
+            (values, (rows, columns)), shape=(n_pixels, n_baselines * n_det)
+        )
+
+        pixel_weights = self._coupling.sum(axis=1)  # M
+        self._inverse_pixel_weights = np.divide(
+            1.0,
+            pixel_weights,
+            out=np.zeros_like(pixel_weights),
+            where=pixel_weights > 0,
+        )
+
+    def project(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        :math:`A x = D x - B^T M^{-1} B\,x`, on vectors of the pixels and of the offsets
+        only: :math:`B x` is the numerator of the binned map of the offsets,
+        :math:`M^{-1} B x` that map, and :math:`B^T` sums it, weighted, over every
+        baseline.
+
+        Parameters
+        ----------
+        x : :class:`~numpy.ndarray` of float64
+            Offsets, flattened. Shape ``(n_baselines * n_det,)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det,)``.
+        """
+        offsets_map = self._inverse_pixel_weights * (self._coupling @ x)
+        return self._diagonal * x - self._coupling.T @ offsets_map
+
+    def right_hand_side(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        The right-hand side of the system, :math:`b = F^T C_n^{-1} Z\,y`.
+
+        Computed as :math:`F^T C_n^{-1} y - B^T M^{-1} P^T C_n^{-1} y`, with
+        :math:`B = P^T C_n^{-1} F` and :math:`M = P^T C_n^{-1} P` of the operator: the
+        same :math:`Z` as in :meth:`project`, without a TOD in between.
+
+        Parameters
+        ----------
+        signal : :class:`~numpy.ndarray` of float64
+            The TOD :math:`y`. Shape ``(n_samples, n_det)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            Flattened as the offsets. Shape ``(n_baselines * n_det,)``.
+        """
+        # P^T C_n^-1 y: the numerator of the binned map of the data
+        binned = _bin(
+            self.pixels,
+            self.used,
+            self.n_pixels,
+            values=signal,
+            det_weights=self.weights,
+        )
+        # F^T C_n^-1 y: the used samples, weighted, summed over every baseline; the
+        # others set to 0 and not multiplied by it, since a NaN times 0 is NaN
+        weighted = np.where(self.used, signal, 0.0)
+        weighted *= self.weights
+        summed = _sum_baselines(weighted, self.starts).ravel()
+
+        return summed - self._coupling.T @ (self._inverse_pixel_weights * binned)
+
+    def precondition(self, r: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        :math:`D^{-1} r`, with :math:`D = F^T C_n^{-1} F` diagonal: for a baseline of
+        detector :math:`j`, its used samples times :math:`w_j`.
+
+        Parameters
+        ----------
+        r : :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det,)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det,)``; 0 for a baseline without used samples.
+        """
+        return r * self._inverse_diagonal.ravel()
+
+
+class CommonModeOperator:
+    r"""
+    The matrix of the offsets and of the common mode, :math:`A = F^T C_n^{-1} Z F`, for
+    the solvers of ``mapmaking/_solver.py`` (a ``CGOperator``).
+
+    The unknowns are the offsets flattened, ``amplitudes.ravel()``, followed by the
+    common mode: shape ``(n_baselines * n_det + n_samples,)``.
+
+    :class:`DestripingOperator` never goes back to the TOD, but here that does not pay:
+    an unknown per sample makes :math:`P^T C_n^{-1} F` as large as the TOD, and
+    :math:`F^T C_n^{-1} F` is no longer diagonal, since a sample has both an offset and
+    a common mode. So :math:`F^T C_n^{-1} Z x` is computed as it is written, in two
+    passes over the TOD :math:`x`:
+
+    1. the binned map of :math:`x`, with all the detectors;
+    2. :math:`x` without that map read back along the pointing, weighted, and summed
+       twice: over the samples of every baseline of every detector, :math:`F^T` of the
+       offsets, and over the detectors at every sample, :math:`F^T` of the common mode.
+
+    With :math:`x = y` it is the right-hand side, with :math:`x = F a` the matrix
+    applied to the unknowns. The passes go through blocks of whole baselines, shared
+    among the threads: no array as large as the TOD is created. The result changes at
+    rounding level with ``workers``.
+
+    :math:`A` is singular. Its kernel holds the unknowns that the map can take:
+
+    * a constant, on the offsets or on the common mode;
+    * a gradient of the sky :math:`\mathbf g`: a detector at :math:`\mathbf r_j` from
+      the boresight :math:`\mathbf r(t)` sees
+      :math:`\mathbf g \cdot \mathbf r(t) + \mathbf g \cdot \mathbf r_j`, a common mode
+      plus an offset. This holds up to the size of a pixel, and if the field does not
+      rotate during the scan;
+
+    and a constant moved from the offsets of a baseline to its common mode, which does
+    not change :math:`F a`. The system is consistent and the conjugate gradient
+    converges.
+
+    Parameters
+    ----------
+    pixels, used : :class:`~numpy.ndarray`
+        Pixel of every sample, and whether it is used. Shape ``(n_samples, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines. Shape ``(n_baselines + 1,)``.
+    weights : :class:`~numpy.ndarray` of float64
+        :math:`C_n^{-1}` of every detector. Shape ``(n_det,)``.
+    n_pixels : int
+        Pixels of the map.
+    workers : int
+        Threads, already resolved by ``_resolve_workers``. Defaults to ``1``.
+    """
+
+    def __init__(
+        self,
+        pixels: NDArray[np.integer],
+        used: NDArray[np.bool_],
+        starts: NDArray[np.int64],
+        weights: NDArray[np.float64],
+        n_pixels: int,
+        workers: int = 1,
+    ) -> None:
+        self.used = used
+        self.starts = starts
+        self.weights = weights
+        self.n_pixels = n_pixels
+
+        # the samples that are not used go to a virtual pixel after the last one, as in
+        # gls_map: the binning needs no mask. int32 is half the memory of the pixels
+        self.pixels = pixels.astype(np.int32)
+        self.pixels[~used] = n_pixels
+
+        self._shape = (len(starts) - 1, used.shape[1])  # (n_baselines, n_det)
+        self._n_offsets = self._shape[0] * self._shape[1]
+
+        # contiguous blocks for every thread; never more threads than blocks
+        blocks = _baseline_blocks(starts)
+        edges = np.linspace(0, len(blocks), min(workers, len(blocks)) + 1, dtype=int)
+        self._ranges = [blocks[i:j] for i, j in pairwise(edges)]
+
+        # M = P^T C_n^-1 P, and the diagonal of F^T C_n^-1 F: the weights of the used
+        # samples summed over every pixel, every baseline and every sample
+        pixel_weights = np.zeros(n_pixels + 1)
+        diagonal = np.empty(self._n_offsets + len(used))
+        offsets, common_mode = self._split(diagonal)
+        for first, last, rows in blocks:
+            block = np.where(used[rows], weights, 0.0)
+            pixel_weights += self._bin_block(block, rows)
+            offsets[first:last] = _sum_baselines(
+                block, starts[first : last + 1] - rows.start
+            )
+            common_mode[rows] = block.sum(axis=1)
+
+        pixel_weights[n_pixels] = 0.0  # the map read back in the virtual pixel is 0
+        self._inverse_pixel_weights = _inverse_or_zero(pixel_weights)
+        self._inverse_diagonal = _inverse_or_zero(diagonal)
+
+    def _split(
+        self, x: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """
+        The offsets ``(n_baselines, n_det)`` and the common mode ``(n_samples,)`` of a
+        vector of the unknowns. They are views: writing in them writes in ``x``.
+        """
+        return x[: self._n_offsets].reshape(self._shape), x[self._n_offsets :]
+
+    def _bin_block(
+        self, values: NDArray[np.float64], rows: slice
+    ) -> NDArray[np.float64]:
+        """Sum of ``values``, the samples ``rows`` of a TOD, in every pixel."""
+        return np.bincount(
+            self.pixels[rows].ravel(),
+            weights=values.ravel(),
+            minlength=self.n_pixels + 1,
+        )
+
+    def _template_sums(
+        self, tod_block: Callable[[int, int, slice], NDArray[np.float64]]
+    ) -> NDArray[np.float64]:
+        r"""
+        :math:`F^T C_n^{-1} Z x`, in the two passes of the class.
+
+        Parameters
+        ----------
+        tod_block : callable
+            ``tod_block(first, last, rows)`` gives the samples ``rows`` of :math:`x`,
+            those of the baselines ``first .. last - 1``, for every detector. It is
+            called from several threads. What it gives for a sample that is not used
+            does not matter, NaN included.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            The sums over the baselines, flattened as the offsets, followed by the sums
+            over the detectors. Shape ``(n_baselines * n_det + n_samples,)``.
+        """
+        out = np.empty(self._n_offsets + len(self.used))
+        offsets, common_mode = self._split(out)
+
+        def bin_blocks(blocks: list) -> NDArray[np.float64]:
+            """First pass: numerator of the binned map, from some of the blocks."""
+            total = np.zeros(self.n_pixels + 1)
+            for first, last, rows in blocks:
+                block = self.weights * tod_block(first, last, rows)
+                total += self._bin_block(block, rows)
+            return total
+
+        def sum_blocks(blocks: list) -> None:
+            """Second pass: every thread writes the rows of its own blocks."""
+            for first, last, rows in blocks:
+                rest = tod_block(first, last, rows) - binned[self.pixels[rows]]
+                rest *= self.weights
+                rest[~self.used[rows]] = 0.0
+                offsets[first:last] = _sum_baselines(
+                    rest, self.starts[first : last + 1] - rows.start
+                )
+                common_mode[rows] = rest.sum(axis=1)
+
+        with ThreadPoolExecutor(max_workers=len(self._ranges)) as executor:
+            binned = sum(executor.map(bin_blocks, self._ranges))
+            # a sample that is not used can be NaN, and 0 * NaN is NaN
+            binned[self.n_pixels] = 0.0
+            binned *= self._inverse_pixel_weights
+            # list() waits for the threads, and raises here what they raised
+            list(executor.map(sum_blocks, self._ranges))
+
+        return out
+
+    def project(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        :math:`A x = F^T C_n^{-1} Z F\,x`.
+
+        Parameters
+        ----------
+        x : :class:`~numpy.ndarray` of float64
+            Offsets, flattened, and common mode. Shape
+            ``(n_baselines * n_det + n_samples,)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det + n_samples,)``.
+        """
+        offsets, common_mode = self._split(x)
+
+        def model(first: int, last: int, rows: slice) -> NDArray[np.float64]:
+            """``F x`` of a block: the offset of every sample plus its common mode."""
+            block = _expand(offsets[first:last], self.starts[first : last + 1])
+            block += common_mode[rows, None]
+            return block
+
+        return self._template_sums(model)
+
+    def right_hand_side(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        The right-hand side of the system, :math:`b = F^T C_n^{-1} Z\,y`.
+
+        Parameters
+        ----------
+        signal : :class:`~numpy.ndarray` of float64
+            The TOD :math:`y`. Shape ``(n_samples, n_det)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            As the unknowns. Shape ``(n_baselines * n_det + n_samples,)``.
+        """
+        return self._template_sums(lambda first, last, rows: signal[rows])
+
+    def precondition(self, r: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        ``r`` divided by the diagonal of :math:`F^T C_n^{-1} F`: the weights of the used
+        samples summed over every baseline and, for the common mode, over the detectors
+        at every sample.
+
+        Parameters
+        ----------
+        r : :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det + n_samples,)``.
+
+        Returns
+        -------
+        :class:`~numpy.ndarray` of float64
+            Shape ``(n_baselines * n_det + n_samples,)``; 0 for an unknown without used
+            samples, which therefore stays 0 in the solver.
+        """
+        return r * self._inverse_diagonal
+
+
+def _pointing_and_weights(
+    scan: Scan,
+    geometry: MapGeometry,
+    inv_noise: InverseNoise | None,
+    workers: int,
+) -> tuple[NDArray[np.uintp], NDArray[np.bool_], NDArray[np.float64]]:
+    """
+    Pixel of every sample, whether it is used, and the weight of every detector: what
+    :func:`destripe` and :func:`destriped_map` both need.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.tod.Scan`
+        The scan, with its pointing, its detector offsets and its flags.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid.
+    inv_noise : :class:`~tolomeo.mapmaking.InverseNoise` or None
+        Noise model of ``scan``, whose ``lag_zero`` are the weights; None gives the
+        same weight, 1, to every detector.
+    workers : int
+        Threads of the pointing, already resolved by ``_resolve_workers``.
+
+    Returns
+    -------
+    pixels : :class:`~numpy.ndarray` of uintp
+        Flat pixel of every sample (``_pointing_matrix``). Shape ``(n_samples, n_det)``.
+    used : :class:`~numpy.ndarray` of bool
+        True for the samples inside the map and not flagged in ``scan.tod.flags``.
+        Shape ``(n_samples, n_det)``.
+    weights : :class:`~numpy.ndarray` of float64
+        :math:`C_n^{-1}` of every detector, up to a common factor. Shape ``(n_det,)``.
+
+    Raises
+    ------
+    ValueError
+        If ``inv_noise`` is not of the detectors of ``scan``.
+    """
+    pixels, valid = _pointing_matrix(
+        coords=scan.pointing, offsets=scan.offsets, geometry=geometry, workers=workers
+    )
+    used = valid & scan.tod.flags[:, None]
+
+    if inv_noise is None:
+        weights = np.ones(scan.tod.n_det)
+    else:
+        inv_noise.check_scan(scan)
+        weights = inv_noise.lag_zero
+
+    return pixels, used, weights
+
+
+def destripe(
+    scan: Scan,
+    geometry: MapGeometry,
+    inv_noise: InverseNoise | None = None,
+    *,
+    common_mode: bool = True,
+    baseline_length: float | None = None,
+    residual_norm: ResidualNorm = "plain",
+    tol: float = 1e-6,
+    maxiter: int = 300,
+    workers: int | None = None,
+) -> Baselines:
+    r"""
+    Correlated noise of a scan, as the offsets of its baselines and a common mode: the
+    solution of :math:`F^T C_n^{-1} Z F\,a = F^T C_n^{-1} Z\,y` with the conjugate
+    gradient.
+
+    The samples outside the map or flagged in ``scan.tod.flags`` are not used, as in
+    :func:`~tolomeo.mapmaking.gls_map`.
+
+    The data do not determine everything, and the map keeps what is left:
+
+    * its mean is arbitrary: the offsets, or the common mode, are given zero mean after
+      the solver;
+    * with the common mode a gradient of the sky over the whole map is arbitrary too
+      (see :class:`CommonModeOperator`): :func:`destriped_map` removes a plane;
+    * without subscans in two crossed directions, a sky that changes only across the
+      subscans is the same as an offset per subscan: stripes stay in the map.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.tod.Scan`
+        Calibrated scan, not cleaned: a common mode or a slope removed before takes some
+        sky with it, which the destriper can give back only if it is in its model.
+        ``scan.tod.signal`` is ``(n_samples, n_det)`` float64 without NaN,
+        ``scan.tod.flags`` is ``(n_samples,)`` bool with ``True`` for a good sample.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid of :math:`Z`, the resolution of the destriping.
+    inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
+        Noise model of ``scan``: its ``lag_zero`` is :math:`C_n^{-1}`, up to a factor
+        common to the detectors, which without the noise prior does not change the
+        offsets. Defaults to ``None``: the same weight for every detector.
+    common_mode : bool
+        Whether the model has a common mode: one unknown per sample, the same for all
+        the detectors, as the atmosphere. It assumes that the detectors have the same
+        response to it, so the scan must be calibrated. Without it the noise that
+        changes faster than the baselines stays in the map. Defaults to ``True``.
+    baseline_length : float, optional
+        Length of a baseline, in seconds (see :func:`baseline_starts`). Defaults to
+        ``None``: one baseline per subscan.
+    residual_norm : :class:`~tolomeo._typing.ResidualNorm`
+        Norm of the relative residual that stops the solver, as in
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``"plain"``.
+    tol : float
+        Relative residual at which the solver stops. Defaults to ``1e-6``.
+    maxiter : int
+        Maximum number of iterations of the solver. Defaults to ``300``.
+    workers : int, optional
+        Threads of the pointing and, with the common mode, of the solver, with SciPy's
+        convention. Defaults to ``None``: one.
+
+    Returns
+    -------
+    :class:`Baselines`
+        The offsets, their boundaries, the common mode and the convergence of the
+        solver.
+
+    Raises
+    ------
+    ValueError
+        If ``inv_noise`` is not of the detectors of ``scan``, if ``baseline_length`` is
+        not positive, or if ``common_mode`` is True with a single detector, whose
+        common mode would be its whole TOD, sky included.
+    """
+    if common_mode and scan.tod.n_det == 1:
+        raise ValueError(
+            "The common mode needs more than one detector: with one it is the whole "
+            "TOD. Use `common_mode=False`."
+        )
+
+    workers = _resolve_workers(workers)
+    starts = baseline_starts(scan.tod, baseline_length)
+    pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
+
+    n_pixels = geometry.n_pixels
+    if common_mode:
+        operator = CommonModeOperator(pixels, used, starts, weights, n_pixels, workers)
+    else:
+        operator = DestripingOperator(pixels, used, starts, weights, n_pixels)
+
+    # b = F^T C_n^-1 Z y: the data without their binned map, weighted, per baseline
+    b = operator.right_hand_side(scan.tod.signal)
+
+    x = np.zeros_like(b)
+
+    n_iter, residual = _conjugate_gradient(b, x, operator, residual_norm, tol, maxiter)
+    n_offsets = (len(starts) - 1) * scan.tod.n_det
+    amplitudes = x[:n_offsets].reshape(len(starts) - 1, scan.tod.n_det)
+    common = None
+
+    # what is not determined is fixed here, without changing the map but for its mean
+    if common_mode:
+        # an offset common to all the detectors of a baseline is a common mode too
+        shared = amplitudes.mean(axis=1, keepdims=True)
+        amplitudes -= shared
+        common = x[n_offsets:] + _expand(shared, starts)[:, 0]
+        common -= common.mean()
+    else:
+        amplitudes -= amplitudes.mean()
+
+    return Baselines(
+        amplitudes=amplitudes,
+        starts=starts,
+        n_iter=n_iter,
+        residual=residual,
+        converged=bool(residual <= tol),
+        common_mode=common,
+    )
+
+
+def _fit_plane(
+    image: NDArray[np.float64],
+    weights: NDArray[np.float64],
+    background: NDArray[np.bool_] | None = None,
+) -> NDArray[np.float64]:
+    r"""
+    Plane :math:`c_0 + c_x x + c_y y` of a map, from the pixels without the source.
+
+    The coefficients minimize :math:`\sum_p w_p (m_p - c_0 - c_x x_p - c_y y_p)^2`, with
+    :math:`w_p` the weight map: the pixels of the edge, seen a few times, count less.
+
+    Without ``background`` the source is found by its amplitude. The fit starts from all
+    the pixels; those whose residual, times :math:`\sqrt{w_p}`, is farther than
+    ``_PLANE_CLIP`` standard deviations from the median are left out, and the fit is
+    repeated until they do not change. The standard deviation comes from the median
+    absolute deviation, which the source hardly changes.
+
+    Parameters
+    ----------
+    image : :class:`~numpy.ndarray` of float64
+        The map, NaN in the pixels without samples. Shape ``(ny, nx)``.
+    weights : :class:`~numpy.ndarray` of float64
+        Weight map, 0 in the pixels without samples. Shape ``(ny, nx)``.
+    background : :class:`~numpy.ndarray` of bool, optional
+        True for the pixels without the source, the only ones used. Shape ``(ny, nx)``.
+        Defaults to ``None``: found by their amplitude.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The plane in every pixel, also in those without samples. Shape ``(ny, nx)``.
+
+    Raises
+    ------
+    ValueError
+        If fewer than 3 pixels are left for the fit.
+    """
+    ny, nx = image.shape
+    # from -1 to 1 over the map, so that the three columns have the same size
+    y, x = np.meshgrid(np.linspace(-1, 1, ny), np.linspace(-1, 1, nx), indexing="ij")
+    columns = np.stack([np.ones_like(image), x, y], axis=-1)  # (ny, nx, 3)
+    root = np.sqrt(weights)
+
+    seen = weights > 0
+    used = seen if background is None else seen & background
+    for _ in range(_PLANE_MAXITER):
+        if used.sum() < 3:
+            raise ValueError(
+                f"Only {used.sum()} pixels to fit the plane of the map: it needs at "
+                "least 3 outside the source. Use a smaller mask."
+            )
+        coefficients, *_ = np.linalg.lstsq(
+            columns[used] * root[used, None], image[used] * root[used]
+        )
+        plane = columns @ coefficients
+        if background is not None:
+            break
+
+        residual = np.where(seen, (image - plane) * root, np.nan)
+        center = np.median(residual[used])
+        sigma = median_abs_deviation(residual[used], scale="normal")
+        # NaN is not <= : the pixels without samples stay out. A map without noise has
+        # sigma = 0, and keeps the pixels on the plane
+        kept = np.abs(residual - center) <= _PLANE_CLIP * sigma
+        if np.array_equal(kept, used) or kept.sum() < 3:
+            break
+        used = kept
+
+    return plane
+
+
+def destriped_map(
+    scan: Scan,
+    geometry: MapGeometry,
+    baselines: Baselines,
+    inv_noise: InverseNoise | None = None,
+    *,
+    mask: RadiusMask | None = None,
+    workers: int | None = None,
+) -> MapResult:
+    r"""
+    Map of a scan without the offsets of its baselines and its common mode: the binned
+    map of :math:`y - F a`, weighted by :math:`C_n^{-1}` (Keihänen et al. 2010, eq. 10).
+
+    With the common mode the data do not determine the mean of the map nor a gradient of
+    the sky over the whole field (see :class:`CommonModeOperator`): what the solver
+    leaves there is not a measurement. So a plane, fitted on the pixels without the
+    source, is removed from the map, whose background is then 0. A real gradient of the
+    sky as large as the field is removed with it.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.tod.Scan`
+        The scan given to :func:`destripe`.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid; the map has shape ``(ny, nx)``. It may be finer than the one of
+        :func:`destripe`.
+    baselines : :class:`Baselines`
+        The offsets, and the common mode if any, of :func:`destripe`.
+    inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
+        The noise model given to :func:`destripe`, for the weights of the detectors.
+        Defaults to ``None``: the same weight for every detector.
+    mask : :class:`~tolomeo.masks.RadiusMask`, optional
+        Where the source is: the pixels inside its radius are not used to fit the plane.
+        It is needed when the source fills a large part of the map. Not used without the
+        common mode. Defaults to ``None``: the source is found by its amplitude.
+    workers : int, optional
+        Threads of the pointing. Defaults to ``None``: one.
+
+    Returns
+    -------
+    :class:`~tolomeo.map.MapResult`
+        The map, with the hits, the weight map, ``n_iter`` and ``residual`` of
+        ``baselines`` and the metadata of the scan (unit, frequency, gain, source,
+        MJD), as from :func:`~tolomeo.mapmaking.gls_map`.
+
+    Raises
+    ------
+    ValueError
+        If ``baselines`` is not of ``scan`` (another number of samples or of
+        detectors), or if ``mask`` leaves fewer than 3 pixels to fit the plane.
+    """
+
+    if baselines.starts[-1] != scan.tod.n_samples:
+        raise ValueError(
+            f"The baselines end at sample {baselines.starts[-1]}, but the scan has "
+            f"{scan.tod.n_samples}: they are not of this scan."
+        )
+    if baselines.amplitudes.shape[1] != scan.tod.n_det:
+        raise ValueError(
+            f"The baselines have {baselines.amplitudes.shape[1]} detectors, the scan "
+            f"{scan.tod.n_det}: they are not of this scan."
+        )
+
+    workers = _resolve_workers(workers)
+
+    pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
+
+    cleaned = scan.tod.signal - _expand(baselines.amplitudes, baselines.starts)
+    if baselines.common_mode is not None:
+        cleaned -= baselines.common_mode[:, None]
+
+    num = _bin(pixels, used, geometry.n_pixels, values=cleaned, det_weights=weights)
+    den = _bin(pixels, used, geometry.n_pixels, det_weights=weights)
+    hits = _bin(pixels, used, geometry.n_pixels).astype(np.int64)
+
+    image = np.divide(num, den, out=np.full_like(num, np.nan), where=den > 0)
+
+    shape = (geometry.ny, geometry.nx)
+    image, den = image.reshape(shape), den.reshape(shape)
+
+    if baselines.common_mode is not None:
+        background = None
+        if mask is not None:
+            # a pixel is of the background if none of its samples is on the source
+            on_source = used & ~mask.build(scan, geometry)
+            source_hits = _bin(pixels, on_source, geometry.n_pixels)
+            background = source_hits.reshape(shape) == 0
+        plane = _fit_plane(image, den, background)
+        image = image - plane
+        logger.info(
+            "[DESTRIPER] Removed a plane: from one side of the map to the other it "
+            f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
+            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})"
+        )
+
+    el = np.rad2deg(scan.pointing.el)
+    mean_el = np.nanmean(el[used.any(axis=1)])
+
+    return MapResult(
+        image=image,
+        hits=hits.reshape(shape),
+        n_iter=baselines.n_iter,
+        residual=baselines.residual,
+        geometry=geometry,
+        weights=den,
+        converged=baselines.converged,
+        unit=scan.tod.unit,
+        temperature_type=scan.tod.temperature_type,
+        frequency=scan.tod.frequency,
+        solver="cg",
+        source_name=scan.pointing.source_name,
+        mjd=float(np.nanmin(scan.tod.time)),
+        mean_elevation=float(mean_el),
+        gain=scan.tod.gain,
+    )

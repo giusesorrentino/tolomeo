@@ -1,4 +1,13 @@
+from ._destriper import Baselines, destripe, destriped_map
 from ._maps import binned_map, gls_map
 from ._noise import InverseNoise, estimate_inverse_noise
 
-__all__ = ["InverseNoise", "binned_map", "estimate_inverse_noise", "gls_map"]
+__all__ = [
+    "Baselines",
+    "InverseNoise",
+    "binned_map",
+    "destripe",
+    "destriped_map",
+    "estimate_inverse_noise",
+    "gls_map",
+]

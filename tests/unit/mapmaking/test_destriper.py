@@ -1,0 +1,756 @@
+import numpy as np
+import pytest
+
+from tests.common import (
+    ARCSEC,
+    DEC0,
+    MJD_START,
+    PIXEL_SIZE,
+    RA0,
+    SAMPLE_RATE,
+    make_two_passes,
+    pixelized_source,
+    with_signal,
+)
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking._destriper import (
+    _BLOCK,
+    CommonModeOperator,
+    DestripingOperator,
+    _baseline_blocks,
+    _expand,
+    _fit_plane,
+    _remove_binned_map,
+    _sum_baselines,
+    baseline_starts,
+    destripe,
+    destriped_map,
+)
+from tolomeo.mapmaking._pointing import _pointing_matrix
+from tolomeo.masks import RadiusMask
+from tolomeo.tod import TimeOrderedData
+
+
+def _tod(segments, n_det=2):
+    """A TOD of n_det detectors sampled at SAMPLE_RATE, with the given subscans."""
+    n_samples = segments[-1]
+    return TimeOrderedData(
+        signal=np.zeros((n_samples, n_det)),
+        time=MJD_START + np.arange(n_samples) / SAMPLE_RATE / 86400,
+        flags=np.ones(n_samples, dtype=bool),
+        segments=np.array(segments, dtype=np.int64),
+    )
+
+
+# -----------------------------------------------------------------------------
+# baseline_starts
+# -----------------------------------------------------------------------------
+
+
+def test_baseline_starts_one_per_subscan():
+    # Without a length, the baselines are the subscans: a copy of segments.
+    tod = _tod([0, 600, 1000])
+
+    starts = baseline_starts(tod)
+
+    np.testing.assert_array_equal(starts, [0, 600, 1000])
+    assert starts is not tod.segments
+
+
+@pytest.mark.parametrize(
+    "samples, expected",
+    [
+        (200, [0, 200, 400, 600, 800, 1000]),  # 3 and 2 baselines of 200 samples
+        (300, [0, 300, 600, 1000]),  # 600 / 300 = 2, 400 / 300 = 1.3: 1
+        (2000, [0, 600, 1000]),  # longer than a subscan: one per subscan
+    ],
+)
+def test_baseline_starts_with_a_length(samples, expected):
+    # The length in seconds of `samples` samples: a subscan of n samples has
+    # round(n / samples) baselines, at least one.
+    tod = _tod([0, 600, 1000])
+
+    starts = baseline_starts(tod, samples / SAMPLE_RATE)
+
+    np.testing.assert_array_equal(starts, expected)
+    assert starts.dtype == np.int64
+
+
+def test_baseline_starts_of_equal_length():
+    # 1000 / 300 = 3.3: 3 baselines, of lengths that differ by one sample at most,
+    # none across the end of the subscan.
+    tod = _tod([0, 1000, 1500])
+
+    starts = baseline_starts(tod, 300 / SAMPLE_RATE)
+
+    lengths = np.diff(starts)
+    assert starts[0] == 0
+    assert starts[-1] == 1500
+    assert 1000 in starts
+    np.testing.assert_array_equal(lengths[:3], [334, 333, 333])
+    assert lengths.max() - lengths[:3].min() <= 500 - 333  # the second subscan
+
+
+@pytest.mark.parametrize(
+    "length, match",
+    [
+        (0.0, "must be positive"),
+        (-1.0, "must be positive"),
+        (0.5 / SAMPLE_RATE, "at least one sample"),
+    ],
+    ids=["zero", "negative", "below_one_sample"],
+)
+def test_baseline_starts_invalid_length_raises(length, match):
+    with pytest.raises(ValueError, match=match):
+        baseline_starts(_tod([0, 600, 1000]), length)
+
+
+# -----------------------------------------------------------------------------
+# F and its transpose
+# -----------------------------------------------------------------------------
+
+STARTS = np.array([0, 3, 5, 9])  # 3 baselines of 3, 2 and 4 samples
+
+
+def test_expand_repeats_every_offset_over_its_baseline():
+    amplitudes = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+
+    tod = _expand(amplitudes, STARTS)
+
+    expected = np.repeat([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], [3, 2, 4], axis=0)
+    np.testing.assert_array_equal(tod, expected)
+    assert tod.shape == (9, 2)
+
+
+def test_sum_baselines_sums_the_samples_of_every_baseline():
+    values = np.arange(18.0).reshape(9, 2)
+
+    sums = _sum_baselines(values, STARTS)
+
+    expected = [values[i:j].sum(axis=0) for i, j in [(0, 3), (3, 5), (5, 9)]]
+    np.testing.assert_allclose(sums, expected)
+    assert sums.shape == (3, 2)
+
+
+def test_sum_baselines_is_the_transpose_of_expand():
+    # <F a, x> = <a, F^T x> for any a and x: the two operators of the destriper
+    # are each the transpose of the other.
+    rng = np.random.default_rng(3)
+    amplitudes = rng.standard_normal((3, 2))
+    values = rng.standard_normal((9, 2))
+
+    left = np.sum(_expand(amplitudes, STARTS) * values)
+    right = np.sum(amplitudes * _sum_baselines(values, STARTS))
+
+    assert left == pytest.approx(right, rel=1e-12)
+
+
+# -----------------------------------------------------------------------------
+# Z: without the binned map
+# -----------------------------------------------------------------------------
+
+# 6 samples of 2 detectors on 3 pixels; the last sample of detector 1 is not used
+# (outside the map: pixel 0, as from _pointing_matrix)
+PIXELS = np.array([[0, 1], [1, 2], [2, 0], [0, 1], [1, 2], [2, 0]])
+USED = np.ones((6, 2), dtype=bool)
+USED[5, 1] = False
+WEIGHTS = np.array([1.0, 3.0])
+
+
+def test_remove_binned_map_of_the_sky_is_zero():
+    # A TOD that is a map read along the pointing is all in the map: Z removes it.
+    sky = np.array([2.0, -1.0, 5.0])
+
+    result = _remove_binned_map(sky[PIXELS], PIXELS, USED, WEIGHTS, 3)
+
+    np.testing.assert_allclose(result, 0.0, atol=1e-12)
+
+
+def test_remove_binned_map_weights_the_detectors():
+    # Pixel 0 is seen twice by detector 0 (weight 1, values 1 and 3) and once by
+    # detector 1 (weight 3, value 5; its other sample is not used): the binned value
+    # is (1 + 3 + 3 * 5) / (1 + 1 + 3) = 3.8.
+    values = np.zeros((6, 2))
+    values[[0, 3], 0] = [1.0, 3.0]
+    values[2, 1] = 5.0
+    values[5, 1] = 100.0  # not used
+
+    result = _remove_binned_map(values, PIXELS, USED, WEIGHTS, 3)
+
+    np.testing.assert_allclose(result[[0, 3], 0], [1.0 - 3.8, 3.0 - 3.8])
+    assert result[2, 1] == pytest.approx(5.0 - 3.8)
+
+
+def test_remove_binned_map_zero_where_not_used():
+    values = np.random.default_rng(1).standard_normal((6, 2))
+
+    result = _remove_binned_map(values, PIXELS, USED, WEIGHTS, 3)
+
+    assert result[5, 1] == 0.0
+
+
+def test_remove_binned_map_is_a_projector():
+    # Z removes the binned map: what is left has none, so Z Z x = Z x, and its
+    # weighted sum over every pixel, P^T C_n^-1 Z x, is 0.
+    values = np.random.default_rng(2).standard_normal((6, 2))
+
+    once = _remove_binned_map(values, PIXELS, USED, WEIGHTS, 3)
+    twice = _remove_binned_map(once, PIXELS, USED, WEIGHTS, 3)
+
+    np.testing.assert_allclose(twice, once, atol=1e-12)
+    for pixel in range(3):
+        on_pixel = (PIXELS == pixel) & USED
+        assert np.sum((WEIGHTS * once)[on_pixel]) == pytest.approx(0.0, abs=1e-12)
+
+
+# -----------------------------------------------------------------------------
+# DestripingOperator
+# -----------------------------------------------------------------------------
+
+
+def _operator():
+    """The operator of the 6 samples of PIXELS, in 3 baselines of 2 samples."""
+    return DestripingOperator(PIXELS, USED, np.array([0, 2, 4, 6]), WEIGHTS, 3)
+
+
+def test_destriping_operator_is_symmetric():
+    # A = F^T C_n^-1 Z F is symmetric: <A x, y> = <x, A y>, as the CG needs.
+    rng = np.random.default_rng(4)
+    x, y = rng.standard_normal(6), rng.standard_normal(6)
+    operator = _operator()
+
+    left = np.dot(operator.project(x), y)
+    right = np.dot(x, operator.project(y))
+
+    assert left == pytest.approx(right, rel=1e-12)
+
+
+def test_destriping_operator_of_a_constant_is_zero():
+    # An offset common to every baseline of every detector is a constant map: Z
+    # removes it, and A has it in its kernel.
+    result = _operator().project(np.ones(6))
+
+    np.testing.assert_allclose(result, 0.0, atol=1e-12)
+
+
+def test_destriping_operator_is_positive_semidefinite():
+    x = np.random.default_rng(5).standard_normal(6)
+
+    assert np.dot(x, _operator().project(x)) >= -1e-12
+
+
+def test_destriping_operator_precondition():
+    # M^-1 r: r over the used samples of the baseline times the weight. Baseline 2 of
+    # detector 1 (the last 2 samples) has one used sample: 1 / (1 * 3).
+    result = _operator().precondition(np.ones(6))
+
+    expected = 1 / np.array(
+        [[2 * 1.0, 2 * 3.0], [2 * 1.0, 2 * 3.0], [2 * 1.0, 1 * 3.0]]
+    )
+    np.testing.assert_allclose(result, expected.ravel())
+    assert result.shape == (6,)
+
+
+# -----------------------------------------------------------------------------
+# destripe
+# -----------------------------------------------------------------------------
+
+GEOMETRY = MapGeometry(nx=30, ny=30, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
+
+
+def _crossed_passes():
+    """
+    The two passes of make_two_passes, the second turned by 90 degrees around the
+    centre: subscans along RA, then along Dec, as the scans of MISTRAL.
+    """
+    scan = make_two_passes()
+    second = slice(scan.tod.n_samples // 2, None)
+    coords = scan.pointing
+    ra, dec = coords.ra.copy(), coords.dec.copy()
+    ra[second] = RA0 + (coords.dec[second] - DEC0) / np.cos(DEC0)
+    dec[second] = DEC0 + (coords.ra[second] - RA0) * np.cos(DEC0)
+    turned = coords.model_copy(update={"ra": ra, "dec": dec})
+    return scan.model_copy(update={"pointing": turned})
+
+
+def _striped(scan, seed=6):
+    """
+    ``scan`` over a pixelized source, every subscan of every detector with its own
+    offset, without noise: the model of the destriper holds exactly. Return the scan
+    and the offsets, ``(n_subscans, n_det)``.
+    """
+    _, signal = pixelized_source(scan, GEOMETRY, 1.0)
+    segments = scan.tod.segments
+    rng = np.random.default_rng(seed)
+    offsets = rng.normal(0.0, 0.3, (len(segments) - 1, scan.tod.n_det))
+    stripes = np.repeat(offsets, np.diff(segments), axis=0)
+    return with_signal(scan, signal + stripes), offsets
+
+
+def _null_modes(scan):
+    """Offsets that A cannot see: its eigenvalues that are 0, from A built in full."""
+    pixels, used = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
+    weights = np.ones(scan.tod.n_det)
+    operator = DestripingOperator(
+        pixels, used, scan.tod.segments, weights, GEOMETRY.n_pixels
+    )
+    n = (len(scan.tod.segments) - 1) * scan.tod.n_det
+    matrix = np.column_stack([operator.project(e) for e in np.eye(n)])
+    eigenvalues = np.linalg.eigvalsh(matrix)
+    return int(np.sum(np.abs(eigenvalues) < 1e-9 * eigenvalues.max()))
+
+
+def test_destriper_needs_crossed_scans():
+    # With the subscans all along RA an offset of a row is a stripe of the sky: A
+    # cannot tell them apart, and has many null modes. Along RA and Dec only the
+    # offset common to all is left, which the map takes.
+    assert _null_modes(make_two_passes()) > 1
+    assert _null_modes(_crossed_passes()) == 1
+
+
+def test_destripe_finds_the_offsets():
+    # One baseline per subscan, as the offsets: they come back up to their mean.
+    scan, offsets = _striped(_crossed_passes())
+
+    baselines = destripe(scan, GEOMETRY, common_mode=False, tol=1e-10)
+
+    np.testing.assert_array_equal(baselines.starts, scan.tod.segments)
+    np.testing.assert_allclose(
+        baselines.amplitudes, offsets - offsets.mean(), atol=1e-8
+    )
+    assert baselines.amplitudes.mean() == pytest.approx(0.0, abs=1e-12)
+    assert 0 < baselines.n_iter < 300
+    assert baselines.residual <= 1e-10
+    assert baselines.converged
+    assert baselines.common_mode is None
+
+
+# -----------------------------------------------------------------------------
+# destriped_map
+# -----------------------------------------------------------------------------
+
+
+def test_destriped_map_gives_the_sky_back():
+    # Without noise the map of the TOD without the offsets is the sky, plus the mean
+    # of the offsets, which the baselines leave to the map.
+    scan, offsets = _striped(_crossed_passes())
+    sky, _ = pixelized_source(scan, GEOMETRY, 1.0)
+    baselines = destripe(scan, GEOMETRY, common_mode=False, tol=1e-10)
+
+    result = destriped_map(scan, GEOMETRY, baselines)
+
+    seen = result.hits > 0
+    np.testing.assert_allclose(
+        result.image[seen], sky[seen] + offsets.mean(), atol=1e-8
+    )
+    assert np.all(np.isnan(result.image[~seen]))
+    assert result.image.shape == (GEOMETRY.ny, GEOMETRY.nx)
+
+
+def test_destriped_map_fields():
+    # The hits are integers; with the same weight for every detector the weight map
+    # is the hits; the convergence is the one of the baselines, the metadata the ones
+    # of the scan.
+    scan, _ = _striped(_crossed_passes())
+    baselines = destripe(scan, GEOMETRY, tol=1e-10)
+
+    result = destriped_map(scan, GEOMETRY, baselines)
+
+    assert result.hits.dtype == np.int64
+    assert result.hits.sum() == scan.tod.n_samples * scan.tod.n_det  # all inside
+    np.testing.assert_allclose(result.weights, result.hits)
+    assert (result.n_iter, result.residual) == (baselines.n_iter, baselines.residual)
+    assert result.converged
+    assert result.solver == "cg"
+    assert result.unit == scan.tod.unit
+    assert result.source_name == scan.pointing.source_name
+    assert result.mjd == pytest.approx(scan.tod.time.min())
+
+
+@pytest.mark.parametrize(
+    "field, value, match",
+    [
+        ("starts", np.array([0, 10, 20]), "end at sample 20"),
+        ("amplitudes", np.zeros((16, 3)), "have 3 detectors"),
+    ],
+)
+def test_destriped_map_baselines_of_another_scan_raise(field, value, match):
+    scan, _ = _striped(_crossed_passes())
+    baselines = destripe(scan, GEOMETRY).model_copy(update={field: value})
+
+    with pytest.raises(ValueError, match=match):
+        destriped_map(scan, GEOMETRY, baselines)
+
+
+# -----------------------------------------------------------------------------
+# DestripingOperator against its definition
+# -----------------------------------------------------------------------------
+
+
+def _definition(values, pixels, used, starts, weights, n_pixels):
+    """F^T C_n^-1 Z of a TOD, with the functions of every factor: the reference."""
+    weighted = _remove_binned_map(values, pixels, used, weights, n_pixels) * weights
+    return _sum_baselines(weighted, starts).ravel()
+
+
+def _crossed_problem():
+    """Pointing, used samples, baselines and unequal weights of _crossed_passes."""
+    scan, _ = _striped(_crossed_passes())
+    pixels, used = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
+    weights = np.array([1.0, 2.0, 0.5, 3.0])
+    return scan, pixels, used, scan.tod.segments, weights
+
+
+def test_destriping_operator_by_hand():
+    # One detector of weight 1, baselines over pixels [0, 0, 1] and [1, 2, 2]:
+    # B = [[2, 0], [1, 1], [0, 2]], M = [2, 2, 2], D = [3, 3], and
+    # A = D - B^T M^-1 B = [[0.5, -0.5], [-0.5, 0.5]].
+    pixels = np.array([[0], [0], [1], [1], [2], [2]])
+    used = np.ones((6, 1), dtype=bool)
+    operator = DestripingOperator(pixels, used, np.array([0, 3, 6]), np.ones(1), 3)
+
+    matrix = np.column_stack([operator.project(e) for e in np.eye(2)])
+
+    np.testing.assert_allclose(matrix, [[0.5, -0.5], [-0.5, 0.5]], atol=1e-12)
+
+
+def test_destriping_operator_project_is_its_definition():
+    # A x = F^T C_n^-1 Z F x, with Z, F and F^T done on the TOD.
+    scan, pixels, used, starts, weights = _crossed_problem()
+    operator = DestripingOperator(pixels, used, starts, weights, GEOMETRY.n_pixels)
+    x = np.random.default_rng(7).standard_normal((len(starts) - 1) * scan.tod.n_det)
+
+    expected = _definition(
+        _expand(x.reshape(-1, scan.tod.n_det), starts),
+        pixels,
+        used,
+        starts,
+        weights,
+        GEOMETRY.n_pixels,
+    )
+
+    np.testing.assert_allclose(operator.project(x), expected, rtol=1e-10, atol=1e-10)
+
+
+def test_destriping_operator_right_hand_side_is_its_definition():
+    # b = F^T C_n^-1 Z y, with Z and F^T done on the TOD.
+    scan, pixels, used, starts, weights = _crossed_problem()
+    operator = DestripingOperator(pixels, used, starts, weights, GEOMETRY.n_pixels)
+
+    result = operator.right_hand_side(scan.tod.signal)
+
+    expected = _definition(
+        scan.tod.signal, pixels, used, starts, weights, GEOMETRY.n_pixels
+    )
+    np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
+
+
+# -----------------------------------------------------------------------------
+# CommonModeOperator
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "starts",
+    [
+        [0, 100],
+        [0, _BLOCK, 3 * _BLOCK, 3 * _BLOCK + 1],
+        [*range(0, 5 * _BLOCK, 300), 5 * _BLOCK],
+    ],
+    ids=["one_short", "long", "many_short"],
+)
+def test_baseline_blocks_cover_whole_baselines(starts):
+    # Every baseline is in one block, in order; only the last block can be short.
+    blocks = _baseline_blocks(np.array(starts))
+
+    assert [first for first, _, _ in blocks] == [0] + [last for _, last, _ in blocks][
+        :-1
+    ]
+    assert blocks[-1][1] == len(starts) - 1
+    for first, last, rows in blocks:
+        assert (rows.start, rows.stop) == (starts[first], starts[last])
+    assert all(rows.stop - rows.start >= _BLOCK for _, _, rows in blocks[:-1])
+
+
+def _common_mode_operator(problem, workers=1):
+    _, pixels, used, starts, weights = problem
+    return CommonModeOperator(pixels, used, starts, weights, GEOMETRY.n_pixels, workers)
+
+
+def _crossed_problem_with_flags():
+    """As _crossed_problem, with some samples not used: alone, and for all detectors."""
+    scan, pixels, used, starts, weights = _crossed_problem()
+    used = used.copy()
+    used[::7, 1] = False
+    used[40:60] = False
+    return scan, pixels, used, starts, weights
+
+
+def _common_mode_definition(values, pixels, used, starts, weights, n_pixels):
+    """F^T C_n^-1 Z of a TOD, done on the whole TOD: the reference."""
+    weighted = _remove_binned_map(values, pixels, used, weights, n_pixels) * weights
+    return np.concatenate(
+        [_sum_baselines(weighted, starts).ravel(), weighted.sum(axis=1)]
+    )
+
+
+def _unknowns(problem, seed=8):
+    """Random offsets and common mode, the vector of both and the TOD F x."""
+    scan, _, _, starts, _ = problem
+    rng = np.random.default_rng(seed)
+    offsets = rng.standard_normal((len(starts) - 1, scan.tod.n_det))
+    common_mode = rng.standard_normal(scan.tod.n_samples)
+    x = np.concatenate([offsets.ravel(), common_mode])
+    return x, _expand(offsets, starts) + common_mode[:, None]
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_common_mode_operator_project_is_its_definition(monkeypatch, workers):
+    # A x = F^T C_n^-1 Z F x, with F x the offsets plus the common mode, also when the
+    # TOD is cut into many blocks and shared among the threads.
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._BLOCK", 100)
+    problem = _crossed_problem_with_flags()
+    x, model = _unknowns(problem)
+
+    result = _common_mode_operator(problem, workers).project(x)
+
+    expected = _common_mode_definition(model, *problem[1:], GEOMETRY.n_pixels)
+    np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
+
+
+def test_common_mode_operator_right_hand_side_is_its_definition():
+    # b = F^T C_n^-1 Z y. The samples that are not used do not matter, NaN included.
+    problem = _crossed_problem_with_flags()
+    signal = problem[0].tod.signal
+    expected = _common_mode_definition(signal, *problem[1:], GEOMETRY.n_pixels)
+    signal = np.where(problem[2], signal, np.nan)
+
+    result = _common_mode_operator(problem).right_hand_side(signal)
+
+    np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
+
+
+def test_common_mode_operator_is_symmetric_and_positive_semidefinite():
+    problem = _crossed_problem_with_flags()
+    operator = _common_mode_operator(problem)
+    x, _ = _unknowns(problem, seed=9)
+    y, _ = _unknowns(problem, seed=10)
+
+    assert operator.project(x) @ y == pytest.approx(x @ operator.project(y), rel=1e-10)
+    assert x @ operator.project(x) > 0
+
+
+def test_common_mode_operator_kernel():
+    # What the map can take is in the kernel: a constant, on the offsets or on the
+    # common mode, and a constant moved from the offsets of a baseline to its common
+    # mode, which does not change F x.
+    problem = _crossed_problem_with_flags()
+    scan, _, _, starts, _ = problem
+    operator = _common_mode_operator(problem)
+    n_offsets = (len(starts) - 1) * scan.tod.n_det
+    on_offsets = np.zeros(n_offsets + scan.tod.n_samples)
+    on_offsets[:n_offsets] = 1.0
+    moved = np.zeros_like(on_offsets)
+    moved[: scan.tod.n_det] = 1.0  # the first baseline, every detector
+    moved[n_offsets : n_offsets + starts[1]] = -1.0
+
+    for x in (on_offsets, 1.0 - on_offsets, moved):
+        np.testing.assert_allclose(operator.project(x), 0.0, atol=1e-10)
+
+
+def test_common_mode_operator_hardly_sees_a_gradient_of_the_sky():
+    # A gradient of the sky is a common mode plus an offset per detector, up to the size
+    # of a pixel: x . A x, the chi2 that it leaves, is almost 0 compared with x . D x.
+    problem = _crossed_problem()
+    _, pixels, _, starts, _ = problem
+    column = (pixels % GEOMETRY.nx).astype(float)
+    column -= column.mean()
+    common_mode = column.mean(axis=1)
+    offset = (column - common_mode[:, None]).mean(axis=0)
+    x = np.concatenate([np.tile(offset, len(starts) - 1), common_mode])
+    operator = _common_mode_operator(problem)
+
+    left = x @ operator.project(x)
+
+    total = x @ (x * (1 / operator.precondition(np.ones_like(x))))
+    assert 0 <= left < 1e-2 * total
+
+
+def test_common_mode_operator_precondition():
+    # The diagonal of F^T C_n^-1 F by hand, for the 6 samples of PIXELS in 3 baselines:
+    # sample 5 has only detector 0. Sample 2, not used by any detector, gives 0.
+    used = USED.copy()
+    used[2] = False
+    operator = CommonModeOperator(PIXELS, used, np.array([0, 2, 4, 6]), WEIGHTS, 3)
+
+    result = operator.precondition(np.ones(12))
+
+    offsets = 1 / np.array([2 * 1.0, 2 * 3.0, 1 * 1.0, 1 * 3.0, 2 * 1.0, 1 * 3.0])
+    common_mode = [1 / 4, 1 / 4, 0.0, 1 / 4, 1 / 4, 1 / 1]
+    np.testing.assert_allclose(result, np.concatenate([offsets, common_mode]))
+
+
+# -----------------------------------------------------------------------------
+# destripe and destriped_map with the common mode
+# -----------------------------------------------------------------------------
+
+
+def _with_atmosphere(scan, seed=11):
+    """``scan`` with a random walk, the same for all the detectors: a red atmosphere."""
+    rng = np.random.default_rng(seed)
+    atmosphere = np.cumsum(rng.normal(0.0, 0.1, scan.tod.n_samples))
+    return with_signal(scan, scan.tod.signal + atmosphere[:, None]), atmosphere
+
+
+def _error(result, sky):
+    """Map minus sky on the pixels seen, without its mean."""
+    seen = result.hits > 0
+    error = result.image[seen] - sky[seen]
+    return error - error.mean()
+
+
+def test_destripe_with_the_common_mode_gives_the_sky_back():
+    # Offsets and common mode without white noise: the model holds exactly, so the map
+    # is the sky up to its mean. Without the common mode in the model it is not.
+    striped, _ = _striped(_crossed_passes())
+    sky, _ = pixelized_source(striped, GEOMETRY, 1.0)
+    scan, _ = _with_atmosphere(striped)
+
+    baselines = destripe(scan, GEOMETRY, tol=1e-11, workers=2)
+    offsets_only = destripe(scan, GEOMETRY, common_mode=False, tol=1e-11)
+
+    assert baselines.converged
+    error = _error(destriped_map(scan, GEOMETRY, baselines), sky)
+    np.testing.assert_allclose(error, 0.0, atol=1e-7)
+    assert _error(destriped_map(scan, GEOMETRY, offsets_only), sky).std() > 0.05
+
+
+def test_destripe_common_mode_is_what_the_detectors_share():
+    # The offsets of a baseline have zero mean over the detectors, and the common mode
+    # zero mean over the samples; together they are the noise put in, up to a constant.
+    striped, offsets = _striped(_crossed_passes())
+    scan, atmosphere = _with_atmosphere(striped)
+
+    baselines = destripe(scan, GEOMETRY, tol=1e-11)
+
+    assert baselines.common_mode.shape == (scan.tod.n_samples,)
+    np.testing.assert_allclose(baselines.amplitudes.mean(axis=1), 0.0, atol=1e-12)
+    assert baselines.common_mode.mean() == pytest.approx(0.0, abs=1e-12)
+    noise = _expand(offsets, scan.tod.segments) + atmosphere[:, None]
+    found = (
+        _expand(baselines.amplitudes, baselines.starts)
+        + (baselines.common_mode[:, None])
+    )
+    np.testing.assert_allclose(found - found.mean(), noise - noise.mean(), atol=1e-7)
+
+
+def test_destripe_undoes_a_cleaning_that_is_in_the_model():
+    # The mean over the detectors, then the mean of every subscan, removed with the
+    # source inside: both are in the model, so the map is the one of the raw TOD.
+    striped, _ = _striped(_crossed_passes())
+    sky, _ = pixelized_source(striped, GEOMETRY, 1.0)
+    signal = striped.tod.signal - striped.tod.signal.mean(axis=1, keepdims=True)
+    starts = striped.tod.segments
+    means = _sum_baselines(signal, starts) / np.diff(starts)[:, None]
+    scan = with_signal(striped, signal - _expand(means, starts))
+
+    result = destriped_map(scan, GEOMETRY, destripe(scan, GEOMETRY, tol=1e-11))
+
+    np.testing.assert_allclose(_error(result, sky), 0.0, atol=1e-7)
+
+
+def test_destripe_common_mode_of_one_detector_raises():
+    scan = make_two_passes(n_det=1)
+
+    with pytest.raises(ValueError, match="more than one detector"):
+        destripe(scan, GEOMETRY)
+
+
+# -----------------------------------------------------------------------------
+# The plane of the map
+# -----------------------------------------------------------------------------
+
+
+def _tilted_map(noise=1.0, seed=12):
+    """
+    A map that is not square, with a plane, noise, a source of 50 times the noise on a
+    fifth of the pixels and some pixels without samples. Return the map, its weights,
+    the plane and where the source is not.
+    """
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[:60, :80]
+    plane = 7.0 + 0.8 * x - 0.3 * y
+    background = np.hypot(x - 45, y - 25) > 17
+    weights = rng.integers(1, 10, plane.shape).astype(float)
+    image = plane + noise * rng.standard_normal(plane.shape) / np.sqrt(weights)
+    image += np.where(background, 0.0, 50.0)
+    weights[:, :3] = 0.0
+    image[:, :3] = np.nan
+    return image, weights, plane, background
+
+
+@pytest.mark.parametrize("with_background", [True, False], ids=["mask", "amplitude"])
+def test_fit_plane_leaves_the_source_out(with_background):
+    # The source is on 1/5 of the map and is 50 times the noise: the plane comes back
+    # within the error of the fit, a few noise / sqrt(n_pixels) = 0.02, both with the
+    # source given and with the source found by its amplitude.
+    image, weights, plane, background = _tilted_map()
+
+    result = _fit_plane(image, weights, background if with_background else None)
+
+    assert result.shape == image.shape
+    np.testing.assert_allclose(result, plane, atol=0.1)
+
+
+def test_fit_plane_weights_the_pixels():
+    # Two halves of the map at different levels: with almost all the weight on one of
+    # them the plane is the level of that half.
+    image = np.zeros((20, 30))
+    image[::2] = 1.0
+    weights = np.full(image.shape, 1e-9)
+    weights[::2] = 1.0
+
+    result = _fit_plane(image, weights, np.ones(image.shape, dtype=bool))
+
+    np.testing.assert_allclose(result, 1.0, atol=1e-6)
+
+
+def test_fit_plane_without_pixels_raises():
+    image, weights, _, _ = _tilted_map()
+
+    with pytest.raises(ValueError, match="Only 0 pixels"):
+        _fit_plane(image, weights, np.zeros(image.shape, dtype=bool))
+
+
+@pytest.mark.parametrize("mask", [None, RadiusMask(radius="40 arcsec")])
+def test_destriped_map_with_the_common_mode_has_no_plane(mask):
+    # A gradient of the sky over the whole map cannot be told from the common mode: the
+    # map has the source without it, and a background at 0.
+    scan = _crossed_passes()
+    sky, signal = pixelized_source(scan, GEOMETRY, 1.0, fwhm=15 * ARCSEC)
+    pixels, _ = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
+    gradient = 3.0 + 0.1 * (pixels % GEOMETRY.nx) - 0.2 * (pixels // GEOMETRY.nx)
+    noise = np.random.default_rng(13).normal(0.0, 1e-3, signal.shape)
+    scan = with_signal(scan, signal + gradient + noise)
+    baselines = destripe(scan, GEOMETRY, tol=1e-9)
+
+    result = destriped_map(scan, GEOMETRY, baselines, mask=mask)
+
+    seen = result.hits > 0
+    np.testing.assert_allclose(result.image[seen], sky[seen], atol=0.02)
+    assert np.all(np.isnan(result.image[~seen]))
+
+
+def test_destriped_map_without_the_common_mode_keeps_the_gradient():
+    # Without the common mode the crossed subscans determine a gradient of the sky: no
+    # plane is removed.
+    scan, _ = _striped(_crossed_passes())
+    sky, _ = pixelized_source(scan, GEOMETRY, 1.0)
+    pixels, _ = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
+    scan = with_signal(scan, scan.tod.signal + 0.1 * (pixels % GEOMETRY.nx))
+    baselines = destripe(scan, GEOMETRY, common_mode=False, tol=1e-10)
+
+    result = destriped_map(scan, GEOMETRY, baselines)
+
+    error = _error(result, sky + 0.1 * np.arange(GEOMETRY.nx))
+    np.testing.assert_allclose(error, 0.0, atol=1e-7)
