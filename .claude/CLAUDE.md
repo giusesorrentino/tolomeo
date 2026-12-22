@@ -39,7 +39,7 @@ tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers i
 ## Commands
 
 - `uv sync` installs the package in editable mode, with the `dev` group (pytest, ruff, pre-commit, spin).
-- The local environment is Python 3.15, free-threaded (`.python-version`); the package supports Python 3.12 and later.
+- The local environment is Python 3.15, free-threaded (`.python-version`); the package supports Python 3.13 and later.
 - `spin test [paths] [-v] [-s]` runs pytest through uv; `-s` also runs the tests marked `slow`.
 - `spin lint [path] [--fix]` runs `ruff check` and then `ruff format` on the path (default `src/tolomeo`), so it
   rewrites files.

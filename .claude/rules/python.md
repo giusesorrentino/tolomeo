@@ -77,9 +77,9 @@ paths:
         """
     ```
 - Type hints use `NDArray[np.float64]` and similar; abstract containers come from `collections.abc` (`Sequence`, not
-  `typing.Sequence` and not `list` when any sequence is accepted). The package supports Python 3.12 and later: an
+  `typing.Sequence` and not `list` when any sequence is accepted). The package supports Python 3.13 and later: an
   annotation that names a class defined further down in the same module needs `from __future__ import annotations`,
-  otherwise Python 3.12 and 3.13 raise `NameError` at import time. The local environment is Python 3.15, which
+  otherwise Python 3.13 raise `NameError` at import time. The local environment is Python 3.15, which
   evaluates annotations lazily: there the `NameError` never shows up, so passing local tests prove nothing about it.
 - Ruff: line length 88, with the rules `B`, `I` and `UP` on top of the defaults (`[tool.ruff.lint]` in
   `pyproject.toml`). `zip` gets an explicit `strict=`: `True` when the two sequences must have the same length.

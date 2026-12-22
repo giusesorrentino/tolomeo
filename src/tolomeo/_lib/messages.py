@@ -23,10 +23,10 @@ def _warn(message: str, category: type[Warning] = UserWarning) -> None:
     Issue a warning that points to the first line of code outside tolomeo.
 
     With ``warnings.warn(..., stacklevel=2)`` the warning points to the caller of the
-    function, which is often another function of tolomeo. ``skip_file_prefixes``
-    (Python 3.12) skips all the frames inside the package instead, at any depth. Python
-    shows a warning once for every text and line of code, so a warning issued in a
-    loop with the same text is shown once.
+    function, which is often another function of tolomeo. ``skip_file_prefixes`` skips
+    all the frames inside the package instead, at any depth. Python shows a warning once
+    for every text and line of code, so a warning issued in a loop with the same text
+    is shown once.
 
     Parameters
     ----------

@@ -6,7 +6,7 @@
 
 ### With pip
 
-To use `tolomeo` without changing its code, install it directly from GitHub, with Python 3.12 or later:
+To use `tolomeo` without changing its code, install it directly from GitHub, with Python 3.13 or later:
 
 ```bash
 pip install git+https://github.com/giusesorrentino/tolomeo.git
