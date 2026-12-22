@@ -54,7 +54,7 @@ from ._noise import InverseNoise
 from ._pointing import _pointing_matrix
 from ._solver import _conjugate_gradient
 
-__all__ = ["Baselines", "destripe", "destriped_map"]
+__all__ = ["Baselines", "destripe", "destriped_map", "remove_baselines"]
 
 logger = logging.getLogger(__name__)
 
@@ -896,6 +896,67 @@ def _fit_plane(
     return plane
 
 
+def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
+    r"""
+    The scan without the correlated noise found by the destriper: :math:`y - F a`, the
+    signal minus the offset of every baseline and, if any, the common mode.
+
+    For the sample :math:`t` of detector :math:`j`, in the baseline :math:`k`,
+
+    .. math::
+
+        y'_{tj} = y_{tj} - a_{kj} - c_t.
+
+    What is left is the sky plus the noise that is not in the model, as the :math:`1/f`
+    of the single detector inside a baseline: the input of
+    :func:`~tolomeo.mapmaking.gls_map`, which weights it by its spectrum. With the
+    common mode the sky is known up to a plane, as in :func:`destriped_map`, and the
+    plane is still in the TOD.
+
+    In the flagged samples the common mode is not measured, so the noise stays there and
+    the signal jumps at their edges: fill them after this function, not before, with
+    :meth:`Scan.patch <tolomeo.tod.Scan.patch>`.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.tod.Scan`
+        The scan given to :func:`destripe`. It is not changed.
+    baselines : :class:`Baselines`
+        The offsets, and the common mode if any, of :func:`destripe`.
+
+    Returns
+    -------
+    :class:`~tolomeo.tod.Scan`
+        A copy of ``scan`` with the new ``tod.signal``, in the same unit and of shape
+        ``(n_samples, n_det)``. Everything else (flags, pointing, offsets) is the same.
+
+    Raises
+    ------
+    ValueError
+        If ``baselines`` is not of ``scan`` (another number of samples or of
+        detectors).
+    """
+    if baselines.starts[-1] != scan.tod.n_samples:
+        raise ValueError(
+            f"The baselines end at sample {baselines.starts[-1]}, but the scan has "
+            f"{scan.tod.n_samples}: they are not of this scan."
+        )
+    if baselines.amplitudes.shape[1] != scan.tod.n_det:
+        raise ValueError(
+            f"The baselines have {baselines.amplitudes.shape[1]} detectors, the scan "
+            f"{scan.tod.n_det}: they are not of this scan."
+        )
+
+    cleaned = scan.tod.signal - _expand(baselines.amplitudes, baselines.starts)
+    if baselines.common_mode is not None:
+        cleaned -= baselines.common_mode[:, None]
+
+    tod = scan.tod.model_copy(update={"signal": cleaned})
+    new_scan = scan.model_copy(update={"tod": tod})
+
+    return new_scan
+
+
 def destriped_map(
     scan: Scan,
     geometry: MapGeometry,
@@ -948,24 +1009,11 @@ def destriped_map(
         detectors), or if ``mask`` leaves fewer than 3 pixels to fit the plane.
     """
 
-    if baselines.starts[-1] != scan.tod.n_samples:
-        raise ValueError(
-            f"The baselines end at sample {baselines.starts[-1]}, but the scan has "
-            f"{scan.tod.n_samples}: they are not of this scan."
-        )
-    if baselines.amplitudes.shape[1] != scan.tod.n_det:
-        raise ValueError(
-            f"The baselines have {baselines.amplitudes.shape[1]} detectors, the scan "
-            f"{scan.tod.n_det}: they are not of this scan."
-        )
+    cleaned = remove_baselines(scan, baselines).tod.signal
 
     workers = _resolve_workers(workers)
 
     pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
-
-    cleaned = scan.tod.signal - _expand(baselines.amplitudes, baselines.starts)
-    if baselines.common_mode is not None:
-        cleaned -= baselines.common_mode[:, None]
 
     num = _bin(pixels, used, geometry.n_pixels, values=cleaned, det_weights=weights)
     den = _bin(pixels, used, geometry.n_pixels, det_weights=weights)

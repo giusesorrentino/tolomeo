@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import numpy as np
 import pytest
 
@@ -13,8 +15,10 @@ from tests.common import (
     with_signal,
 )
 from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import binned_map
 from tolomeo.mapmaking._destriper import (
     _BLOCK,
+    Baselines,
     CommonModeOperator,
     DestripingOperator,
     _baseline_blocks,
@@ -25,6 +29,7 @@ from tolomeo.mapmaking._destriper import (
     baseline_starts,
     destripe,
     destriped_map,
+    remove_baselines,
 )
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
@@ -380,6 +385,89 @@ def test_destriped_map_baselines_of_another_scan_raise(field, value, match):
 
     with pytest.raises(ValueError, match=match):
         destriped_map(scan, GEOMETRY, baselines)
+
+
+# -----------------------------------------------------------------------------
+# remove_baselines
+# -----------------------------------------------------------------------------
+
+
+def _baselines(scan, with_common_mode, seed=15):
+    """Random offsets, one per subscan, and common mode, not fitted on ``scan``."""
+    rng = np.random.default_rng(seed)
+    starts = scan.tod.segments
+    return Baselines(
+        amplitudes=rng.standard_normal((len(starts) - 1, scan.tod.n_det)),
+        starts=starts,
+        n_iter=1,
+        residual=0.0,
+        converged=True,
+        common_mode=(
+            rng.standard_normal(scan.tod.n_samples) if with_common_mode else None
+        ),
+    )
+
+
+@pytest.mark.parametrize("with_common_mode", [True, False])
+def test_remove_baselines_leaves_the_rest_of_the_signal(with_common_mode):
+    # y = sky + a_kj + c_t, written one detector and one subscan at a time: what is
+    # left is the sky.
+    scan = _crossed_passes()
+    _, sky = pixelized_source(scan, GEOMETRY, 1.0)
+    baselines = _baselines(scan, with_common_mode)
+    signal = sky.copy()
+    for k, (i, j) in enumerate(pairwise(baselines.starts)):
+        for det in range(scan.tod.n_det):
+            signal[i:j, det] += baselines.amplitudes[k, det]
+            if with_common_mode:
+                signal[i:j, det] += baselines.common_mode[i:j]
+
+    result = remove_baselines(with_signal(scan, signal), baselines)
+
+    np.testing.assert_allclose(result.tod.signal, sky, atol=1e-12)
+
+
+def test_remove_baselines_changes_only_the_signal_of_a_copy():
+    scan, _ = _striped(_crossed_passes())
+    before = scan.tod.signal.copy()
+
+    result = remove_baselines(scan, _baselines(scan, with_common_mode=True))
+
+    np.testing.assert_array_equal(scan.tod.signal, before)
+    assert not np.array_equal(result.tod.signal, before)
+    np.testing.assert_array_equal(result.tod.flags, scan.tod.flags)
+    np.testing.assert_array_equal(result.tod.segments, scan.tod.segments)
+    np.testing.assert_array_equal(result.pointing.ra, scan.pointing.ra)
+    np.testing.assert_array_equal(result.offsets["lon"], scan.offsets["lon"])
+    assert result.tod.unit == scan.tod.unit
+
+
+def test_remove_baselines_then_binned_map_is_the_destriped_map():
+    # With the same weight for every detector and no plane to remove (no common mode),
+    # the destriped map is the binned map of the scan without the offsets.
+    scan, _ = _striped(_crossed_passes())
+    baselines = destripe(scan, GEOMETRY, common_mode=False)
+
+    result = binned_map(remove_baselines(scan, baselines), GEOMETRY)
+
+    expected = destriped_map(scan, GEOMETRY, baselines)
+    np.testing.assert_allclose(result.image, expected.image, atol=1e-12)
+    np.testing.assert_array_equal(result.hits, expected.hits)
+
+
+@pytest.mark.parametrize(
+    "field, value, match",
+    [
+        ("starts", np.array([0, 10, 20]), "end at sample 20"),
+        ("amplitudes", np.zeros((16, 3)), "have 3 detectors"),
+    ],
+)
+def test_remove_baselines_of_another_scan_raise(field, value, match):
+    scan = _crossed_passes()
+    baselines = _baselines(scan, True).model_copy(update={field: value})
+
+    with pytest.raises(ValueError, match=match):
+        remove_baselines(scan, baselines)
 
 
 # -----------------------------------------------------------------------------
