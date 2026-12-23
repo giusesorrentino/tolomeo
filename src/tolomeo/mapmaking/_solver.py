@@ -4,6 +4,7 @@ from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.linalg import eigvalsh_tridiagonal
 
 from .._typing import ResidualNorm
 
@@ -20,6 +21,45 @@ class CGOperator(Protocol):
     def precondition(self, r: NDArray[np.float64]) -> NDArray[np.float64]:
         """``M^-1 r``, the preconditioner applied to ``r`` of shape ``(n_unknowns,)``."""
         ...
+
+
+def _condition_number(taus: list[float], betas: list[float]) -> float:
+    r"""
+    Condition number of ``M^-1 A``, from the coefficients of the conjugate gradient.
+
+    In the basis of the normalized residuals ``M^-1 A`` is tridiagonal, with
+
+    .. math::
+
+        T_{jj} = \frac{1}{\tau_j} + \frac{\beta_{j-1}}{\tau_{j-1}}, \qquad
+        T_{j,j+1} = \frac{\sqrt{\beta_j}}{\tau_j}
+
+    (without the second term for :math:`j = 1`; Saad 2003, *Iterative Methods for Sparse
+    Linear Systems*, section 6.7.3). Its eigenvalues are between those of ``M^-1 A``, so
+    the ratio of the largest to the smallest is a lower limit, which grows with the
+    iterations: the smallest eigenvalue is the last to be found.
+
+    ``taus`` are the step lengths, one per iteration; ``betas`` the coefficients of the
+    search directions, of which the first ``len(taus) - 1`` are used. NaN without
+    iterations.
+    """
+    n = len(taus)
+
+    if n == 0:  # no iterations: nothing to estimate from
+        return np.nan
+
+    diag = np.zeros(n)
+    diag[0] = 1 / taus[0]
+    for j in range(1, n):
+        diag[j] = 1 / taus[j] + betas[j - 1] / taus[j - 1]
+
+    off_diag = np.zeros(n - 1)
+    for j in range(n - 1):
+        off_diag[j] = np.sqrt(betas[j]) / taus[j]
+
+    eigenvalues = eigvalsh_tridiagonal(diag, off_diag)
+
+    return float(eigenvalues[-1] / eigenvalues[0])
 
 
 def _conjugate_gradient(
@@ -106,6 +146,9 @@ def _conjugate_gradient(
     # first search direction: steepest descent on the preconditioned residual
     d = -h
 
+    # the coefficients of every iteration, for the condition number
+    taus = []
+    betas = []
     for it in range(1, maxiter + 1):
         # h = A d, and d2 = d . A d is the curvature of the problem along d
         h = operator.project(d)
@@ -121,6 +164,7 @@ def _conjugate_gradient(
 
         # step length along d; then move the solution and update the residual
         tau = d0 / d2
+        taus.append(tau)
 
         x += tau * d
         g += tau * h
@@ -154,12 +198,15 @@ def _conjugate_gradient(
                 f"Conjugate Gradient: Converged in {n_iter} iterations "
                 f"(res = {res:.3e} <= {tol:.3e})."
             )
+            condition = _condition_number(taus, betas)
+            logger.info(f"Condition number of M^-1 A: at least {condition:.3e}")
             log_total_time()
             return n_iter, float(res)
 
         # new search direction: the new preconditioned residual plus a fraction beta of
         # the previous direction (Fletcher-Reeves)
         beta = d1 / d0
+        betas.append(beta)
         d0 = d1
 
         d = beta * d - h
@@ -168,6 +215,8 @@ def _conjugate_gradient(
         f"Conjugate Gradient: Reached max iterations ({maxiter}) without full "
         f"convergence. Final residual: {res:.3e}"
     )
+    condition = _condition_number(taus, betas)
+    logger.info(f"Condition number of M^-1 A: at least {condition:.3e}")
     log_total_time()
     return n_iter, float(res)
 

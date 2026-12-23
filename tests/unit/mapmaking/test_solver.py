@@ -4,7 +4,11 @@ import numpy as np
 import pytest
 from scipy.sparse.linalg import LinearOperator, minres
 
-from tolomeo.mapmaking._solver import _conjugate_gradient, _minimal_residual
+from tolomeo.mapmaking._solver import (
+    _condition_number,
+    _conjugate_gradient,
+    _minimal_residual,
+)
 
 rng = np.random.default_rng(19)
 
@@ -222,6 +226,54 @@ def test_solver_unknown_residual_norm_raises(solve):
 
     with pytest.raises(ValueError, match=r"`residual_norm` must be"):
         solve(b, np.zeros(N), operator, "minres", tol=1e-6, maxiter=10)
+
+
+# -----------------------------------------------------------------------------
+# _condition_number
+# -----------------------------------------------------------------------------
+
+
+def _logged_condition_number(caplog, matrix, precondition, **kwargs):
+    """The condition number that the conjugate gradient logs for ``matrix``."""
+    operator = _MatrixOperator(matrix, precondition)
+    caplog.clear()
+    _conjugate_gradient(np.ones(N), np.zeros(N), operator, "plain", **kwargs)
+    lines = [text for text in caplog.messages if text.startswith("Condition number")]
+    return float(lines[-1].split()[-1])
+
+
+@pytest.mark.parametrize("precondition", [True, False], ids=["jacobi", "none"])
+def test_condition_number_is_the_one_of_the_matrix(caplog, monkeypatch, precondition):
+    # M^-1 A has the eigenvalues of the symmetric M^-1/2 A M^-1/2.
+    monkeypatch.setattr(logging.getLogger("tolomeo"), "propagate", True)
+    caplog.set_level(logging.INFO, logger="tolomeo")
+    matrix = _spd_matrix()
+    scale = np.sqrt(np.diag(matrix)) if precondition else np.ones(N)
+    expected = np.linalg.cond(matrix / np.outer(scale, scale))
+
+    result = _logged_condition_number(
+        caplog, matrix, precondition, tol=1e-12, maxiter=200
+    )
+
+    assert np.isclose(result, expected, rtol=1e-3)
+
+
+def test_condition_number_is_a_lower_limit(caplog, monkeypatch):
+    # It grows with the iterations, also when the solver stops at maxiter.
+    monkeypatch.setattr(logging.getLogger("tolomeo"), "propagate", True)
+    caplog.set_level(logging.INFO, logger="tolomeo")
+    matrix = _spd_matrix()
+
+    short, long = (
+        _logged_condition_number(caplog, matrix, False, tol=1e-12, maxiter=maxiter)
+        for maxiter in (3, 8)
+    )
+
+    assert 1 < short < long < np.linalg.cond(matrix)
+
+
+def test_condition_number_without_iterations_is_nan():
+    assert np.isnan(_condition_number([], []))
 
 
 # -----------------------------------------------------------------------------
