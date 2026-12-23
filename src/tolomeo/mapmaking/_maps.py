@@ -91,7 +91,7 @@ def gls_map(
     tol: float = 1e-3,
     maxiter: int = 300,
     min_hits_frac: float | None = None,
-    workers: int | None = None,
+    workers: int | None = -1,
 ) -> MapResult:
     """
     Generalized least squares (GLS) map of a cleaned scan.
@@ -135,10 +135,10 @@ def gls_map(
         the hits of the most observed pixel: the others are flagged like the samples
         outside the map, and their pixels stay empty (hits 0). Between 0 (included) and 1
         (excluded). None means every pixel. Defaults to ``None``.
-    workers : int, optional
+    workers : int or None, optional
         Threads of the pointing and the solver, with SciPy's convention:
         None is one thread, a positive number that many, ``-1`` all the cores, ``-2``
-        all but one.
+        all but one. Defaults to ``-1``.
 
     Returns
     -------

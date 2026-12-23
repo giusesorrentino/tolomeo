@@ -830,7 +830,7 @@ def destripe(
     residual_norm: ResidualNorm = "plain",
     tol: float = 1e-6,
     maxiter: int = 300,
-    workers: int | None = None,
+    workers: int | None = -1,
 ) -> Baselines:
     r"""
     Correlated noise of a scan, as the offsets of its baselines and a common mode: the
@@ -884,9 +884,10 @@ def destripe(
         Relative residual at which the solver stops. Defaults to ``1e-6``.
     maxiter : int
         Maximum number of iterations of the solver. Defaults to ``300``.
-    workers : int, optional
-        Threads of the pointing and, with the common mode, of the solver, with SciPy's
-        convention. Defaults to ``None``: one.
+    workers : int or None, optional
+        Threads of the pointing and, with the common mode, of the solver, with the
+        convention of :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the
+        cores.
 
     Returns
     -------
@@ -1102,7 +1103,7 @@ def destriped_map(
     baselines: Baselines,
     inv_noise: InverseNoise | None = None,
     *,
-    workers: int | None = None,
+    workers: int | None = -1,
 ) -> MapResult:
     r"""
     Map of a scan without the offsets of its baselines and its common mode: the binned
@@ -1123,8 +1124,9 @@ def destriped_map(
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
         The noise model given to :func:`destripe`, for the weights of the detectors.
         Defaults to ``None``: the same weight for every detector.
-    workers : int, optional
-        Threads of the pointing. Defaults to ``None``: one.
+    workers : int or None, optional
+        Threads of the pointing, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------

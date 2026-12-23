@@ -258,9 +258,9 @@ def estimate_inverse_noise(
         the same field and a calibrated TOD (a warning if ``scan.tod.unit`` is not a
         temperature), and excludes ``mask`` and ``background``. Defaults to
         ``False``.
-    workers : int, optional
-        Maximum number of workers to use for parallel computation. If negative,
-        the value wraps around from ``os.cpu_count()``.
+    workers : int or None, optional
+        Threads of the estimate, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------

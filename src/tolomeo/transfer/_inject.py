@@ -22,7 +22,7 @@ def add_sky(
     responsivity: Responsivity | None = None,
     *,
     tau_atm: ArrayLike | None = None,
-    workers: int | None = None,
+    workers: int | None = -1,
 ) -> Scan:
     r"""
     The scan as if ``sky`` were in the sky too.
@@ -53,8 +53,9 @@ def add_sky(
         :math:`\tau`, one zenith opacity or one per chunk of the scan, as in
         :func:`~tolomeo.calibration.antenna_temperature`. Defaults to ``None``: no
         correction of the opacity.
-    workers : int, optional
-        Threads of the pointing. Defaults to ``None``: one.
+    workers : int or None, optional
+        Threads of the pointing, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------
