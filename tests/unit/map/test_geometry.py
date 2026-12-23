@@ -99,19 +99,6 @@ def test_to_wcs_azel(projection):
 
 
 # -----------------------------------------------------------------------------
-# from_beam
-# -----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("beam_fwhm", [12.0, "12 arcsec", 0.2 * u.arcmin])
-def test_from_beam_pixel_size(beam_fwhm):
-    # Check that the pixel is the beam FWHM divided by pixels_per_beam.
-    geometry = MapGeometry.from_beam(beam_fwhm, (RA0, DEC0), pixels_per_beam=4)
-
-    assert np.isclose(geometry.pixel_size, 3.0)
-
-
-# -----------------------------------------------------------------------------
 # from_scan
 # -----------------------------------------------------------------------------
 

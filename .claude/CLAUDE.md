@@ -18,7 +18,7 @@ src/tolomeo/
   coordinates/     Pointing; _ephemeris (body_ephemeris) and _transforms, private (rot,
                    shift_boresight, radec2xy, xy2latlon,
                    radec2latlon)
-  map/             MapGeometry (to_wcs, from_scan, from_beam), MapResult, BinnedMapResult
+  map/             MapGeometry (to_wcs, from_scan), MapResult, BinnedMapResult
   io/              read_scan, read_skydip, write_map, read_map
   processing/      process_tod, clean_subscans, FilteringConfig and its steps, masks
   calibration/     skydip_responsivity (from the skydips), antenna_temperature (after the cleaning)

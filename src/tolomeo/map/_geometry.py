@@ -116,47 +116,6 @@ class MapGeometry(BaseModel):
         return wcs
 
     @classmethod
-    def from_beam(
-        cls,
-        beam_fwhm: float | str | u.Quantity,
-        center: tuple[float, float],
-        projection: Projection = "sin",
-        *,
-        pixels_per_beam: float = 3.0,
-        nx: int = 256,
-        ny: int = 256,
-    ) -> MapGeometry:
-        """
-        Geometry with ``pixels_per_beam`` pixels across the beam FWHM.
-
-        Parameters
-        ----------
-        beam_fwhm : float, str or :class:`~astropy.units.Quantity`
-            Full width at half maximum of the beam. A number is in arcsec; a string
-            such as ``"12 arcsec"`` or a quantity is converted to arcsec.
-        center : tuple of float
-            ``(ra, dec)`` of the projection center, in radians (see ``center`` of
-            :class:`MapGeometry`).
-        projection : :class:`~tolomeo._typing.Projection`
-            Projection of the map.
-        pixels_per_beam : float
-            The pixel size is ``beam_fwhm / pixels_per_beam``. Defaults to ``3.0``.
-        nx, ny : int
-            Number of pixels along x and y. Defaults to ``384``.
-
-        Returns
-        -------
-        :class:`~tolomeo.map.MapGeometry`
-        """
-        return cls(
-            nx=nx,
-            ny=ny,
-            pixel_size=_to_unit(beam_fwhm, u.arcsec) / pixels_per_beam,
-            center=center,
-            projection=projection,
-        )
-
-    @classmethod
     def from_scan(
         cls,
         scan: Scan,
