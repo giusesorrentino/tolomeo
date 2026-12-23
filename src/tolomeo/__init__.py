@@ -66,6 +66,7 @@ from . import (
     plotting,
     processing,
     tod,
+    transfer,
 )
 
 __all__ = [
@@ -82,4 +83,5 @@ __all__ = [
     "plotting",
     "processing",
     "tod",
+    "transfer",
 ]
