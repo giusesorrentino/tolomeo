@@ -3,7 +3,7 @@ import pytest
 
 from tests.common import MJD_START, SAMPLE_RATE, round_beam
 from tolomeo.calibration import AntennaGain
-from tolomeo.tod import TimeOrderedData
+from tolomeo.scan import TimeOrderedData
 
 
 def _tod(n_samples=10, n_det=2):

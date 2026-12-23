@@ -14,7 +14,7 @@ from ..beammap._beammap import BeamMap
 from ..coordinates import Pointing
 from ..coordinates._transforms import shift_boresight
 from ..instrument import Bandpass
-from ..tod import Scan, ScanSpec, TimeOrderedData
+from ..scan import Scan, ScanSpec, TimeOrderedData
 from ._beammap import read_beammap
 
 __all__ = ["read_scan"]
@@ -64,11 +64,11 @@ def read_scan(
     frequency: float | Bandpass | None = None,
 ) -> Scan:
     """
-    Read MISTRAL subscans and a beammap into a :class:`~tolomeo.tod.Scan`.
+    Read MISTRAL subscans and a beammap into a :class:`~tolomeo.scan.Scan`.
 
     Parameters
     ----------
-    tods : str, :class:`~pathlib.Path`, :class:`~tolomeo.tod.ScanSpec` or a sequence of them
+    tods : str, :class:`~pathlib.Path`, :class:`~tolomeo.scan.ScanSpec` or a sequence of them
         Directory or list of directories with the FITS subscans of each scan.
     beammap : str, :class:`~pathlib.Path`, :class:`~tolomeo.beammap.BeamMap` or None, optional
         Beammap: a text file (see :func:`~tolomeo.io.read_beammap`) or a
@@ -86,12 +86,12 @@ def read_scan(
         Frequency of the observation, in GHz, or the passband of the instrument: the
         ``frequency`` of the TOD, which the map takes and writes as ``FREQ``, and which
         the brightness and the CMB temperature need (see
-        :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`). Defaults to
+        :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`). Defaults to
         ``None``: not known, the one of the gain when the data are converted with one.
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         TOD of the detectors (at ``frequency``), boresight coordinates, position and
         name of the source from the headers of the subscans and detector offsets (all
         angles in radians).
@@ -310,7 +310,7 @@ def _read_subscan(file: Path, spec: ScanSpec, columns: list[str]) -> SubScan:
     file : :class:`~pathlib.Path`
         The FITS file, with a ``"DATA TABLE"`` (time, flags, pointing) and a
         ``"PH TABLE"`` (one column per detector) of the same length.
-    spec : :class:`~tolomeo.tod.ScanSpec`
+    spec : :class:`~tolomeo.scan.ScanSpec`
         The scan the file belongs to; its ``ra_offset`` and ``dec_offset`` (arcsec)
         are added to the boresight.
     columns : list of str

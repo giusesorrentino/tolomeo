@@ -195,7 +195,7 @@ def _conjugate_gradient(
     :math:`\mathbf{y} = 0`, and stopped when
     :math:`\|\mathbf{r}\| \le` ``tol`` :math:`\|\mathbf{b}\|`. It is written
     out because the dot products of SciPy go through BLAS, whose own threads compete
-    with the threads of the callers (:meth:`~tolomeo.tod.Scan.patch` fills the
+    with the threads of the callers (:meth:`~tolomeo.scan.Scan.patch` fills the
     detectors in parallel); the sums of numpy here stay on the calling thread. With
     ``maxiter`` None, ten times the size of ``b``, as SciPy. A ``RuntimeWarning`` if
     ``tol`` is not reached: then ``y`` is the last iterate. A ``ValueError`` as soon

@@ -17,8 +17,8 @@ from .._lib.messages import _warn
 from .._lib.spectral import _prepare_for_spectrum
 from .._lib.units import _SECONDS_PER_DAY
 from ..mapmaking._noise import _auto_nperseg
-from ..tod import Scan, TimeOrderedData
-from ..tod._tod import _JUMP_FACTOR
+from ..scan import Scan, TimeOrderedData
+from ..scan._tod import _JUMP_FACTOR
 
 __all__ = ["plot_psd"]
 
@@ -156,7 +156,7 @@ def plot_psd(
 
     With ``mode="welch"`` it is Welch's method with Hann blocks of ``nperseg``
     samples, on every stretch of the TOD with no jump in time (as between two
-    subscans, before :meth:`Scan.patch <tolomeo.tod.Scan.patch>`) and inside one
+    subscans, before :meth:`Scan.patch <tolomeo.scan.Scan.patch>`) and inside one
     chunk: no block crosses a gap or the boundary of two chunks. The stretches are
     averaged with their number of blocks as weight: the average of all the blocks,
     the estimate of the noise model. Its lowest frequency is
@@ -173,7 +173,7 @@ def plot_psd(
 
     Parameters
     ----------
-    data : :class:`~tolomeo.tod.Scan` or :class:`~tolomeo.tod.TimeOrderedData`
+    data : :class:`~tolomeo.scan.Scan` or :class:`~tolomeo.scan.TimeOrderedData`
         The TOD, or the scan that holds it.
     channel : int or "all", optional
         Column of the TOD to plot (the position, not the ID; with a scan the title

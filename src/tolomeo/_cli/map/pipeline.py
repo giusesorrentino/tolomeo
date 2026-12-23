@@ -7,13 +7,13 @@ import matplotlib.pyplot as plt
 from ..._lib.messages import _warn
 from ...calibration import antenna_temperature, skydip_responsivity
 from ...io import output_path, read_skydip, write_map
-from ...map import MapGeometry, MapResult
-from ...mapmaking import InverseNoise, estimate_inverse_noise, gls_map
+from ...map import MapGeometry
+from ...mapmaking import InverseNoise, MapResult, estimate_inverse_noise, gls_map
 from ...mapmaking._noise import LeaveOneOutError
 from ...masks._masks import RadiusMask
 from ...plotting import plot_map
 from ...processing import process_tod
-from ...tod import Scan
+from ...scan import Scan
 from .config import MapConfig
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ class MapPipeline:
 
         Returns
         -------
-        :class:`~tolomeo.map.MapResult`
+        :class:`~tolomeo.mapmaking.MapResult`
             The map that was written to ``config.output.path``.
         """
         # before the slow part: with "error" an existing output stops the run
@@ -154,7 +154,7 @@ class MapPipeline:
 
         Parameters
         ----------
-        scan : :class:`~tolomeo.tod.Scan`
+        scan : :class:`~tolomeo.scan.Scan`
             The scan read, for the number of detectors.
         inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
             The noise model of the map, for its ``nperseg``.

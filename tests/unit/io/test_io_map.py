@@ -13,7 +13,8 @@ from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.instrument import Bandpass
 from tolomeo.io import convert_map, header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
-from tolomeo.map import MapGeometry, MapResult
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import MapResult
 
 rng = np.random.default_rng(3)
 

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .._lib.units import _ARCMIN_PER_RAD, Arcmin, Degrees
 from ..coordinates._transforms import radec2latlon
 from ..map import MapGeometry
-from ..tod import Scan
+from ..scan import Scan
 
 __all__ = ["EdgeMask", "Mask", "RadiusMask", "SigmaClipMask"]
 
@@ -38,7 +38,7 @@ class RadiusMask(BaseModel):
         whole source plus a margin for the pointing error.
     center : "auto" or tuple of float
         Center of the source: ``"auto"`` is the position written in the headers of
-        the FITS files (:attr:`~tolomeo.tod.Scan.source`), otherwise ``(ra, dec)``.
+        the FITS files (:attr:`~tolomeo.scan.Scan.source`), otherwise ``(ra, dec)``.
         Numbers are in degrees; ``"83.6 deg"`` or a quantity is converted to degrees.
         Defaults to ``"auto"``.
     """
@@ -55,7 +55,7 @@ class RadiusMask(BaseModel):
 
         Parameters
         ----------
-        scan : :class:`~tolomeo.tod.Scan`
+        scan : :class:`~tolomeo.scan.Scan`
             Scan to clean. Its boresight (``scan.pointing``) and the detector offsets
             (``scan.offsets``) give the position of every detector at every sample.
         geometry : :class:`~tolomeo.map.MapGeometry`
@@ -159,7 +159,7 @@ class SigmaClipMask(BaseModel):
 
         Parameters
         ----------
-        scan : :class:`~tolomeo.tod.Scan`
+        scan : :class:`~tolomeo.scan.Scan`
             Scan to clean. Only ``scan.tod`` is used: the signal, the flags and the
             subscan boundaries (``segments``).
 
@@ -234,7 +234,7 @@ class EdgeMask(BaseModel):
 
         Parameters
         ----------
-        scan : :class:`~tolomeo.tod.Scan`
+        scan : :class:`~tolomeo.scan.Scan`
             Scan to clean. Only ``scan.tod`` is used: the flags and the subscan
             boundaries (``segments``).
 

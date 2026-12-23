@@ -45,7 +45,7 @@ class TimeOrderedData(BaseModel):
         the whole TOD is one chunk.
     patched : :class:`~numpy.ndarray` of bool, optional
         True for a sample whose signal is synthetic, written by
-        :meth:`Scan.patch <tolomeo.tod.Scan.patch>`, the same for all the detectors.
+        :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, the same for all the detectors.
         A patched sample is flagged, so that the map leaves it out, but the noise
         spectra use it (see :attr:`spectrum_flags`). Shape ``(n_samples,)``.
         Defaults to ``None``: no sample is patched.
@@ -111,7 +111,7 @@ class TimeOrderedData(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.tod.TimeOrderedData`
+        :class:`~tolomeo.scan.TimeOrderedData`
             A new object with ``n_samples = mask.sum()``; ``segments`` and ``chunks``
             are moved to the positions of the kept samples. The arrays are copies.
 
@@ -232,7 +232,7 @@ class TimeOrderedData(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.tod.TimeOrderedData`
+        :class:`~tolomeo.scan.TimeOrderedData`
             A copy with the new ``signal``, ``unit``, ``gain`` and
             ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"`` for
             ``"Jy/beam"``).

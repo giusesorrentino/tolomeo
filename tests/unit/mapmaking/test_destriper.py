@@ -34,7 +34,7 @@ from tolomeo.mapmaking._destriper import (
 )
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
-from tolomeo.tod import TimeOrderedData
+from tolomeo.scan import TimeOrderedData
 
 
 def _tod(segments, n_det=2):

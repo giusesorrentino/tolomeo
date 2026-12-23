@@ -10,7 +10,7 @@ from ..calibration import Responsivity
 from ..calibration._calibrate import _response
 from ..map import MapGeometry
 from ..mapmaking._pointing import _pointing_matrix
-from ..tod import Scan
+from ..scan import Scan
 
 __all__ = ["add_sky"]
 
@@ -40,7 +40,7 @@ def add_sky(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Scan, not cleaned. It is not changed.
     sky : :class:`~numpy.ndarray` of float64
         The sky, in K. Shape ``(ny, nx)``.
@@ -58,7 +58,7 @@ def add_sky(
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         A copy of ``scan`` with the new signal. The samples outside the map, or without
         pointing, do not change.
 

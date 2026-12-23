@@ -28,7 +28,7 @@ from tolomeo.calibration._gain import (
     _resolve_gain,
 )
 from tolomeo.instrument import Bandpass
-from tolomeo.map import MapResult
+from tolomeo.mapmaking import MapResult
 
 # made-up results of a fit
 BEAM = Beam(

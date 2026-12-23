@@ -10,7 +10,7 @@ from ._skydip import Responsivity
 
 # tod imports calibration (the gain): here Scan is only an annotation
 if TYPE_CHECKING:
-    from ..tod import Scan
+    from ..scan import Scan
 
 __all__ = ["antenna_temperature"]
 
@@ -32,7 +32,7 @@ def antenna_temperature(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Data to convert. It is not modified.
     responsivity : :class:`~tolomeo.calibration.Responsivity`
         For example from :func:`~tolomeo.calibration.skydip_responsivity`: for MISTRAL
@@ -53,7 +53,7 @@ def antenna_temperature(
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         A new scan, with the signal in kelvin. A negative responsivity flips the sign.
 
     Raises
@@ -114,7 +114,7 @@ def _response(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         The scan, for its detectors, its chunks and its elevation.
     responsivity : :class:`~tolomeo.calibration.Responsivity`
         Responsivity of the detectors, taken by their id.

@@ -34,8 +34,8 @@ from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.instrument import Bandpass
 from tolomeo.io import read_map
-from tolomeo.map import MapGeometry, MapResult
-from tolomeo.mapmaking import estimate_inverse_noise
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import MapResult, estimate_inverse_noise
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Baseline, FilteringConfig
 
@@ -331,7 +331,7 @@ def test_patch_passes_where(tmp_path, monkeypatch):
         received.update(kwargs)
         return self
 
-    monkeypatch.setattr("tolomeo.tod.Scan.patch", fake_patch)
+    monkeypatch.setattr("tolomeo.scan.Scan.patch", fake_patch)
     MapPipeline(config)._patch(config.scan)
 
     assert received == {
@@ -352,7 +352,7 @@ def _received_by_patch(config, monkeypatch):
         received.update(kwargs)
         return self
 
-    monkeypatch.setattr("tolomeo.tod.Scan.patch", fake_patch)
+    monkeypatch.setattr("tolomeo.scan.Scan.patch", fake_patch)
     MapPipeline(config)._patch(config.scan)
     return received
 

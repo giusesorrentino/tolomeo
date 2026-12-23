@@ -17,7 +17,7 @@ from tolomeo.beammap import ChannelFlag
 from tolomeo.instrument import Bandpass
 from tolomeo.io import read_beammap, read_scan
 from tolomeo.io._scan import _object_name, _select_detectors
-from tolomeo.tod import ScanSpec
+from tolomeo.scan import ScanSpec
 
 # small scans: every call of read_scan starts a pool of processes
 N_SUBSCANS = 3

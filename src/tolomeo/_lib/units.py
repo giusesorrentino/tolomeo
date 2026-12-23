@@ -415,8 +415,8 @@ def _conversion_factor(
     r"""
     Factor from ``unit`` to ``target``, and ``target`` as a FITS unit string.
 
-    The common part of the ``to`` methods (:meth:`tolomeo.map.MapResult.to`,
-    :meth:`tolomeo.tod.TimeOrderedData.to`), which multiply their data by the factor.
+    The common part of the ``to`` methods (:meth:`tolomeo.mapmaking.MapResult.to`,
+    :meth:`tolomeo.scan.TimeOrderedData.to`), which multiply their data by the factor.
     Each unit is of a kind (:func:`_unit_kind`): a temperature on a scale
     (``temperature_type``: :math:`T_A^*`, the brightness temperature, the
     temperature of the CMB), or a flux density per beam, per steradian or per

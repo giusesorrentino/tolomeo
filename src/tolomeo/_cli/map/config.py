@@ -170,7 +170,7 @@ from ...io._map import check_fits_suffix
 from ...map import MapGeometry
 from ...masks._masks import Mask
 from ...processing import FilteringConfig, FrequencyFilter
-from ...tod import Scan, ScanSpec
+from ...scan import Scan, ScanSpec
 from .._yaml import (
     BandpassConfig,
     Frequency,
@@ -204,7 +204,7 @@ class LocationConfig(BaseModel):
         """
         The position as an :class:`~astropy.coordinates.EarthLocation`.
 
-        It is what :meth:`~tolomeo.tod.Scan.make_comoving` and
+        It is what :meth:`~tolomeo.scan.Scan.make_comoving` and
         :func:`~tolomeo.io.write_map` take as ``location``.
 
         Returns
@@ -455,7 +455,7 @@ class MapOutputConfig(BaseModel):
         Image of the map (``plot_map`` with its defaults); no image if None.
     unit : str, optional
         Unit of the saved map, as a FITS unit string (``"mK"``, ``"mJy/beam"``):
-        :meth:`MapResult.to <tolomeo.map.MapResult.to>` converts it after the
+        :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>` converts it after the
         mapmaking. A temperature needs a ``calibration`` section, a flux density per
         beam also ``calibration.gain``; :class:`MapConfig` checks it when the file is
         read. None keeps the unit of the TOD: rad, or K with the calibration.

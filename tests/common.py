@@ -8,9 +8,10 @@ from tolomeo.calibration._gain import _model_map
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.io import write_map
-from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import BinnedMapResult, MapResult
 from tolomeo.mapmaking._pointing import _pointing_matrix
-from tolomeo.tod import Scan, TimeOrderedData
+from tolomeo.scan import Scan, TimeOrderedData
 
 # --- BASE GLOBAL CONSTANTS ---
 ARCSEC = np.deg2rad(1 / 3600)  # one arcsec in radians

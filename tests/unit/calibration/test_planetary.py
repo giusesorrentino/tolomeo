@@ -18,7 +18,7 @@ from tolomeo.calibration._planetary import (
 )
 from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.instrument import Bandpass
-from tolomeo.map import MapResult
+from tolomeo.mapmaking import MapResult
 
 MJD = 60600.9
 

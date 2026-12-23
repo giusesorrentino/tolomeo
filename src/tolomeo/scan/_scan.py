@@ -71,7 +71,7 @@ class Scan(BaseModel):
 
     Attributes
     ----------
-    tod : :class:`~tolomeo.tod.TimeOrderedData`
+    tod : :class:`~tolomeo.scan.TimeOrderedData`
         Signal ``(n_samples, n_det)``, time, flags and subscan boundaries.
     pointing : :class:`~tolomeo.coordinates.Pointing`
         Boresight pointing, one value per sample (``(n_samples,)`` arrays, radians).
@@ -110,7 +110,7 @@ class Scan(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.tod.Scan`
+        :class:`~tolomeo.scan.Scan`
             A new scan; ``offsets`` and ``channel_ids`` are shared, not copied.
         """
         return self.model_copy(
@@ -190,7 +190,7 @@ class Scan(BaseModel):
         r"""
         The same scan with its TOD in another unit.
 
-        :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>` on ``tod``, with
+        :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>` on ``tod``, with
         the same arguments; the coordinates and the offsets are shared with this scan,
         not copied. Convert the scan before
         :func:`~tolomeo.mapmaking.estimate_inverse_noise`: the map of
@@ -206,28 +206,28 @@ class Scan(BaseModel):
         gain : float, str, Quantity or AntennaGain, optional
             Antenna gain, :math:`T_A / S`, required when converting between a
             temperature and a flux density per beam, as in
-            :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`; the copy
+            :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`; the copy
             stores it in ``tod.gain``. Defaults to ``None``: the gain already in
             ``tod.gain``, if any.
         temperature_type : {"antenna", "brightness", "cmb"} or None, optional
             Temperature scale of the new unit, as in
-            :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`. Defaults to
+            :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`. Defaults to
             ``None``: the scale of ``tod``.
 
         Returns
         -------
-        :class:`~tolomeo.tod.Scan`
+        :class:`~tolomeo.scan.Scan`
             A copy with the converted TOD.
 
         Raises
         ------
         ValueError
-            As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
+            As :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`.
 
         Warns
         -----
         RuntimeWarning
-            As :meth:`TimeOrderedData.to <tolomeo.tod.TimeOrderedData.to>`.
+            As :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`.
         """
         tod = self.tod.to(unit, gain=gain, temperature_type=temperature_type)
         return self.model_copy(update={"tod": tod})
@@ -296,7 +296,7 @@ class Scan(BaseModel):
         Every filled sample is flagged (``tod.flags`` False), so that the map leaves
         it out, and patched (``tod.patched`` True), so that the noise spectra use it
         (see :attr:`TimeOrderedData.spectrum_flags
-        <tolomeo.tod.TimeOrderedData.spectrum_flags>`). The inserted samples have no
+        <tolomeo.scan.TimeOrderedData.spectrum_flags>`). The inserted samples have no
         pointing (NaN); the position of the source is copied from the sample before
         the gap, because :attr:`source` reads it at one sample. The flagged samples
         keep their pointing.
@@ -344,7 +344,7 @@ class Scan(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.tod.Scan`
+        :class:`~tolomeo.scan.Scan`
             A new scan with the holes filled, and ``tod.segments`` and ``tod.chunks``
             moved by the inserted samples; ``offsets`` and ``channel_ids`` are shared,
             not copied. A copy of this scan if there is nothing to fill.
@@ -435,7 +435,7 @@ class Scan(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.tod.Scan`
+        :class:`~tolomeo.scan.Scan`
             A new scan with the boresight coordinates expressed in the
             body-comoving reference frame. The original scan is not modified;
             its TOD, detector offsets and channel IDs are shared.

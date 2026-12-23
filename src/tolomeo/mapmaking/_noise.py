@@ -47,7 +47,7 @@ from .._signal.filters import gain
 from ..map import MapGeometry
 from ..masks._masks import Mask, RadiusMask
 from ..processing._config import Bandpass, FrequencyFilter, Highpass, Lowpass
-from ..tod import Scan
+from ..scan import Scan
 from ._pointing import _pointing_matrix
 
 logger = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ def estimate_inverse_noise(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Cleaned scan, the same that goes to ``gls_map``: ``scan.tod.signal`` without
         NaN or inf.
     nperseg : int or None, optional
@@ -435,7 +435,7 @@ def _auto_nperseg(
     with blocks that overlap by half: a block of :math:`n` samples gives
     :math:`K = \lfloor (N - n) / (n/2) \rfloor + 1` blocks, and :math:`K \ge K_{\min}`
     (``_MIN_BLOCKS``) if and only if :math:`n \le 2N/(K_{\min} + 1)`. It matters for a
-    continuous TOD, as a patched scan (:meth:`~tolomeo.tod.Scan.patch`): with one
+    continuous TOD, as a patched scan (:meth:`~tolomeo.scan.Scan.patch`): with one
     segment the first condition alone would give a block as long as the TOD, and a
     spectrum averaged over one to three blocks, whose bins fluctuate by tens of
     percent and whose inverse, the weight of the map, is biased high.
@@ -536,7 +536,7 @@ def _inverse_spectra(
         all the samples.
     chunks : :class:`~numpy.ndarray` of int64, optional
         First row of every chunk, followed by ``n_samples``, as
-        :attr:`TimeOrderedData.chunks <tolomeo.tod.TimeOrderedData.chunks>`.
+        :attr:`TimeOrderedData.chunks <tolomeo.scan.TimeOrderedData.chunks>`.
         Defaults to ``None``: the whole TOD is one chunk.
     workers : int
         Threads: the detectors are estimated in parallel. Defaults to ``1``.
@@ -714,7 +714,7 @@ def _leave_one_out_residual(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Cleaned and calibrated scan: all the detectors go into the same maps, so they
         must have the same units and sign.
     geometry : :class:`~tolomeo.map.MapGeometry`

@@ -15,7 +15,7 @@ from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD, _FWHM2SIGMA, _to_unit
 from ..coordinates._transforms import radec2xy, rot
-from ..tod import Scan
+from ..scan import Scan
 from ._beammap import _DUPLICATE_RADIUS, BeamMap, ChannelFlag
 
 __all__ = ["reconstruct_focal_plane"]
@@ -79,7 +79,7 @@ def reconstruct_focal_plane(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Scan on the source, already cleaned with the source masked (see Notes), with
         the position of the source of every sample (read by
         :func:`~tolomeo.io.read_scan` from the FITS headers). Its ``offsets`` are

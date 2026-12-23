@@ -326,7 +326,7 @@ def xy2latlon(
     x_offset, y_offset : :class:`~numpy.ndarray` of float64
         Offset of every detector from the boresight in the focal plane, in radians:
         along the azimuth and along the elevation, as ``offsets["lon"]`` and
-        ``offsets["lat"]`` of :class:`~tolomeo.tod.Scan`. Shape ``(n_detectors,)``.
+        ``offsets["lat"]`` of :class:`~tolomeo.scan.Scan`. Shape ``(n_detectors,)``.
     frame : {"radec", "azel"}
         Axes of the result (see Notes).
 

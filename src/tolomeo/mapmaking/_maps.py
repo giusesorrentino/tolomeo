@@ -7,11 +7,12 @@ from numpy.typing import NDArray
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._typing import ResidualNorm, Solver
-from ..map import BinnedMapResult, MapGeometry, MapResult
-from ..tod import Scan
+from ..map import MapGeometry
+from ..scan import Scan
 from ._noise import InverseNoise
 from ._operators import _normal_equations
 from ._pointing import _pointing_matrix
+from ._results import BinnedMapResult, MapResult
 from ._solver import _conjugate_gradient, _minimal_residual
 
 __all__ = ["binned_map", "gls_map"]
@@ -28,14 +29,14 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> BinnedMapResult:
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         ``scan.tod.signal`` is ``(n_samples, n_det)`` float64; NaN samples are skipped.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Map grid; the maps have shape ``(ny, nx)``.
 
     Returns
     -------
-    :class:`~tolomeo.map.BinnedMapResult`
+    :class:`~tolomeo.mapmaking.BinnedMapResult`
         ``image`` (mean, NaN where ``hits == 0``), ``hits`` and ``std`` (sample standard
         deviation, NaN where ``hits <= 1``), all ``(ny, nx)``.
     """
@@ -102,7 +103,7 @@ def gls_map(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Cleaned scan: ``scan.tod.signal`` is ``(n_samples, n_det)`` float64 without NaN,
         ``scan.tod.flags`` is ``(n_samples,)`` bool with ``True`` for a good sample.
     geometry : :class:`~tolomeo.map.MapGeometry`
@@ -141,7 +142,7 @@ def gls_map(
 
     Returns
     -------
-    :class:`~tolomeo.map.MapResult`
+    :class:`~tolomeo.mapmaking.MapResult`
         ``image``, ``hits`` and ``weights`` with shape ``(ny, nx)``, the solver, its
         number of iterations, the final relative residual and whether it converged.
         ``image`` is NaN where ``hits == 0``. A ``RuntimeWarning`` is issued if the

@@ -14,7 +14,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from .._typing import PlotCoords, TemperatureType
 from ..calibration._gain import Beam
-from ..map import BinnedMapResult, MapResult
+from ..mapmaking import BinnedMapResult, MapResult
 
 __all__ = ["plot_map"]
 
@@ -53,10 +53,10 @@ def _colorbar_label(
     Parameters
     ----------
     unit : str or None
-        Unit of the map, a FITS unit string as in :class:`~tolomeo.map.MapResult`;
+        Unit of the map, a FITS unit string as in :class:`~tolomeo.mapmaking.MapResult`;
         None if it is not known.
     temperature_type : {"antenna", "brightness", "cmb"} or None, optional
-        Temperature scale of the map, as in :class:`~tolomeo.map.MapResult`; None is
+        Temperature scale of the map, as in :class:`~tolomeo.mapmaking.MapResult`; None is
         ``"antenna"``, the scale of the calibration on the skydips. Used only for a
         temperature. Defaults to ``None``.
 
@@ -125,7 +125,7 @@ def plot_map(
 
     Parameters
     ----------
-    result : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
+    result : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
         The map to plot.
     percentiles : 2-tuple of float, optional
         Lower and upper percentile of the pixels shown that give the limits of the
@@ -153,7 +153,7 @@ def plot_map(
         "Phase" for an angle, "Surface brightness" for ``Jy/beam``, ``Jy/sr`` and
         ``Jy/pixel`` and "Signal" for any other unit, followed by the unit; "Signal
         [arbitrary units]" without a unit, always for a
-        :class:`~tolomeo.map.BinnedMapResult`.
+        :class:`~tolomeo.mapmaking.BinnedMapResult`.
     offset : "median", float or None, optional
         Value subtracted from the map, whose zero the GLS does not fix: ``"median"``
         for the median of the pixels shown, a number, or None to plot the map as it

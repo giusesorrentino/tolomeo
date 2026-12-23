@@ -16,7 +16,8 @@ from .._typing import IfExists, TemperatureType
 from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
-from ..map import MapGeometry, MapResult
+from ..map import MapGeometry
+from ..mapmaking import MapResult
 from ._output import output_path
 
 __all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]
@@ -85,7 +86,7 @@ def write_map(
 
     Parameters
     ----------
-    result : :class:`~tolomeo.map.MapResult`
+    result : :class:`~tolomeo.mapmaking.MapResult`
         The map: ``image`` and ``hits`` of shape ``(ny, nx)``.
     path : str or :class:`~pathlib.Path`
         Output file; it must end with a FITS suffix (``.fits``, ``.fit``, ``.fts``,
@@ -243,7 +244,7 @@ def read_map(path: str | Path) -> MapResult:
 
     Returns
     -------
-    :class:`~tolomeo.map.MapResult`
+    :class:`~tolomeo.mapmaking.MapResult`
         ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``n_iter``,
         ``residual``, ``converged`` and ``solver`` from ``NITER``, ``RESID``,
         ``CONVERGD`` and ``SOLVER`` of the ``"MAPMAKING"`` extension; the geometry
@@ -356,7 +357,7 @@ def convert_map(
     Convert a FITS map to another unit, keeping everything else of the file.
 
     The map is read with :func:`read_map` and converted with
-    :meth:`MapResult.to <tolomeo.map.MapResult.to>`; then a copy of the file is
+    :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`; then a copy of the file is
     written to ``output``, in which only what the conversion changes is new:
 
     * the data of ``"SCI"`` and of ``"WEIGHTS"``;
@@ -370,7 +371,7 @@ def convert_map(
     and the other keywords of ``"SCI"`` stay as they are: they say how the map was
     made, which a conversion does not change. A map converted with
     ``write_map(read_map(path).to(...))`` would lose them, because
-    :class:`~tolomeo.map.MapResult` does not keep them.
+    :class:`~tolomeo.mapmaking.MapResult` does not keep them.
 
     Parameters
     ----------
@@ -383,18 +384,18 @@ def convert_map(
         The new unit, as a FITS unit string (``"mJy/beam"``, ``"mK"``).
     gain : float, str, :class:`~astropy.units.Quantity`, :class:`~tolomeo.calibration.AntennaGain` or None, optional
         Antenna gain of a conversion between a temperature and a flux density per
-        beam, as in :meth:`MapResult.to <tolomeo.map.MapResult.to>`. Defaults to
+        beam, as in :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`. Defaults to
         ``None``: the gain of the map, if it has one.
     temperature_type : {"antenna", "brightness", "cmb"} or None, optional
         Temperature scale of ``unit`` when it is a temperature, as in
-        :meth:`MapResult.to <tolomeo.map.MapResult.to>`. Defaults to ``None``.
+        :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`. Defaults to ``None``.
     if_exists : {"error", "overwrite", "number", "timestamp"}
         What to do if ``output`` exists (see :func:`output_path`). Defaults to
         ``"error"``.
 
     Returns
     -------
-    :class:`~tolomeo.map.MapResult`
+    :class:`~tolomeo.mapmaking.MapResult`
         The converted map, as it was written.
 
     Raises
@@ -402,7 +403,7 @@ def convert_map(
     ValueError
         If ``output`` is ``path``, if it does not end with a FITS suffix, if
         ``path`` is not a tolomeo map, or if the map cannot be converted to ``unit``
-        (see :meth:`MapResult.to <tolomeo.map.MapResult.to>`).
+        (see :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`).
     FileExistsError
         If ``output`` exists and ``if_exists`` is ``"error"``.
     FileNotFoundError
@@ -542,7 +543,7 @@ def _image_keywords(result: MapResult) -> dict:
 
     Parameters
     ----------
-    result : :class:`~tolomeo.map.MapResult`
+    result : :class:`~tolomeo.mapmaking.MapResult`
         The map.
 
     Returns

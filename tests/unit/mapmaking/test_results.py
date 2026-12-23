@@ -5,7 +5,8 @@ from pydantic import ValidationError
 from tests.common import DEC0, RA0, round_beam
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import AntennaGain
-from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import BinnedMapResult, MapResult
 
 GEOMETRY = MapGeometry(nx=4, ny=3, pixel_size=10.0, center=(RA0, DEC0))
 SHAPE = (3, 4)  # (ny, nx)

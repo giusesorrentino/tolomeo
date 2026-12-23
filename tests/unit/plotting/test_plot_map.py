@@ -8,7 +8,8 @@ from matplotlib.patches import Ellipse
 
 from tests.common import DEC0, RA0
 from tolomeo.calibration import Beam
-from tolomeo.map import BinnedMapResult, MapGeometry, MapResult
+from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import BinnedMapResult, MapResult
 from tolomeo.plotting import plot_map
 
 rng = np.random.default_rng(31)

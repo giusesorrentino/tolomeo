@@ -23,7 +23,7 @@ from ..instrument._bandpass import _as_frequency
 
 # map imports calibration (the gain): here the maps are only annotations
 if TYPE_CHECKING:
-    from ..map import BinnedMapResult, MapResult
+    from ..mapmaking import BinnedMapResult, MapResult
 
 # limits of the fitted FWHM, relative to the expected one
 _FWHM_RANGE = (0.4, 2.5)
@@ -223,8 +223,8 @@ class CalibratorFit(BaseModel):
         gain, which the model already corrects.
     chi2_red : float
         Reduced chi-squared of the fit. It is meaningful for a
-        :class:`~tolomeo.map.BinnedMapResult`; the weights of a
-        :class:`~tolomeo.map.MapResult` are known up to a constant, which the errors
+        :class:`~tolomeo.mapmaking.BinnedMapResult`; the weights of a
+        :class:`~tolomeo.mapmaking.MapResult` are known up to a constant, which the errors
         of the fit take from it.
     n_pixels : int
         Number of pixels in the fit.
@@ -248,8 +248,8 @@ class AntennaGain(BaseModel):
     The gain is the peak temperature that a point source of 1 Jy gives in the map,
     :math:`G = T_A / S`. :func:`~tolomeo.calibration.antenna_gain` and
     :func:`~tolomeo.calibration.planet_gain` measure it on the map of a calibrator.
-    The ``to`` methods of :class:`~tolomeo.tod.TimeOrderedData` and
-    :class:`~tolomeo.map.MapResult` store it in their ``gain`` field (a gain given as
+    The ``to`` methods of :class:`~tolomeo.scan.TimeOrderedData` and
+    :class:`~tolomeo.mapmaking.MapResult` store it in their ``gain`` field (a gain given as
     a number has only ``value``), :func:`~tolomeo.io.write_map` writes it in the FITS
     header and :func:`~tolomeo.io.write_gain` in a YAML file.
 
@@ -283,7 +283,7 @@ class AntennaGain(BaseModel):
         ``mean_elevation`` (``MEANEL``) of its map: the gain changes with the
         elevation, so it tells how far it is from that of a map it is applied to. Not
         the elevation of the map that carries the gain, which is
-        :attr:`MapResult.mean_elevation <tolomeo.map.MapResult.mean_elevation>`.
+        :attr:`MapResult.mean_elevation <tolomeo.mapmaking.MapResult.mean_elevation>`.
         Defaults to ``None``: not known.
     beam : Beam, optional
         The beam fitted on the map of the calibrator. With the frequency of the map,
@@ -611,7 +611,7 @@ def _find_peak(sky_map: MapResult | BinnedMapResult, fwhm: float) -> tuple[int, 
 
     Parameters
     ----------
-    sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
+    sky_map : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
         Map of the source.
     fwhm : float
         FWHM of the Gaussian, the expected one of the beam, in arcsec.
@@ -678,7 +678,7 @@ def _cutout(
     hits = sky_map.hits[rows, cols].astype(np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
         # imported here, not at the top: see the imports of this module
-        from ..map import BinnedMapResult
+        from ..mapmaking import BinnedMapResult
 
         if isinstance(sky_map, BinnedMapResult):
             # the noise of one sample: the median of the std of the pixels, which near a
@@ -714,7 +714,7 @@ def antenna_gain(
     Gain of the antenna from the map of a source of known flux density.
 
     The map, calibrated in temperature (for a planet, made from
-    :meth:`~tolomeo.tod.Scan.make_comoving`, best with the ``"azel"`` frame where the
+    :meth:`~tolomeo.scan.Scan.make_comoving`, best with the ``"azel"`` frame where the
     beam does not turn), is fitted within ``fit_radius`` of the source, which needs not
     be at the centre of the map: it is the maximum of the map smoothed with a Gaussian
     of FWHM ``fwhm`` (see :func:`_find_peak`), so it must be the brightest thing in the
@@ -750,8 +750,8 @@ def antenna_gain(
 
     Parameters
     ----------
-    sky_map : :class:`~tolomeo.map.MapResult` or :class:`~tolomeo.map.BinnedMapResult`
-        Map of the source, in a temperature; a :class:`~tolomeo.map.BinnedMapResult`
+    sky_map : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
+        Map of the source, in a temperature; a :class:`~tolomeo.mapmaking.BinnedMapResult`
         has no unit and is taken to be in K.
     flux : float
         Flux density of the source, in Jy: :func:`planet_flux` for a planet, a

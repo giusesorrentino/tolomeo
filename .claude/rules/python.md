@@ -50,7 +50,7 @@ paths:
     lines. The default is written "Defaults to ``value``.", never "Default ``value``." or "Default to".
   - Every array gives its dtype (on the type line) and its shape (in the description), and units when they matter.
   - A class is written as a Sphinx role with its full import path and a tilde: `` :class:`~numpy.ndarray` ``,
-    `` :class:`~pathlib.Path` ``, `` :class:`~astropy.wcs.WCS` ``, `` :class:`~tolomeo.map.MapResult` ``. The aliases
+    `` :class:`~pathlib.Path` ``, `` :class:`~astropy.wcs.WCS` ``, `` :class:`~tolomeo.mapmaking.MapResult` ``. The aliases
     of `tolomeo/_typing.py` are written the same way (`` :class:`~tolomeo._typing.Projection` ``) instead of listing
     their values. Builtins (`int`, `float`, `bool`, `str`, `dict`, `list`, `tuple`) stay plain.
   - Example:

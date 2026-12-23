@@ -65,7 +65,7 @@ from . import (
     masks,
     plotting,
     processing,
-    tod,
+    scan,
     transfer,
 )
 
@@ -82,6 +82,6 @@ __all__ = [
     "masks",
     "plotting",
     "processing",
-    "tod",
+    "scan",
     "transfer",
 ]

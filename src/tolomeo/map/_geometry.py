@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .._lib.units import _ARCSEC_PER_DEG, _ARCSEC_PER_RAD, Arcsec, Radians, _to_unit
 from .._typing import Frame, Projection
 from ..coordinates._transforms import radec2xy, rot
-from ..tod import Scan
+from ..scan import Scan
 
 __all__ = ["MapGeometry"]
 
@@ -183,7 +183,7 @@ class MapGeometry(BaseModel):
 
         Parameters
         ----------
-        scan : :class:`~tolomeo.tod.Scan`
+        scan : :class:`~tolomeo.scan.Scan`
             Scan to cover.
         pixel_size : float, str or :class:`~astropy.units.Quantity`
             Side of a pixel. A number is in arcsec; a string with a unit
@@ -194,7 +194,7 @@ class MapGeometry(BaseModel):
             Orientation of the map, see :class:`MapGeometry`. Defaults to ``"radec"``.
         center : tuple of float, optional
             Projection centre ``(ra, dec)``, in radians, for both frames. None means
-            the source in the FITS headers, :attr:`~tolomeo.tod.Scan.source`.
+            the source in the FITS headers, :attr:`~tolomeo.scan.Scan.source`.
         margin : float
             Fraction of the half-size of the map added on each side, from 0 to 1.
             Defaults to ``0.1``: ``nx`` and ``ny`` about 10% larger.

@@ -11,7 +11,7 @@ from .._lib.units import _conversion_factor, _target_temperature_type
 from .._typing import Solver, TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
-from ._geometry import MapGeometry
+from ..map import MapGeometry
 
 __all__ = ["BinnedMapResult", "MapResult"]
 
@@ -161,7 +161,7 @@ class MapResult(BaseModel):
 
         Returns
         -------
-        :class:`~tolomeo.map.MapResult`
+        :class:`~tolomeo.mapmaking.MapResult`
             A copy with the new ``image``, ``weights``, ``unit``, ``gain`` and
             ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"``
             for ``"Jy/beam"``). The other arrays are shared with this map, not
@@ -276,7 +276,7 @@ class BinnedMapResult(BaseModel):
     geometry : :class:`~tolomeo.map.MapGeometry`
         Geometry the map was made with: the FITS writer needs it for the WCS.
 
-    Unlike :class:`~tolomeo.map.MapResult`, the shapes are not checked.
+    Unlike :class:`~tolomeo.mapmaking.MapResult`, the shapes are not checked.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance

@@ -35,7 +35,7 @@ from .._signal.filters import bandpass, highpass, lowpass
 from .._signal.splines import bspline_knots
 from ..map import MapGeometry
 from ..masks._masks import RadiusMask
-from ..tod import Scan
+from ..scan import Scan
 from ._config import (
     Bandpass,
     Baseline,
@@ -57,8 +57,8 @@ def _drop_invalid_pointing(scan: Scan) -> Scan:
     """
     Keep only the samples whose ``ra``, ``dec`` and ``par_angle`` are all finite.
 
-    Returns a new :class:`~tolomeo.tod.Scan` (see
-    :meth:`~tolomeo.tod.Scan.select`).
+    Returns a new :class:`~tolomeo.scan.Scan` (see
+    :meth:`~tolomeo.scan.Scan.select`).
     """
     coords = scan.pointing
     ok = (
@@ -300,7 +300,7 @@ def clean_subscans(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Data to clean. It is not modified.
     common_mode : :class:`~tolomeo.processing.CommonMode` or None, optional
         Parameters of the common mode removal. None skips the step.
@@ -319,7 +319,7 @@ def clean_subscans(
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         New scan with the cleaned signal. Times, flags, segments,
         coordinates and offsets are the same as the input. The signal is
         always a new array, even when both steps are skipped, so the caller
@@ -342,7 +342,7 @@ def process_tod(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Scan to clean. It is not modified. ``scan.tod.signal`` is shaped
         ``(n_samples, n_det)``.
     config : :class:`~tolomeo.processing.FilteringConfig`, optional
@@ -367,7 +367,7 @@ def process_tod(
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         New scan with the cleaned signal. Times, flags, segments,
         coordinates, offsets and the order of the detectors are the same as
         the input.

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ..coordinates import Pointing
     from ..map import MapGeometry
     from ..mapmaking import InverseNoise
-    from ..tod import Scan
+    from ..scan import Scan
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def write_roma_fits(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Scan to write, raw or cleaned. ``scan.tod.signal`` must be finite.
     geometry : :class:`~tolomeo.map.MapGeometry` or None
         Grid of the pixels. Not used with ``pointing="radec"``, where it can be None.

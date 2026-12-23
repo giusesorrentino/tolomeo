@@ -21,7 +21,7 @@ from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import AntennaGain
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
-from tolomeo.tod import ScanSpec
+from tolomeo.scan import ScanSpec
 
 # -----------------------------------------------------------------------------
 # ScanSpec

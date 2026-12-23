@@ -48,12 +48,13 @@ from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD
 from .._typing import ResidualNorm
 from ..coordinates._transforms import radec2xy, rot
-from ..map import MapGeometry, MapResult
+from ..map import MapGeometry
 from ..masks import RadiusMask
-from ..tod import Scan, TimeOrderedData
+from ..scan import Scan, TimeOrderedData
 from ._maps import _bin
 from ._noise import InverseNoise
 from ._pointing import _pointing_matrix
+from ._results import MapResult
 from ._solver import _conjugate_gradient
 
 __all__ = ["Baselines", "destripe", "destriped_map", "remove_baselines"]
@@ -85,14 +86,14 @@ class Baselines(BaseModel):
     starts : :class:`~numpy.ndarray` of int64
         First sample of every baseline, followed by ``n_samples``: baseline ``k`` is
         ``signal[starts[k]:starts[k + 1]]``, as ``segments`` of
-        :class:`~tolomeo.tod.TimeOrderedData`. Shape ``(n_baselines + 1,)``.
+        :class:`~tolomeo.scan.TimeOrderedData`. Shape ``(n_baselines + 1,)``.
     n_iter : int
         Iterations of the solver.
     residual : float
         Relative residual at which the solver stopped.
     converged : bool
         Whether the solver reached its tolerance, as the ``converged`` of
-        :class:`~tolomeo.map.MapResult`.
+        :class:`~tolomeo.mapmaking.MapResult`.
     common_mode : :class:`~numpy.ndarray` of float64, optional
         Common mode of all the detectors at every sample, in the unit of the TOD; the
         offsets of every baseline then have zero mean over the detectors. Shape
@@ -122,7 +123,7 @@ def baseline_starts(
 
     Parameters
     ----------
-    tod : :class:`~tolomeo.tod.TimeOrderedData`
+    tod : :class:`~tolomeo.scan.TimeOrderedData`
         The TOD, with its subscans (``segments``) and its ``sample_rate``.
     length : float, optional
         Length of a baseline, in seconds. Positive. Defaults to ``None``: one baseline
@@ -668,7 +669,7 @@ def _pointing_and_weights(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         The scan, with its pointing, its detector offsets and its flags.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Map grid.
@@ -768,7 +769,7 @@ def _plane_as_baselines(
     ----------
     plane : :class:`~numpy.ndarray` of float64
         The plane in every pixel, from :func:`_fit_plane`. Shape ``(ny, nx)``.
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         The scan, with its pointing and its detector offsets.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Map grid of ``plane``.
@@ -853,7 +854,7 @@ def destripe(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         Calibrated scan, not cleaned: a common mode or a slope removed before takes some
         sky with it, which the destriper can give back only if it is in its model.
         ``scan.tod.signal`` is ``(n_samples, n_det)`` float64 without NaN,
@@ -1053,18 +1054,18 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
 
     In the flagged samples the common mode is not measured, so the noise stays there and
     the signal jumps at their edges: fill them after this function, not before, with
-    :meth:`Scan.patch <tolomeo.tod.Scan.patch>`.
+    :meth:`Scan.patch <tolomeo.scan.Scan.patch>`.
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         The scan given to :func:`destripe`. It is not changed.
     baselines : :class:`Baselines`
         The offsets, and the common mode if any, of :func:`destripe`.
 
     Returns
     -------
-    :class:`~tolomeo.tod.Scan`
+    :class:`~tolomeo.scan.Scan`
         A copy of ``scan`` with the new ``tod.signal``, in the same unit and of shape
         ``(n_samples, n_det)``. Everything else (flags, pointing, offsets) is the same.
 
@@ -1112,7 +1113,7 @@ def destriped_map(
 
     Parameters
     ----------
-    scan : :class:`~tolomeo.tod.Scan`
+    scan : :class:`~tolomeo.scan.Scan`
         The scan given to :func:`destripe`.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Map grid; the map has shape ``(ny, nx)``. It may be finer than the one of
@@ -1127,7 +1128,7 @@ def destriped_map(
 
     Returns
     -------
-    :class:`~tolomeo.map.MapResult`
+    :class:`~tolomeo.mapmaking.MapResult`
         The map, with the hits, the weight map, ``n_iter`` and ``residual`` of
         ``baselines`` and the metadata of the scan (unit, frequency, gain, source,
         MJD), as from :func:`~tolomeo.mapmaking.gls_map`.
