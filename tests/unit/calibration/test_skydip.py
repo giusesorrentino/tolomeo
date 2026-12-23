@@ -11,10 +11,17 @@ CHANNEL_IDS = np.array([3, 7, 12, 20])
 RESPONSIVITY = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin
 
 
-def _skydip(responsivity=RESPONSIVITY, el=None, offset=5.0, channel_ids=CHANNEL_IDS):
+def _skydip(
+    responsivity=RESPONSIVITY,
+    el=None,
+    offset=5.0,
+    channel_ids=CHANNEL_IDS,
+    T_atm=T_ATM,
+    tau_atm=TAU_ATM,
+):
     """A skydip whose signal is exactly ``offset + responsivity * T_sky``."""
     el = np.linspace(np.deg2rad(20), np.deg2rad(80), 200) if el is None else el
-    t_sky = T_ATM * (1 - np.exp(-TAU_ATM / np.sin(el)))
+    t_sky = T_atm * (1 - np.exp(-tau_atm / np.sin(el)))
     return SkyDip(
         el=el,
         signal=offset + t_sky[:, None] * responsivity[None, :],
@@ -63,6 +70,47 @@ def test_skydip_responsivity_median_of_the_skydips():
     responsivity = skydip_responsivity(skydips, T_atm=T_ATM, tau_atm=TAU_ATM)
 
     np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+
+
+def test_skydip_responsivity_with_the_values_of_every_skydip():
+    # Three skydips of different lengths, each under its own atmosphere: with its T_atm
+    # and its tau_atm every one gives the same responsivity.
+    atmospheres = [(250.0, 0.10), (267.0, 0.16), (280.0, 0.30)]
+    skydips = [
+        _skydip(el=np.linspace(0.4, 1.4, n), T_atm=T_atm, tau_atm=tau_atm)
+        for n, (T_atm, tau_atm) in zip([200, 150, 180], atmospheres, strict=True)
+    ]
+    T_atm, tau_atm = zip(*atmospheres, strict=True)
+
+    responsivity = skydip_responsivity(skydips, T_atm=T_atm, tau_atm=tau_atm)
+
+    np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+    # every skydip with the values of the next one: the order matters
+    wrong = skydip_responsivity(
+        skydips, T_atm=np.roll(T_atm, -1), tau_atm=np.roll(tau_atm, -1)
+    )
+    assert not np.allclose(wrong.values, RESPONSIVITY, rtol=0.05)
+
+
+def test_skydip_responsivity_one_value_and_one_per_skydip():
+    # T_atm the same for all, tau_atm one per skydip: a number, a list of one and a list
+    # of equal values are the same.
+    taus = np.array([0.1, 0.2])
+    skydips = [_skydip(tau_atm=tau_atm) for tau_atm in taus]
+
+    for T_atm in (T_ATM, [T_ATM], [T_ATM, T_ATM]):
+        responsivity = skydip_responsivity(skydips, T_atm=T_atm, tau_atm=taus)
+        np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+
+
+@pytest.mark.parametrize("name", ["T_atm", "tau_atm"])
+def test_skydip_responsivity_wrong_number_of_values_raises(name):
+    # As with three files, one of them skipped by read_skydip because truncated.
+    values = {"T_atm": T_ATM, "tau_atm": TAU_ATM}
+    values[name] = [values[name]] * 3
+
+    with pytest.raises(ValueError, match=f"`{name}` has 3 values.*2 skydips"):
+        skydip_responsivity([_skydip(), _skydip()], **values)
 
 
 def test_skydip_responsivity_different_detectors_raises():

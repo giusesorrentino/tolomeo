@@ -97,9 +97,9 @@ def write_map(
     calibration : dict, optional
         Keywords of the ``"CALIB"`` extension, as ``{name: value}`` or
         ``{name: (value, comment)}``: how the TOD were calibrated (``tolomeo map``
-        writes ``TATM``, ``TAUATM``, ``OPACORR`` and one ``TAUn`` per scan). Names
-        of at most 8 characters, as every FITS keyword. Defaults to ``None``: no
-        ``"CALIB"`` extension.
+        writes ``OPACORR``, ``TATM``, ``TAUATM`` and ``TAUSCAN``, or ``TATMn``,
+        ``TAUATMn`` and ``TAUn`` for a list). Names of at most 8 characters, as every
+        FITS keyword. Defaults to ``None``: no ``"CALIB"`` extension.
     mapmaking : dict, optional
         More keywords of the ``"MAPMAKING"`` extension, after those of the solver,
         in the same form as ``calibration``: how the map was made (``tolomeo map``

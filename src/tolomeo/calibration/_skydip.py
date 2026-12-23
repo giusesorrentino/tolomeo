@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
 from .._lib.messages import _warn
@@ -55,8 +55,8 @@ class Responsivity(BaseModel):
 def skydip_responsivity(
     skydips: Sequence[SkyDip],
     *,
-    T_atm: float,
-    tau_atm: float,
+    T_atm: float | ArrayLike,
+    tau_atm: float | ArrayLike,
 ) -> Responsivity:
     """
     Responsivity of every detector from skydips.
@@ -71,13 +71,15 @@ def skydip_responsivity(
     skydips : sequence of :class:`~tolomeo.io.SkyDip`
         From :func:`~tolomeo.io.read_skydip`. They must have the same
         ``channel_ids``: the median is taken detector by detector.
-    T_atm : float
+    T_atm : float or array_like
         Physical temperature of the atmosphere during the skydips, in kelvin: the
-        temperature of the sky at infinite airmass.
-    tau_atm : float
-        Zenith opacity of the atmosphere during the skydips. It is not the opacity
-        during the scan of the source, which changes during a night: that one is the
-        ``tau_atm`` of :func:`~tolomeo.calibration.antenna_temperature`.
+        temperature of the sky at infinite airmass. One value for all the skydips, or
+        one per skydip, in the order of ``skydips``.
+    tau_atm : float or array_like
+        Zenith opacity of the atmosphere during the skydips, one value or one per
+        skydip, as ``T_atm``. It is not the opacity during the scan of the source, which
+        changes during a night: that one is the ``tau_atm`` of
+        :func:`~tolomeo.calibration.antenna_temperature`.
 
     Returns
     -------
@@ -88,12 +90,16 @@ def skydip_responsivity(
     Raises
     ------
     ValueError
-        If the skydips do not have the same ``channel_ids``, or if no skydip can be
+        If the skydips do not have the same ``channel_ids``, if ``T_atm`` or
+        ``tau_atm`` has neither one value nor one per skydip, or if no skydip can be
         used. A skydip is skipped, with a warning that gives its
         position in ``skydips``, if its ``T_sky`` does not change.
     """
     if not skydips:
         raise ValueError("No skydip given.")
+
+    T_atm = _one_per_skydip(T_atm, len(skydips), "T_atm")
+    tau_atm = _one_per_skydip(tau_atm, len(skydips), "tau_atm")
 
     # the median is taken detector by detector: the skydips need the same detectors
     channel_ids = skydips[0].channel_ids
@@ -109,7 +115,7 @@ def skydip_responsivity(
 
     for k, skydip in enumerate(skydips):
         airmass = 1 / np.sin(skydip.el)
-        T_sky = T_atm * (1 - np.exp(-tau_atm * airmass))  # shape (n_samples,)
+        T_sky = T_atm[k] * (1 - np.exp(-tau_atm[k] * airmass))  # shape (n_samples,)
 
         # the elevation does not change: there is no line to fit
         if np.ptp(T_sky) < 1e-6:
@@ -132,3 +138,25 @@ def skydip_responsivity(
     # (n_skydips, n_det) -> (n_det,)
     values = np.median(slopes, axis=0)
     return Responsivity(channel_ids=channel_ids, values=values)
+
+
+def _one_per_skydip(
+    value: float | ArrayLike, n_skydips: int, name: str
+) -> NDArray[np.float64]:
+    """
+    ``value`` as an array of one number per skydip, shape ``(n_skydips,)``.
+
+    A single number is repeated. ``name`` is the argument in the message of the
+    ``ValueError`` for another number of values.
+    """
+    values = np.atleast_1d(np.asarray(value, dtype=np.float64))
+
+    if values.shape == (1,):
+        values = np.repeat(values, n_skydips)
+    if values.shape != (n_skydips,):
+        raise ValueError(
+            f"`{name}` has {values.size} values, but there are {n_skydips} skydips: "
+            "give one value, or one per skydip. `read_skydip` skips the truncated "
+            "files, with a warning that names them."
+        )
+    return values

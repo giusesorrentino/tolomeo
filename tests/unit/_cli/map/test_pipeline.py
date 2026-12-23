@@ -257,50 +257,62 @@ def test_mapmaking_keywords_with_patch(tmp_path):
 def test_calibration_keywords_without_calibration(tmp_path):
     config = _config(tmp_path)
 
-    assert MapPipeline(config)._calibration_keywords(config.scan) is None
+    assert MapPipeline(config)._calibration_keywords() is None
 
 
 def test_calibration_keywords(tmp_path):
-    # Without tau_scan the opacity of the correction is the one of the skydips, the
-    # same for every scan: one TAUn per chunk of the TOD, here two (two directories of
-    # `tods`).
+    # One value each: the keywords have no number. Without tau_scan the opacity of the
+    # correction, TAUSCAN, is the one of the skydips.
     calibration = CalibrationConfig(skydip=tmp_path, T_atm=270, tau_atm=0.1)
-    scan = make_scan()
-    chunks = np.array([0, scan.tod.segments[4], scan.tod.n_samples])
-    scan = scan.model_copy(
-        update={"tod": scan.tod.model_copy(update={"chunks": chunks})}
+    config = _config(tmp_path, calibration=calibration)
+
+    keywords = MapPipeline(config)._calibration_keywords()
+
+    assert {name: value for name, (value, _) in keywords.items()} == {
+        "OPACORR": True,
+        "TATM": 270.0,
+        "TAUATM": 0.1,
+        "TAUSCAN": 0.1,
+    }
+
+
+def test_calibration_keywords_one_value_per_skydip(tmp_path):
+    calibration = CalibrationConfig(
+        skydip=tmp_path, T_atm=[267.0, 265.0], tau_atm=[0.16, 0.18], tau_scan=0.12
     )
-    config = _config(tmp_path, scan=scan, calibration=calibration)
+    config = _config(tmp_path, calibration=calibration)
 
-    keywords = MapPipeline(config)._calibration_keywords(scan)
+    keywords = MapPipeline(config)._calibration_keywords()
 
-    assert keywords["TATM"][0] == 270.0
-    assert keywords["TAUATM"][0] == 0.1
-    assert keywords["OPACORR"][0] is True
-    assert keywords["TAU1"][0] == keywords["TAU2"][0] == 0.1
-    assert "TAU3" not in keywords
+    assert {name: value for name, (value, _) in keywords.items()} == {
+        "OPACORR": True,
+        "TATM1": 267.0,
+        "TATM2": 265.0,
+        "TAUATM1": 0.16,
+        "TAUATM2": 0.18,
+        "TAUSCAN": 0.12,
+    }
 
 
 @pytest.mark.parametrize(
     "kwargs, expected",
     [
-        ({"tau_scan": 0.05}, [0.05]),
-        ({"tau_scan": [0.05, 0.07]}, [0.05, 0.07]),
-        ({"correct_opacity": False}, []),
+        ({"tau_scan": 0.05}, {"TAUSCAN": 0.05}),
+        ({"tau_scan": [0.05, 0.07]}, {"TAU1": 0.05, "TAU2": 0.07}),
+        ({"correct_opacity": False}, {}),
     ],
-    ids=["tau_scan", "one_per_scan", "without_correction"],
+    ids=["one_for_all", "one_per_scan", "without_correction"],
 )
 def test_calibration_keywords_opacity_of_the_correction(tmp_path, kwargs, expected):
-    # TAUn are the opacities the correction used, one per scan; without the correction
-    # there are none.
+    # The opacity that the correction used: one keyword for a single value, one per
+    # scan for a list, none without the correction.
     calibration = CalibrationConfig(skydip=tmp_path, T_atm=267.0, tau_atm=0.1, **kwargs)
     config = _config(tmp_path, calibration=calibration)
 
-    keywords = MapPipeline(config)._calibration_keywords(config.scan)
+    keywords = MapPipeline(config)._calibration_keywords()
 
-    taus = [value for key, (value, _) in keywords.items() if key[3:].isdigit()]
-    assert taus == expected
-    assert keywords["TAUATM"][0] == 0.1
+    taus = {name: value for name, (value, _) in keywords.items() if "TAU" in name}
+    assert taus == {"TAUATM": 0.1} | expected
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):

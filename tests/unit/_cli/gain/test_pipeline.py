@@ -219,8 +219,12 @@ def test_run_gain_calibration_of_the_map_in_the_provenance(tmp_path):
 
 @pytest.mark.parametrize(
     "taus, expected",
-    [({"TAU1": 0.12}, 0.12), ({"TAU1": 0.12, "TAU2": 0.15}, [0.12, 0.15])],
-    ids=["one_scan", "two_scans"],
+    [
+        ({"TAUSCAN": 0.12}, 0.12),
+        ({"TAU1": 0.12, "TAU2": 0.15}, [0.12, 0.15]),
+        ({"TAU1": 0.12}, 0.12),  # a map before TAUSCAN
+    ],
+    ids=["one_for_all", "one_per_scan", "old_map"],
 )
 def test_run_gain_opacity_of_the_scans_in_the_provenance(tmp_path, taus, expected):
     # The opacities of the correction of the map, TAU1, TAU2, ..., go with its
@@ -231,6 +235,30 @@ def test_run_gain_opacity_of_the_scans_in_the_provenance(tmp_path, taus, expecte
     GainPipeline(config).run()
 
     assert _provenance(output)["calibration"]["tau_scan"] == expected
+
+
+def test_run_gain_atmosphere_of_every_skydip_in_the_provenance(tmp_path):
+    # A map with one T_atm and one tau_atm per skydip: TATMn and TAUATMn, which are not
+    # taken for the TAUn of the scans.
+    output = tmp_path / "gain.yaml"
+    calibration = {
+        "OPACORR": True,
+        "TATM1": 267.0,
+        "TATM2": 265.0,
+        "TAUATM1": 0.16,
+        "TAUATM2": 0.18,
+        "TAUSCAN": 0.12,
+    }
+    config = _uranus(tmp_path, calibration=calibration, output={"gain": output})
+
+    GainPipeline(config).run()
+
+    assert _provenance(output)["calibration"] == {
+        "T_atm": [267.0, 265.0],
+        "tau_atm": [0.16, 0.18],
+        "correct_opacity": True,
+        "tau_scan": 0.12,
+    }
 
 
 def test_run_gain_without_the_calibration_of_the_map(tmp_path):

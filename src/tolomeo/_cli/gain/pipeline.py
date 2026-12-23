@@ -44,9 +44,9 @@ class GainPipeline:
         :func:`~tolomeo.io.write_gain`, with its provenance: the map and, if the map was
         calibrated on the skydips by ``tolomeo map`` (its ``"CALIB"`` extension), its
         calibration (``T_atm``, ``tau_atm``, ``correct_opacity`` and, with the
-        correction of the opacity, ``tau_scan``, from the ``TAUn`` of the scans). With
-        ``output.if_exists`` ``"error"``
-        an existing file stops the run before the map is read.
+        correction of the opacity, ``tau_scan``, from ``TAUSCAN`` or the ``TAUn`` of
+        the scans). With ``output.if_exists`` ``"error"`` an existing file stops the run
+        before the map is read.
 
         Returns
         -------
@@ -121,19 +121,16 @@ class GainPipeline:
                 if "CALIB" in hdul:
                     header = hdul["CALIB"].header
                     calibration = {
-                        "T_atm": header.get("TATM"),
-                        "tau_atm": header.get("TAUATM"),
+                        "T_atm": _values(header, "TATM"),
+                        "tau_atm": _values(header, "TAUATM"),
                         "correct_opacity": header.get("OPACORR"),
                     }
-                    # one opacity per scan, TAU1, TAU2, ...: a value with one scan, as
+                    # the opacity of the scans: one for all, TAUSCAN, or one per scan,
+                    # TAU1, TAU2, ... (always so in the maps before TAUSCAN), as
                     # `tau_scan` in the YAML file of the map
-                    taus = [
-                        value
-                        for key, value in header.items()
-                        if key.startswith("TAU") and key[3:].isdigit()
-                    ]
-                    if taus:
-                        calibration["tau_scan"] = taus[0] if len(taus) == 1 else taus
+                    tau_scan = header.get("TAUSCAN", _values(header, "TAU"))
+                    if tau_scan is not None:
+                        calibration["tau_scan"] = tau_scan
                     provenance["calibration"] = calibration
             try:
                 provenance["tolomeo"] = version("tolomeo")
@@ -145,3 +142,21 @@ class GainPipeline:
             logger.info(f"[OUTPUT] Gain written to {gain_path}")
 
         return gain
+
+
+def _values(header: fits.Header, name: str) -> float | list[float] | None:
+    """
+    A keyword of the calibration of a map that can have one value, ``name``, or more,
+    ``name1``, ``name2``, ...: the value, the list if they are more than one, None
+    without any.
+    """
+    if name in header:
+        return header[name]
+    numbered = [
+        value
+        for key, value in header.items()
+        if key.startswith(name) and key[len(name) :].isdigit()
+    ]
+    if len(numbered) == 1:
+        return numbered[0]
+    return numbered or None

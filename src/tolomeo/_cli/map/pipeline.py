@@ -61,7 +61,7 @@ class MapPipeline:
         scan = self._patch(scan)
         inv_noise = self._estimate_noise(scan)
         header = self._header(self.config.scan)
-        calibration = self._calibration_keywords(self.config.scan)
+        calibration = self._calibration_keywords()
         # after the noise estimate: NPERSEG is the value used, also when it is automatic
         mapmaking = self._mapmaking_keywords(self.config.scan, inv_noise)
         result = self._make_map(scan, self.config.geometry, inv_noise)
@@ -94,22 +94,18 @@ class MapPipeline:
         header.update(self.config.output.header)
         return header
 
-    def _calibration_keywords(self, scan: Scan) -> dict | None:
+    def _calibration_keywords(self) -> dict | None:
         """
         FITS keywords of the ``"CALIB"`` extension, from ``config.calibration``.
 
-        ``TATM`` and ``TAUATM`` (temperature in K and zenith opacity of the
-        atmosphere of the skydips), ``OPACORR`` (whether the TOD were divided by the
-        transmission of the atmosphere) and, with that correction, ``TAU1``,
-        ``TAU2``, ...: the zenith opacity of the correction of each scan
-        (``config.calibration.tau_correction``), in the order of ``scan.tods``, the
-        same for all when one value is given.
+        ``OPACORR`` (whether the TOD were divided by the transmission of the
+        atmosphere), ``TATM`` and ``TAUATM`` (temperature in K and zenith opacity of the
+        atmosphere of the skydips) and, with that correction, ``TAUSCAN``, its zenith
+        opacity (``config.calibration.tau_correction``).
 
-        Parameters
-        ----------
-        scan : :class:`~tolomeo.tod.Scan`
-            The scan read, for the number of scans: one per chunk of its TOD,
-            ``len(scan.tod.chunks) - 1``.
+        A single value has the keyword without a number. A list has one keyword per
+        value: ``TATM1``, ``TATM2``, ... and ``TAUATM1``, ``TAUATM2``, ... in the order
+        of the skydips, ``TAU1``, ``TAU2``, ... in the order of ``scan.tods``.
 
         Returns
         -------
@@ -121,18 +117,28 @@ class MapPipeline:
             return None
 
         keywords = {
-            "TATM": (calibration.T_atm, "[K] Atmosphere temperature"),
-            "TAUATM": (calibration.tau_atm, "Zenith opacity of skydips"),
             "OPACORR": (calibration.correct_opacity, "Divided by the transmission"),
         }
+        if isinstance(calibration.tau_atm, list):
+            for n, tau in enumerate(calibration.tau_atm, start=1):
+                keywords[f"TAUATM{n}"] = (tau, f"Zenith opacity of skydip {n}")
+        else:
+            keywords["TAUATM"] = (calibration.tau_atm, "Zenith opacity of skydips")
+        if isinstance(calibration.T_atm, list):
+            for n, t in enumerate(calibration.T_atm, start=1):
+                keywords[f"TATM{n}"] = (t, f"[K] Atmosphere temperature of skydip {n}")
+        else:
+            keywords["TATM"] = (calibration.T_atm, "[K] Atmosphere temperature")
+
         if calibration.correct_opacity:
-            # one opacity per scan: the one given for all of them, or one each
-            n_scans = len(scan.tod.chunks) - 1
-            tau = calibration.tau_correction
-            taus = tau if isinstance(tau, list) else [tau] * n_scans
-            for n, value in enumerate(taus, start=1):
-                comment = f"Zenith opacity of the correction, scan {n}"
-                keywords[f"TAU{n}"] = (value, comment)
+            # the opacity of the correction: one for all the scans, or one each
+            tau_scan = calibration.tau_correction
+            if isinstance(tau_scan, list):
+                for n, tau in enumerate(tau_scan, start=1):
+                    comment = f"Zenith opacity of the correction, scan {n}"
+                    keywords[f"TAU{n}"] = (tau, comment)
+            else:
+                keywords["TAUSCAN"] = (tau_scan, "Zenith opacity of the correction")
         return keywords
 
     def _mapmaking_keywords(self, scan: Scan, inv_noise: InverseNoise) -> dict:

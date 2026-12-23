@@ -53,8 +53,9 @@ Example::
       skydip:                        # GAIN_CAL directories, single FITS files or both,
         - ~/Developer/ROMA_DATA/JUPITER/CAL  # of the same night; one path without the
                                      #   list is also accepted
-      T_atm: 267.0                   # K, of the skydips
-      tau_atm: 0.16                  # zenith opacity of the skydips
+      T_atm: 267.0                   # K, of the skydips; a list gives one per skydip
+      tau_atm: 0.16                  # zenith opacity of the skydips; a list gives one
+                                     #   per skydip, and then tau_scan is needed
       correct_opacity: true          # also divide by exp(-tau * airmass)
       tau_scan: 0.12                 # optional: zenith opacity during the scan, the tau
                                      #   of the correction; tau_atm without it. A list
@@ -136,7 +137,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Any, Literal, Self, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 
 import astropy.units as u
 import numpy as np
@@ -304,13 +305,16 @@ class CalibrationConfig(BaseModel):
         ``read_skydip``); a single path becomes a list of one. They should come from
         the same night: the responsivity is the median over all their skydips, and it
         changes by tens of percent from one night to another.
-    T_atm : float
+    T_atm : float or list of float
         Physical temperature of the atmosphere during the skydips, for the
         responsivity. A number is in kelvin; ``"267 K"`` or an
-        :class:`~astropy.units.Quantity` is converted to kelvin. Required.
-    tau_atm : float
-        Zenith opacity of the atmosphere during the skydips, for the responsivity.
-        Required.
+        :class:`~astropy.units.Quantity` is converted to kelvin. A single value is used
+        for all the skydips; a list gives one value per skydip, in the order in which
+        ``read_skydip`` reads them. Required.
+    tau_atm : float or list of float
+        Zenith opacity of the atmosphere during the skydips, for the responsivity: one
+        value or one per skydip, as ``T_atm``. With a list the correction of
+        ``correct_opacity`` needs ``tau_scan``. Required.
     correct_opacity : bool
         If True the signal is also divided by ``exp(-tau * airmass)``, with ``tau``
         the opacity during the scan (:attr:`tau_correction`), so that the map is the
@@ -341,8 +345,9 @@ class CalibrationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skydip: list[Path] = Field(min_length=1)
-    T_atm: Kelvin = Field(gt=0)  # implicit unit: kelvin
-    tau_atm: float = Field(ge=0)
+    # implicit unit: kelvin
+    T_atm: Annotated[Kelvin, Field(gt=0)] | list[Annotated[Kelvin, Field(gt=0)]]
+    tau_atm: NonNegativeFloat | list[NonNegativeFloat]
     correct_opacity: bool = True
     tau_scan: NonNegativeFloat | list[NonNegativeFloat] | None = None
     gain: AntennaGain | None = None
@@ -373,6 +378,20 @@ class CalibrationConfig(BaseModel):
             raise ValueError(
                 "`tau_scan` is the opacity of the correction of `correct_opacity`: "
                 "it needs `correct_opacity: true`."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _tau_atm_per_skydip_needs_tau_scan(self) -> Self:
+        """Refuse a list of ``tau_atm`` for the correction: it has no single opacity."""
+        if (
+            isinstance(self.tau_atm, list)
+            and self.correct_opacity
+            and self.tau_scan is None
+        ):
+            raise ValueError(
+                "`tau_atm` has one value per skydip, and none of them is the opacity "
+                "during the scan: the correction of `correct_opacity` needs `tau_scan`."
             )
         return self
 

@@ -199,6 +199,44 @@ def test_calibration_config_tau_scan_invalid_raises(tmp_path, kwargs, match):
         CalibrationConfig(skydip=tmp_path, T_atm=267.0, tau_atm=0.16, **kwargs)
 
 
+def test_calibration_config_one_value_per_skydip(tmp_path):
+    # Every value of a list is converted to kelvin, as a single one.
+    config = CalibrationConfig(
+        skydip=tmp_path, T_atm=[267, "265 K"], tau_atm=[0.16, 0.18], tau_scan=0.12
+    )
+
+    assert config.T_atm == [267.0, 265.0]
+    assert config.tau_atm == [0.16, 0.18]
+    assert config.tau_correction == 0.12
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"T_atm": [267.0, 0.0]}, "greater than 0"),
+        ({"tau_atm": [0.16, -0.1], "tau_scan": 0.12}, "greater than or equal to 0"),
+    ],
+    ids=["temperature", "opacity"],
+)
+def test_calibration_config_value_of_a_skydip_invalid_raises(tmp_path, kwargs, match):
+    kwargs = {"T_atm": 267.0, "tau_atm": 0.16} | kwargs
+
+    with pytest.raises(ValidationError, match=match):
+        CalibrationConfig(skydip=tmp_path, **kwargs)
+
+
+def test_calibration_config_tau_atm_per_skydip_needs_tau_scan(tmp_path):
+    # None of the opacities of the skydips is the one of the scan. Without the
+    # correction nothing uses it.
+    kwargs = {"skydip": tmp_path, "T_atm": 267.0, "tau_atm": [0.16, 0.18]}
+
+    with pytest.raises(ValidationError, match="needs `tau_scan`"):
+        CalibrationConfig(**kwargs)
+
+    config = CalibrationConfig(**kwargs, correct_opacity=False)
+    assert config.tau_correction is None
+
+
 @pytest.mark.parametrize("missing", ["T_atm", "tau_atm"])
 def test_calibration_config_needs_the_atmosphere_of_the_skydips(tmp_path, missing):
     # T_atm and tau_atm have no default: they are those of the night of the skydips.
