@@ -93,6 +93,48 @@ def antenna_temperature(
             f"The TOD is already in {scan.tod.unit!r}: it has been calibrated."
         )
 
+    values, transmission = _response(scan, responsivity, tau_atm)
+
+    signal = scan.tod.signal / values[None, :]
+    if transmission is not None:
+        signal /= transmission[:, None]
+
+    tod = scan.tod.model_copy(
+        update={"signal": signal, "unit": "K", "temperature_type": "antenna"}
+    )
+    return scan.model_copy(update={"tod": tod})
+
+
+def _response(
+    scan: Scan, responsivity: Responsivity, tau_atm: ArrayLike | None
+) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+    """
+    Signal that 1 K above the atmosphere gives, as two factors: one per detector and one
+    per sample.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.tod.Scan`
+        The scan, for its detectors, its chunks and its elevation.
+    responsivity : :class:`~tolomeo.calibration.Responsivity`
+        Responsivity of the detectors, taken by their id.
+    tau_atm : float, array_like or None
+        Zenith opacity, one or one per chunk, as in :func:`antenna_temperature`.
+
+    Returns
+    -------
+    values : :class:`~numpy.ndarray` of float64
+        Responsivity of the detectors, in the order of the scan. Shape ``(n_det,)``.
+    transmission : :class:`~numpy.ndarray` of float64 or None
+        Transmission of the atmosphere (:func:`_transmission`), shape ``(n_samples,)``.
+        None without ``tau_atm``.
+
+    Raises
+    ------
+    ValueError
+        If a detector of the scan has no value in ``responsivity``, or a value that is
+        zero or not finite, or if ``tau_atm`` has not one value per chunk.
+    """
     # the position of every id in the responsivity, whose order can differ
     positions = {
         channel_id: k for k, channel_id in enumerate(responsivity.channel_ids.tolist())
@@ -120,27 +162,22 @@ def antenna_temperature(
             f"responsivity (ids: {ids[:10]}{'...' if len(ids) > 10 else ''})."
         )
 
-    signal = scan.tod.signal / values[None, :]
+    if tau_atm is None:
+        return values, None
 
-    if tau_atm is not None:
-        tau_atm = np.asarray(tau_atm, dtype=float)
-        if tau_atm.ndim == 1:
-            chunk_lengths = np.diff(scan.tod.chunks)
-            n_chunks = len(chunk_lengths)
-            if len(tau_atm) != n_chunks:
-                raise ValueError(
-                    f"`tau_atm` has {len(tau_atm)} values, but the scan has "
-                    f"{n_chunks} chunks (one per directory of `tods`): give one "
-                    "value, or one per chunk."
-                )
-            tau_atm = np.repeat(tau_atm, chunk_lengths)
+    tau_atm = np.asarray(tau_atm, dtype=float)
+    if tau_atm.ndim == 1:
+        chunk_lengths = np.diff(scan.tod.chunks)
+        n_chunks = len(chunk_lengths)
+        if len(tau_atm) != n_chunks:
+            raise ValueError(
+                f"`tau_atm` has {len(tau_atm)} values, but the scan has "
+                f"{n_chunks} chunks (one per directory of `tods`): give one "
+                "value, or one per chunk."
+            )
+        tau_atm = np.repeat(tau_atm, chunk_lengths)
 
-        signal /= _transmission(scan.pointing.el, tau_atm)[:, None]
-
-    tod = scan.tod.model_copy(
-        update={"signal": signal, "unit": "K", "temperature_type": "antenna"}
-    )
-    return scan.model_copy(update={"tod": tod})
+    return values, _transmission(scan.pointing.el, tau_atm)
 
 
 def _transmission(
