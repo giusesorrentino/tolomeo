@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.linalg import circulant, solve_circulant
 from scipy.signal import welch
 
 from tolomeo._signal.realization import (
@@ -92,24 +93,42 @@ def test_draw_noise_has_the_spectrum_it_is_given():
 
 
 # -----------------------------------------------------------------------------
+# _apply_precision
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("n_samples", [100, 101])
+def test_apply_precision_solves_the_circulant_system(n_samples):
+    # Check that Q is C^-1: the covariance C is circulant, S_k are its eigenvalues, and
+    # solve_circulant inverts it from its first column, the autocovariance.
+    variances = _one_over_f(n_samples, knee=20.0)
+    autocovariance = np.fft.irfft(variances, n=n_samples)
+    v = np.random.default_rng(10).standard_normal(n_samples)
+
+    np.testing.assert_allclose(
+        _apply_precision(v, variances), solve_circulant(autocovariance, v), atol=1e-13
+    )
+
+
+# -----------------------------------------------------------------------------
 # fill_gaps
 # -----------------------------------------------------------------------------
 
 
 def test_fill_gaps_against_the_dense_solution():
-    # Check against numpy on a short TOD: Q built column by column, the correction
-    # in the gaps y = C_go C_oo^-1 delta_o with the covariance C = Q^-1 (the
-    # Hoffman-Ribak formula), and the free realization drawn with the same seed.
+    # Check against scipy on a short TOD: the covariance C, circulant, written from the
+    # autocovariance and not with _apply_precision, the correction in the gaps
+    # y = C_go C_oo^-1 delta_o (the Hoffman-Ribak formula), and the free realization
+    # drawn with the same seed.
     n_samples = 101
-    variances = _one_over_f(n_samples)
+    variances = _one_over_f(n_samples, knee=20.0)
     good = _gaps(n_samples, [20, 70], 12)
     tod = draw_noise(variances, n_samples, np.random.default_rng(2))
 
     filled = fill_gaps(tod, good, variances, np.random.default_rng(3), tol=1e-12)
 
     noise = draw_noise(variances, n_samples, np.random.default_rng(3))
-    Q = np.column_stack([_apply_precision(e, variances) for e in np.eye(n_samples)])
-    C = np.linalg.inv(Q)
+    C = circulant(np.fft.irfft(variances, n=n_samples))
     gaps = ~good
     delta = tod[good] - noise[good]
     y = C[np.ix_(gaps, good)] @ np.linalg.solve(C[np.ix_(good, good)], delta)
