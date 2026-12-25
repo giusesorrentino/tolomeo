@@ -2,6 +2,7 @@
 # https://github.com/thomaswmorris/maria/blob/master/maria/plotting/tod.py
 # Original implementation by Thomas W. Morris (Maria).
 
+from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
@@ -14,8 +15,10 @@ from scipy.fft import next_fast_len
 from scipy.signal import periodogram, welch
 
 from .._lib.messages import _warn
+from .._lib.parallel import _resolve_workers
 from .._lib.spectral import _prepare_for_spectrum
 from .._lib.units import _SECONDS_PER_DAY
+from .._signal.realization import fill_source
 from .._signal.spectra import _auto_nperseg
 from ..scan import Scan, TimeOrderedData
 from ..scan._tod import _JUMP_FACTOR
@@ -42,21 +45,62 @@ def _stretches(tod: TimeOrderedData) -> list[tuple[int, int]]:
     return [(int(a), int(b)) for a, b in pairwise(edges) if b > a]
 
 
+def _filled(
+    signal: NDArray[np.float64],
+    good: NDArray[np.bool_],
+    time: NDArray[np.float64],
+    chunks: NDArray[np.int64],
+    sample_rate: float,
+    source_fill: Literal["constrained", "linear"],
+    rngs: list[np.random.Generator],
+    workers: int,
+) -> NDArray[np.float64]:
+    """
+    ``signal`` with the samples outside ``good`` replaced, as ``source_fill`` says.
+
+    Every chunk is filled whole, as :func:`~tolomeo.mapmaking.estimate_inverse_noise`
+    does, and not stretch by stretch: a stretch between two jumps in time is too short
+    for the spectrum of the constrained realization. A column with no good sample in a
+    chunk is left as it is there, since no spectrum uses it. ``signal`` is not modified.
+    """
+    if good.all():
+        return signal
+    out = signal.copy()
+
+    def fill(c: int) -> None:
+        """Fill column ``c``, with its own generator."""
+        for a, b in pairwise(chunks):
+            if good[a:b, c].any():
+                out[a:b, c] = fill_source(
+                    signal[a:b, c],
+                    good[a:b, c],
+                    time[a:b],
+                    sample_rate,
+                    source_fill,
+                    rngs[c],
+                )
+
+    # list() raises the exception of a thread, if any
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        list(executor.map(fill, range(signal.shape[1])))
+    return out
+
+
 def _prepared(
     signal: NDArray[np.float64], good: NDArray[np.bool_]
 ) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
     """
     Columns of one stretch ready for the spectrum, and which columns can be used.
 
-    Every column with at least one good sample goes through
-    :func:`~tolomeo._lib.spectral._prepare_for_spectrum` (the other samples
-    interpolated, the mean of the good ones removed); a column with none is left at
-    zero and marked unusable.
+    The mean of every column with at least one good sample is removed
+    (:func:`~tolomeo._lib.spectral._prepare_for_spectrum`; the other samples are already
+    replaced, see :func:`_filled`); a column with none is left at zero and marked
+    unusable.
     """
     usable = good.any(axis=0)
     out = np.zeros_like(signal)
     for c in np.flatnonzero(usable):
-        out[:, c] = _prepare_for_spectrum(signal[:, c], good[:, c])
+        out[:, c] = _prepare_for_spectrum(signal[:, c], None)
     return out, usable
 
 
@@ -145,14 +189,16 @@ def plot_psd(
     nperseg: int | None = None,
     unit: str | None = None,
     background: NDArray[np.bool_] | None = None,
+    source_fill: Literal["constrained", "linear"] = "constrained",
+    seed: int | None = 1,
+    workers: int | None = -1,
 ) -> Figure:
     r"""
     Power spectral density of the TOD, of one channel or of all of them.
 
     The samples that the spectra do not use (``tod.spectrum_flags`` False, or
-    ``background`` False) are replaced by a straight line through the good ones, and
-    the mean of the good samples is removed, as in
-    :func:`~tolomeo.mapmaking.estimate_inverse_noise`.
+    ``background`` False) are replaced as ``source_fill`` says, and the mean is
+    removed, as in :func:`~tolomeo.mapmaking.estimate_inverse_noise`.
 
     With ``mode="welch"`` it is Welch's method with Hann blocks of ``nperseg``
     samples, on every stretch of the TOD with no jump in time (as between two
@@ -193,6 +239,17 @@ def plot_psd(
         ``tod.spectrum_flags``: for instance False on a bright source. Shape
         ``(n_samples,)`` or ``(n_samples, n_det)``. Defaults to ``None``: all of
         them.
+    source_fill : {"constrained", "linear"}, optional
+        What replaces the samples that the spectra do not use, as in
+        :func:`~tolomeo.mapmaking.estimate_inverse_noise`: a constrained realization of
+        the noise, or a straight line plus white noise. ``data`` is not modified.
+        Defaults to ``"constrained"``.
+    seed : int or None, optional
+        Seed of the noise of ``source_fill``; every channel gets its own generator from
+        it, the same whether it is plotted alone or with the others. Defaults to ``1``.
+    workers : int or None, optional
+        Threads of ``source_fill``, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------
@@ -202,8 +259,9 @@ def plot_psd(
     Raises
     ------
     ValueError
-        If ``channel`` or ``mode`` is not one of the accepted values, if ``nperseg``
-        is below 2, or if no stretch or chunk is long enough for the estimate.
+        If ``channel``, ``mode`` or ``source_fill`` is not one of the accepted values,
+        if ``nperseg`` is below 2, or if no stretch or chunk is long enough for the
+        estimate.
 
     Warns
     -----
@@ -218,6 +276,10 @@ def plot_psd(
     mode = mode.lower()
     if mode not in ("welch", "fft", "both"):
         raise ValueError(f"`mode` must be 'welch', 'fft' or 'both', got {mode!r}.")
+    if source_fill not in ("constrained", "linear"):
+        raise ValueError(
+            f"`source_fill` must be 'constrained' or 'linear', got {source_fill!r}."
+        )
 
     # the columns to estimate: one, or all
     if isinstance(channel, str):
@@ -239,6 +301,20 @@ def plot_psd(
             background = background[:, None]
         good = good & background
     signal, good = tod.signal[:, columns], good[:, columns]
+
+    # the samples that the spectra do not use, replaced. One generator per channel of the
+    # TOD, then the ones of the channels to plot
+    rngs = np.random.default_rng(seed).spawn(tod.n_det)[columns]
+    signal = _filled(
+        signal,
+        good,
+        tod.time,
+        tod.chunks,
+        sample_rate,
+        source_fill,
+        rngs,
+        _resolve_workers(workers),
+    )
 
     # the curves to draw, as (freqs, psd, label, line width): the periodogram first,
     # so that Welch goes on top of it

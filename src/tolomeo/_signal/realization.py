@@ -21,10 +21,12 @@ Stompor, R. et al. 2002, Phys. Rev. D, 65, 022003.
 """
 
 from collections.abc import Callable
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.fft import irfft, next_fast_len, rfft
+from scipy.stats import median_abs_deviation
 
 from .._lib.messages import _warn
 from .spectra import _FLOOR_FACTOR, _auto_nperseg, _welch_on_runs
@@ -246,6 +248,106 @@ def fill_column(
 
     psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
     return _constrained_fill(column, known, freqs, psd, sample_rate, rng)
+
+
+def linear_fill(
+    column: NDArray[np.float64],
+    good: NDArray[np.bool_],
+    rng: np.random.Generator,
+) -> NDArray[np.float64]:
+    """
+    Fill the holes of one detector with a straight line plus white noise.
+
+    In every hole, the line joins the good samples on its two sides, and the white noise
+    has the standard deviation of the noise of the good samples. It needs no spectrum,
+    so it works where :func:`fill_column` cannot.
+
+    Parameters
+    ----------
+    column : :class:`~numpy.ndarray` of float64
+        TOD of one detector, in one chunk. The values in the holes are not used.
+        Shape ``(n_samples,)``.
+    good : :class:`~numpy.ndarray` of bool
+        True for the samples kept as they are, False in the holes; at least one True.
+        Shape ``(n_samples,)``.
+    rng : :class:`~numpy.random.Generator`
+        Source of the random numbers.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The filled column, a new array: the good samples are identical to those of
+        ``column``. Shape ``(n_samples,)``.
+    """
+    t = np.arange(len(column))
+    fill = np.interp(t[~good], t[good], column[good])
+    sigma = np.diff(column[good]) / np.sqrt(2)
+
+    out = column.copy()
+    out[~good] = fill + median_abs_deviation(
+        sigma, scale="normal"
+    ) * rng.standard_normal(fill.size)
+    return out
+
+
+def fill_source(
+    column: NDArray[np.float64],
+    good: NDArray[np.bool_],
+    time: NDArray[np.float64],
+    sample_rate: float,
+    source_fill: Literal["constrained", "linear"],
+    rng: np.random.Generator,
+) -> NDArray[np.float64]:
+    """
+    Replace the samples of one detector that a spectrum must not see, as the source.
+
+    ``source_fill`` chooses how: ``"constrained"`` is :func:`fill_column`, with ``good``
+    both as the known samples and as those of the spectrum; ``"linear"`` is
+    :func:`linear_fill`. When :func:`fill_column` has no spectrum (it returns None),
+    :func:`linear_fill` takes its place, with a warning.
+
+    Parameters
+    ----------
+    column : :class:`~numpy.ndarray` of float64
+        TOD of one detector, in one chunk. Shape ``(n_samples,)``.
+    good : :class:`~numpy.ndarray` of bool
+        True for the samples kept as they are, False for the ones to replace; at least
+        one True. Shape ``(n_samples,)``.
+    time : :class:`~numpy.ndarray` of float64
+        Time of every sample, in MJD. Shape ``(n_samples,)``.
+    sample_rate : float
+        Sampling frequency, in Hz.
+    source_fill : {"constrained", "linear"}
+        A constrained realization of the noise, or a straight line plus white noise.
+    rng : :class:`~numpy.random.Generator`
+        Source of the random numbers.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The filled column, a new array: the good samples are identical to those of
+        ``column``. Shape ``(n_samples,)``.
+
+    Warns
+    -----
+    RuntimeWarning
+        With ``source_fill="constrained"``, if there is no spectrum and the samples are
+        replaced with :func:`linear_fill`.
+    """
+    if source_fill == "linear":
+        return linear_fill(column, good, rng)
+    else:
+        fill = fill_column(column, good, good, time, sample_rate, rng)
+        if fill is None:
+            _warn(
+                "No run of good samples is as long as a Welch block, so there is no "
+                "spectrum for the constrained realization: the source is replaced with "
+                "a straight line plus white noise.",
+                RuntimeWarning,
+            )
+            return linear_fill(column, good, rng)
+        else:
+            return fill
 
 
 def _constrained_fill(

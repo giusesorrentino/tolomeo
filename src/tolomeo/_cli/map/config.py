@@ -92,6 +92,9 @@ Example::
                                      #   none, the source stays in the spectra
         type: radius
         radius: 3.5                  # arcmin
+      source_fill: constrained       # constrained | linear: what replaces the masked
+                                     #   samples in the spectra
+      seed: 1                        # seed of the noise of source_fill
       filters:                       # optional: filters of the inverse spectra, not of the TOD
         - type: bandpass             # lowpass | highpass | bandpass, as in `filtering`
           f_lower: 0.1               # Hz
@@ -232,6 +235,11 @@ class NoiseConfig(BaseModel):
     ``background`` and ``cross_spectra`` are not exposed yet; the threads are
     ``mapmaking.workers``.
 
+    ``source_fill`` is what replaces the samples left out of the spectra, only for the
+    estimate (the TOD that is mapped does not change): ``constrained``, a constrained
+    realization of the noise, or ``linear``, a straight line with white noise, faster.
+    ``seed`` is the seed of its noise. Default to ``constrained`` and ``1``.
+
     ``leave_one_out`` removes the source from the TOD of the spectra with the binned
     map of the other half of the scans, instead of a mask (see
     ``estimate_inverse_noise``). It excludes ``mask``. With a single scan it cannot
@@ -244,6 +252,8 @@ class NoiseConfig(BaseModel):
     nperseg: int | None = Field(default=None, ge=2)  # None: chosen automatically
     filters: list[FrequencyFilter] = Field(default_factory=list)
     mask: Mask | None = None
+    source_fill: Literal["constrained", "linear"] = "constrained"
+    seed: int | None = 1
     leave_one_out: bool = True
 
     @field_validator("nperseg", mode="before")

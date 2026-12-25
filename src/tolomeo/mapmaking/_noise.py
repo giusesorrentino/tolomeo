@@ -33,6 +33,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from time import perf_counter
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,6 +45,7 @@ from .._lib.parallel import _resolve_workers
 from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
 from .._lib.units import _is_temperature
 from .._signal.filters import gain
+from .._signal.realization import fill_source
 from .._signal.spectra import _FLOOR_FACTOR, _auto_nperseg
 from ..map import MapGeometry
 from ..masks._masks import Mask, RadiusMask
@@ -201,6 +203,8 @@ def estimate_inverse_noise(
     mask: Mask | None = None,
     geometry: MapGeometry | None = None,
     background: NDArray[np.bool_] | None = None,
+    source_fill: Literal["constrained", "linear"] = "constrained",
+    seed: int | None = 1,
     cross_spectra: bool = False,
     leave_one_out: bool = False,
     workers: int | None = -1,
@@ -234,6 +238,20 @@ def estimate_inverse_noise(
         ``True`` for the samples used to estimate the spectra (far from the source),
         used as it is. None, and no ``mask``, means ``scan.tod.spectrum_flags``. Shape
         ``(n_samples,)`` or ``(n_samples, n_det)``.
+    source_fill : {"constrained", "linear"}, optional
+        What replaces the samples left out of the spectra, only for the estimate (the
+        TOD of ``scan`` is not modified): ``"constrained"``, a constrained realization
+        of the noise (:func:`~tolomeo._signal.realization.fill_column`), or
+        ``"linear"``, a straight line plus white noise
+        (:func:`~tolomeo._signal.realization.linear_fill`), used also for a detector
+        with no run of good samples as long as a Welch block.
+        Defaults to ``"constrained"``.
+    seed : int or None, optional
+        Seed of the noise of ``source_fill``; every detector gets its own generator
+        from it, so the result is the same with any ``workers``. Defaults to ``1``,
+        not the default of :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, so that the
+        two fills do not start from the same random numbers; None gives a different
+        noise at every call.
     cross_spectra : bool
         Also estimate the cross spectra of the detector pairs. Not implemented yet:
         True raises ``NotImplementedError``. Defaults to ``False``.
@@ -256,8 +274,9 @@ def estimate_inverse_noise(
     Raises
     ------
     ValueError
-        If ``mask`` and ``background`` are both given, if ``leave_one_out`` is given
-        with either of them or without ``geometry``, if a cutoff of ``filters`` is
+        If ``mask`` and ``background`` are both given, if ``source_fill`` is not one of
+        the accepted values, if ``leave_one_out`` is given with either ``mask`` or
+        ``background`` or without ``geometry``, if a cutoff of ``filters`` is
         above the Nyquist frequency, if ``nperseg`` is odd, smaller than 2 or longer
         than the TOD, or if the TOD has NaN or inf.
     LeaveOneOutError
@@ -275,6 +294,10 @@ def estimate_inverse_noise(
         raise NotImplementedError("The cross-spectra are not implemented yet.")
     if mask is not None and background is not None:
         raise ValueError("Give either `background` or `mask`, not both.")
+    if source_fill not in ("constrained", "linear"):
+        raise ValueError(
+            f"`source_fill` must be 'constrained' or 'linear', got {source_fill!r}."
+        )
     if leave_one_out and (mask is not None or background is not None):
         raise ValueError(
             "`leave_one_out` removes the source without a mask: do not give `mask` "
@@ -340,7 +363,15 @@ def estimate_inverse_noise(
             )
 
     inv_noiseps = _inverse_spectra(
-        tod, sample_rate, nperseg, background, chunks=scan.tod.chunks, workers=workers
+        tod,
+        scan.tod.time,
+        sample_rate,
+        nperseg,
+        background,
+        chunks=scan.tod.chunks,
+        source_fill=source_fill,
+        seed=seed,
+        workers=workers,
     )
     freqs = np.fft.rfftfreq(nperseg, d=1 / sample_rate)
     inv_noiseps = _shape_inverse(inv_noiseps, freqs, filters, passband, sample_rate)
@@ -363,20 +394,22 @@ def estimate_inverse_noise(
 
 def _inverse_spectra(
     tod: NDArray[np.float64],
+    time: NDArray[np.float64],
     sample_rate: float,
     nperseg: int,
     background: NDArray[np.bool_] | None = None,
     chunks: NDArray[np.int64] | None = None,
+    source_fill: Literal["constrained", "linear"] = "constrained",
+    seed: int | None = 1,
     workers: int = 1,  # TODO: a global setting in the config, not in every signature
 ) -> NDArray[np.float64]:
     """
     Inverse noise spectrum of every detector, with Welch's method on every chunk.
 
     For every detector, in parallel, and in every chunk by itself: the samples outside
-    ``background`` (on the source or flagged) are replaced by a linear interpolation
-    of the good ones, and the mean of the good samples is removed
-    (:func:`~tolomeo._lib.spectral._prepare_for_spectrum`); then Welch's method with
-    Hann blocks of ``nperseg`` samples. So no block crosses the boundary of two
+    ``background`` (on the source or flagged) are replaced as ``source_fill`` says, and
+    the mean is removed (:func:`~tolomeo._lib.spectral._prepare_for_spectrum`); then
+    Welch's method with Hann blocks of ``nperseg`` samples. So no block crosses the boundary of two
     chunks, and every chunk has its own mean. A chunk shorter than ``nperseg``, or
     with no good sample, is left out.
 
@@ -395,6 +428,8 @@ def _inverse_spectra(
     tod : :class:`~numpy.ndarray`
         Cleaned TOD, without NaN or inf (the FFT of the kernel does not accept them).
         Shape ``(n_samples, n_det)``.
+    time : :class:`~numpy.ndarray` of float64
+        Time of every sample, in MJD. Shape ``(n_samples,)``.
     sample_rate : float
         Sampling frequency in Hz.
     nperseg : int
@@ -407,6 +442,11 @@ def _inverse_spectra(
         First row of every chunk, followed by ``n_samples``, as
         :attr:`TimeOrderedData.chunks <tolomeo.tod.TimeOrderedData.chunks>`.
         Defaults to ``None``: the whole TOD is one chunk.
+    source_fill : {"constrained", "linear"}, optional
+        What replaces the samples outside ``background``, see
+        :func:`estimate_inverse_noise`. Defaults to ``"constrained"``.
+    seed : int or None, optional
+        Seed of the noise of ``source_fill``. Defaults to ``1``.
     workers : int
         Threads: the detectors are estimated in parallel. Defaults to ``1``.
 
@@ -464,6 +504,9 @@ def _inverse_spectra(
         f"estimate ({100 * n_masked / n_total:.1f}%)"
     )
 
+    # one generator per detector: a Generator must not be shared between threads
+    rngs = np.random.default_rng(seed).spawn(n_det)
+
     def inverse_spectrum(j: int) -> NDArray[np.float64]:
         """Inverse spectrum of detector ``j``, with the floor and zero at f = 0."""
         # sum of the spectra of the chunks, each times its number of blocks
@@ -473,7 +516,14 @@ def _inverse_spectra(
             good = None if background is None else background[a:b, j]
             if b - a < nperseg or (good is not None and not good.any()):
                 continue  # no whole block, or no good sample, in this chunk
-            x = _prepare_for_spectrum(tod[a:b, j], good)
+            tod_det = (
+                tod[a:b, j]
+                if good is None
+                else fill_source(
+                    tod[a:b, j], good, time[a:b], sample_rate, source_fill, rngs[j]
+                )
+            )
+            x = _prepare_for_spectrum(tod_det, None)
             _, psd = welch(x=x, fs=sample_rate, window="hann", nperseg=nperseg)
             # blocks of welch in the chunk, with its default overlap of half a block
             k = (b - a - nperseg) // (nperseg // 2) + 1

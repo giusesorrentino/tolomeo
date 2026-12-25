@@ -293,8 +293,9 @@ class MapPipeline:
         """
         ``estimate_inverse_noise(scan, ...)`` with the fields of ``config.noise``.
 
-        ``nperseg``, ``filters``, ``mask`` and ``leave_one_out`` map one to one onto
-        its arguments (same names; ``nperseg`` None is the automatic choice). Without
+        ``nperseg``, ``filters``, ``mask``, ``source_fill``, ``seed`` and
+        ``leave_one_out`` map one to one onto its arguments (same names; ``nperseg``
+        None is the automatic choice). Without
         ``noise.mask`` no sample is left out (the mask of ``config.filtering`` is not
         used), unless ``noise.leave_one_out`` removes the source without a mask. When
         the leave-one-out cannot be done (a single scan), a warning says so
@@ -311,6 +312,8 @@ class MapPipeline:
             "filters": noise.filters,
             "geometry": self.config.geometry,
             "background": None,
+            "source_fill": noise.source_fill,
+            "seed": noise.seed,
             "cross_spectra": False,
             "workers": self.config.mapmaking.workers,
         }

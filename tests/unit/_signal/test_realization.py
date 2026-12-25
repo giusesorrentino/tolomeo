@@ -11,6 +11,8 @@ from tolomeo._signal.realization import (
     draw_noise,
     fill_column,
     fill_gaps,
+    fill_source,
+    linear_fill,
     rfft_variances,
 )
 
@@ -295,3 +297,75 @@ def test_fill_column_gives_back_the_spectrum_under_a_mask():
 
     np.testing.assert_allclose(ratios[:, 0], 1, atol=0.05)
     assert ratios[-1, 1] < 0.93
+
+
+# -----------------------------------------------------------------------------
+# linear_fill
+# -----------------------------------------------------------------------------
+
+
+def test_linear_fill_without_noise_is_the_line():
+    # On a straight line with no noise the fill is the line itself: the slope does not
+    # count as noise.
+    line = 3 + 0.5 * np.arange(200.0)
+    good = _gaps(200, starts=(50, 120), width=20)
+    column = np.where(good, line, 1e9)
+    before = column.copy()
+
+    filled = linear_fill(column, good, np.random.default_rng(0))
+
+    np.testing.assert_allclose(filled, line, rtol=1e-12)
+    np.testing.assert_array_equal(column, before)
+
+
+def test_linear_fill_has_the_noise_of_the_good_samples():
+    # White noise of rms 2 on a slow variation 50 times larger: only the noise is added.
+    n_samples = 2**14
+    rng = np.random.default_rng(1)
+    slow = 100 * np.sin(2 * np.pi * np.arange(n_samples) / n_samples)
+    column = slow + 2 * rng.standard_normal(n_samples)
+    good = _gaps(n_samples, starts=range(1000, 16000, 3000), width=400)
+
+    filled = linear_fill(column, good, rng)
+
+    np.testing.assert_array_equal(filled[good], column[good])
+    t = np.arange(n_samples)
+    residual = filled[~good] - np.interp(t[~good], t[good], column[good])
+    assert residual.std() == pytest.approx(2.0, rel=0.05)
+
+
+# -----------------------------------------------------------------------------
+# fill_source
+# -----------------------------------------------------------------------------
+
+
+def test_fill_source_chooses_the_fill():
+    n_samples = 2**14
+    noise = draw_noise(_one_over_f(n_samples), n_samples, np.random.default_rng(0))
+    good = _gaps(n_samples, starts=(3000, 9000), width=500)
+    column = np.where(good, noise, 1e9)
+    args = (_times(n_samples), SAMPLE_RATE)
+
+    def rng():
+        return np.random.default_rng(1)
+
+    constrained = fill_source(column, good, *args, "constrained", rng())
+    linear = fill_source(column, good, *args, "linear", rng())
+
+    expected = fill_column(column, good, good, *args, rng())
+    np.testing.assert_array_equal(constrained, expected)
+    np.testing.assert_array_equal(linear, linear_fill(column, good, rng()))
+
+
+def test_fill_source_without_a_spectrum_warns_and_uses_the_line():
+    # Only isolated good samples: no block of Welch, so no constrained realization.
+    column = np.random.default_rng(2).standard_normal(1000)
+    good = np.zeros(1000, dtype=bool)
+    good[::2] = True
+    args = (_times(1000), SAMPLE_RATE, "constrained")
+
+    with pytest.warns(RuntimeWarning, match="straight line plus white noise"):
+        filled = fill_source(column, good, *args, np.random.default_rng(3))
+
+    expected = linear_fill(column, good, np.random.default_rng(3))
+    np.testing.assert_array_equal(filled, expected)
