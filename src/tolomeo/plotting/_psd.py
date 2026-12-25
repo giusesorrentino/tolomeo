@@ -16,7 +16,7 @@ from scipy.signal import periodogram, welch
 from .._lib.messages import _warn
 from .._lib.spectral import _prepare_for_spectrum
 from .._lib.units import _SECONDS_PER_DAY
-from ..mapmaking._noise import _auto_nperseg
+from .._signal.spectra import _auto_nperseg
 from ..scan import Scan, TimeOrderedData
 from ..scan._tod import _JUMP_FACTOR
 

@@ -42,8 +42,9 @@ from scipy.signal import welch
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
-from .._lib.units import _SECONDS_PER_DAY, _is_temperature
+from .._lib.units import _is_temperature
 from .._signal.filters import gain
+from .._signal.spectra import _FLOOR_FACTOR, _auto_nperseg
 from ..map import MapGeometry
 from ..masks._masks import Mask, RadiusMask
 from ..processing._config import Bandpass, FrequencyFilter, Highpass, Lowpass
@@ -55,24 +56,10 @@ logger = logging.getLogger(__name__)
 # level of the inverse spectra outside the passband, relative to their maximum inside
 _STOP_FACTOR = 1e-8
 
-# floor of a power spectrum, relative to its median: without it a bin with almost no
-# power would get an enormous weight
-_FLOOR_FACTOR = 1e-6
-
-# largest fraction of the good samples that the automatic block length may leave in
-# segments shorter than one block. A choice, not a standard value
-_MAX_DISCARDED = 0.1
-
 # smallest fraction of the good samples that the leave-one-out must be able to clean
 # (in pixels seen by the other half): below it, most of the TOD would be interpolated,
 # as with a mask. A choice, not a standard value
 _MIN_COVERAGE = 0.5
-
-# smallest number of Welch blocks on the whole TOD that the automatic block length
-# must leave: with K blocks a bin of the spectrum fluctuates by about 1 / sqrt(K), and
-# its inverse, the weight of the map, is biased high by about 1 / (K - 1). A choice,
-# not a standard value
-_MIN_BLOCKS = 32
 
 __all__ = ["estimate_inverse_noise"]
 
@@ -230,7 +217,7 @@ def estimate_inverse_noise(
         Samples in one block, even: the Welch blocks of the estimate and the filter
         blocks of ``gls_map``. The spectra have ``nperseg // 2 + 1`` bins, spaced by
         ``sample_rate / nperseg``. None chooses it from the segments of the TOD, see
-        :func:`_auto_nperseg`. Defaults to ``None``.
+        :func:`~tolomeo._signal.spectra._auto_nperseg`. Defaults to ``None``.
     filters : sequence of :data:`~tolomeo.processing.FrequencyFilter`
         Filters applied to the inverse spectra, not to the TOD: ``Lowpass``,
         ``Highpass`` or ``Bandpass``, the same objects as the steps of ``process_tod``.
@@ -372,124 +359,6 @@ def estimate_inverse_noise(
         passband=passband,
         filters=tuple(filters),
     )
-
-
-def _auto_nperseg(
-    time: NDArray[np.float64],
-    ok: NDArray[np.bool_],
-    sample_rate: float,
-) -> int:
-    r"""
-    Block length chosen from the segments of the TOD and from its length.
-
-    Welch's method assumes that the samples of a block are taken every
-    ``1 / sample_rate``. A segment is a run of good samples with no flagged sample
-    and no gap in time inside it, and a block of ``nperseg`` samples fits in a segment
-    only if the segment is at least that long; otherwise it crosses a flagged sample
-    or a gap in time.
-
-    Parameters
-    ----------
-    time : :class:`~numpy.ndarray`
-        Time of every sample, in MJD. Shape ``(n_samples,)``.
-    ok : :class:`~numpy.ndarray` of bool
-        True for the good samples (``scan.tod.spectrum_flags``). Shape
-        ``(n_samples,)``.
-    sample_rate : float
-        Sampling frequency in Hz.
-
-    Returns
-    -------
-    int
-        ``nperseg``, a power of two.
-
-    Raises
-    ------
-    ValueError
-        If no sample is good.
-
-    Notes
-    -----
-    Two consecutive good samples are ``1 / sample_rate`` apart when they are
-    contiguous, and at least ``2 / sample_rate`` apart when a flagged sample or a gap
-    in time lies between them. The threshold ``1.5 / sample_rate`` separates the two
-    cases and tolerates a small jitter of the time stamps.
-
-    ``nperseg`` sets the frequency resolution, ``sample_rate / nperseg``, which is the
-    lowest frequency above zero in the spectra, and the longest time over which the
-    filter of ``gls_map`` models the noise correlations. A longer block is therefore
-    better, as long as most of the samples are in segments that can hold it.
-
-    The rule is: the longest power of two such that the segments shorter than it
-    hold at most a fraction :math:`\epsilon` (``_MAX_DISCARDED``) of the good samples.
-    With :math:`\ell_k` the lengths of the segments,
-
-    .. math::
-
-        n_{\rm perseg} = \max \left\{ 2^n \;:\;
-        \frac{\sum_{\ell_k < 2^n} \ell_k}{\sum_k \ell_k} \le \epsilon,\;
-        2^n \le \frac{2N}{K_{\min} + 1} \right\},
-
-    and at least 2. The second condition keeps enough blocks in the average of
-    Welch's method. The spectra are estimated on the whole TOD of :math:`N` samples,
-    with blocks that overlap by half: a block of :math:`n` samples gives
-    :math:`K = \lfloor (N - n) / (n/2) \rfloor + 1` blocks, and :math:`K \ge K_{\min}`
-    (``_MIN_BLOCKS``) if and only if :math:`n \le 2N/(K_{\min} + 1)`. It matters for a
-    continuous TOD, as a patched scan (:meth:`~tolomeo.scan.Scan.patch`): with one
-    segment the first condition alone would give a block as long as the TOD, and a
-    spectrum averaged over one to three blocks, whose bins fluctuate by tens of
-    percent and whose inverse, the weight of the map, is biased high.
-
-    Powers of two keep the FFTs fast. The values of :math:`\epsilon` and
-    :math:`K_{\min}` are choices, not results from the literature. The segments only
-    choose the length: the spectra are still estimated on the whole TOD.
-    """
-    # with no good sample there is no segment, and ok_idx[0] below would fail
-    if not ok.any():
-        raise ValueError("No good sample: cannot find the segments of the TOD.")
-
-    # index in the full TOD of every good sample. Entry p is where the p-th good
-    # sample sits, so this array converts positions in time[ok] into TOD indices
-    ok_idx = np.flatnonzero(ok)
-
-    # time between consecutive good samples, in seconds (time is in MJD, i.e. days):
-    # dt[p] is the distance between the good samples p and p + 1
-    dt = np.diff(time[ok]) * _SECONDS_PER_DAY
-
-    # positions in time[ok] of the first good sample after every discontinuity:
-    # where dt is longer than one sample, the good sample p + 1 starts a new segment
-    after_jump = np.flatnonzero(dt > 1.5 / sample_rate) + 1
-
-    # start of every segment (the first good sample, then the first one after every
-    # jump) and its stop, one after its last good sample as in a slice
-    starts = np.insert(ok_idx[after_jump], 0, ok_idx[0])
-    stops = np.append(ok_idx[after_jump - 1] + 1, ok_idx[-1] + 1)
-
-    # length of every segment, in samples
-    lengths = stops - starts
-    total = lengths.sum()
-
-    # start from the longest power of two that fits in the longest segment: a longer
-    # block would fit in no segment at all. bit_length gives it exactly, without the
-    # rounding of a float log2
-    nperseg = 1 << (int(lengths.max()).bit_length() - 1)
-
-    # and not longer than the longest power of two that still gives _MIN_BLOCKS Welch
-    # blocks on the whole TOD (see the Notes); at least 2, also for a tiny TOD
-    max_nperseg = max(int(2 * time.size / (_MIN_BLOCKS + 1)), 2)
-    # (and at least 2 when every segment is a single sample)
-    nperseg = max(min(nperseg, 1 << (max_nperseg.bit_length() - 1)), 2)
-
-    # halve the block until the segments shorter than it hold at most a fraction
-    # _MAX_DISCARDED of the good samples. The smallest block has 2 samples, the
-    # shortest that gives n_freqs >= 2
-    while nperseg > 2:
-        discarded = lengths[lengths < nperseg].sum() / total
-        if discarded <= _MAX_DISCARDED:
-            break
-        nperseg //= 2
-
-    return nperseg
 
 
 def _inverse_spectra(

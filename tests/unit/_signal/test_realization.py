@@ -3,10 +3,13 @@ import pytest
 from scipy.linalg import circulant, solve_circulant
 from scipy.signal import welch
 
+from tests.common import MJD_START
+from tolomeo._lib.spectral import _prepare_for_spectrum
 from tolomeo._signal.realization import (
     _apply_precision,
     _conjugate_gradient,
     draw_noise,
+    fill_column,
     fill_gaps,
     rfft_variances,
 )
@@ -191,3 +194,104 @@ def test_conjugate_gradient_stops_on_a_residual_not_finite():
 
     with pytest.raises(ValueError, match="not finite"):
         _conjugate_gradient(lambda v: v, b, tol=1e-8, maxiter=None)
+
+
+# -----------------------------------------------------------------------------
+# fill_column
+# -----------------------------------------------------------------------------
+
+
+def _times(n_samples):
+    return MJD_START + np.arange(n_samples) / SAMPLE_RATE / 86400
+
+
+def test_fill_column_keeps_the_known_samples():
+    # The known samples do not move, not even by a rounding error, and the input is not
+    # modified; what is in the holes before the fill does not matter. The TOD has a
+    # large mean, which the holes must have too.
+    n_samples = 2**14
+    noise = draw_noise(_one_over_f(n_samples), n_samples, np.random.default_rng(0))
+    noise += 1e4
+    known = _gaps(n_samples, starts=(3000, 9000), width=500)
+    column = np.where(known, noise, 1e9)
+    before = column.copy()
+
+    args = (known, known, _times(n_samples), SAMPLE_RATE)
+    filled = fill_column(column, *args, np.random.default_rng(1))
+    same = fill_column(np.where(known, noise, 0), *args, np.random.default_rng(1))
+
+    np.testing.assert_array_equal(column, before)
+    np.testing.assert_array_equal(filled[known], noise[known])
+    np.testing.assert_array_equal(filled, same)
+    assert np.abs(filled[~known] - 1e4).max() < 10 * noise.std()
+
+
+def test_fill_column_leaves_the_source_out_of_the_spectrum():
+    # A hole in time (not known) and a source (known, not good): the source stays in
+    # the column, and the noise of the hole does not have its power.
+    n_samples = 2**14
+    noise = draw_noise(np.ones(n_samples // 2 + 1), n_samples, np.random.default_rng(2))
+    known = _gaps(n_samples, starts=(12000,), width=2000)
+    good = known & _gaps(n_samples, starts=(4000,), width=1000)
+    column = noise.copy()
+    column[4000:5000] *= 1000
+
+    rng = np.random.default_rng(3)
+    filled = fill_column(column, known, good, _times(n_samples), SAMPLE_RATE, rng)
+
+    np.testing.assert_array_equal(filled[4000:5000], column[4000:5000])
+    assert filled[~known].std() == pytest.approx(1.0, rel=0.15)
+
+
+def test_fill_column_without_a_whole_block_is_none():
+    # Only isolated good samples: no block of 2 samples, so no spectrum.
+    column = np.random.default_rng(4).standard_normal(1000)
+    good = np.zeros(1000, dtype=bool)
+    good[::2] = True
+    args = (column, good)
+
+    rng = np.random.default_rng(5)
+    assert fill_column(*args, good, _times(1000), SAMPLE_RATE, rng) is None
+    none_good = np.zeros(1000, dtype=bool)
+    assert fill_column(*args, none_good, _times(1000), SAMPLE_RATE, rng) is None
+
+
+def test_fill_column_without_holes_is_a_copy():
+    column = np.random.default_rng(6).standard_normal(1000)
+    known = np.ones(1000, dtype=bool)
+
+    rng = np.random.default_rng(7)
+    filled = fill_column(column, known, known, _times(1000), SAMPLE_RATE, rng)
+
+    np.testing.assert_array_equal(filled, column)
+    assert filled is not column
+
+
+def test_fill_column_gives_back_the_spectrum_under_a_mask():
+    # A masked source in every subscan, 10% of the samples, replaced by noise: the Welch
+    # spectrum is the one of the TOD without a mask, in every band. With the straight
+    # line of _prepare_for_spectrum it is not: the line has no noise.
+    n_samples, n_det, nperseg = 2**16, 12, 1024
+    rng = np.random.default_rng(8)
+    good = _gaps(n_samples, starts=range(1500, n_samples - 400, 4000), width=400)
+    variances = _one_over_f(n_samples, knee=5.0, alpha=1.5)
+    kwargs = {"fs": SAMPLE_RATE, "nperseg": nperseg}
+
+    true = filled = line = 0
+    for _ in range(n_det):
+        noise = draw_noise(variances, n_samples, rng)
+        column = np.where(good, noise, 1e3)
+        fill = fill_column(column, good, good, _times(n_samples), SAMPLE_RATE, rng)
+        freqs, psd = welch(noise, **kwargs)
+        true = true + psd
+        filled = filled + welch(fill, **kwargs)[1]
+        line = line + welch(_prepare_for_spectrum(column, good), **kwargs)[1]
+
+    ratios = []
+    for lo, hi in ((0.4, 2), (2, 10), (10, 120)):
+        band = (freqs >= lo) & (freqs < hi)
+        ratios.append([(psd[band] / true[band]).mean() for psd in (filled, line)])
+    ratios = np.array(ratios)
+
+    np.testing.assert_allclose(ratios[:, 0], 1, atol=0.05)
+    assert ratios[-1, 1] < 0.93
