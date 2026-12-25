@@ -20,12 +20,12 @@ Hoffman, Y. & Ribak, E. 1991, ApJ, 380, L5.
 Stompor, R. et al. 2002, Phys. Rev. D, 65, 022003.
 """
 
-from collections.abc import Callable
 from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.fft import irfft, next_fast_len, rfft
+from scipy.sparse.linalg import LinearOperator, cg
 from scipy.stats import median_abs_deviation
 
 from .._lib.messages import _warn
@@ -126,7 +126,8 @@ def fill_gaps(
        good samples and 0 in the gaps;
     2. :math:`Q_{gg}\,\mathbf{y} = -(Q\boldsymbol{\delta})_g` is solved with the
        conjugate gradient on the gaps only (:math:`Q_{gg}` is symmetric positive
-       definite);
+       definite), with :math:`C_{gg}` as the approximate inverse of :math:`Q_{gg}`
+       (the preconditioner);
     3. the result is :math:`\mathbf{d}` on the good samples and
        :math:`\tilde{\mathbf{n}} + \mathbf{y}` in the gaps.
 
@@ -171,14 +172,42 @@ def fill_gaps(
     delta[gaps] = 0
     qv = _apply_precision(delta, variances)
     b = -qv[gaps]
+    # a NaN would keep the conjugate gradient going until maxiter
+    if not np.isfinite(b).all():
+        raise ValueError(
+            "The gap filling has a right-hand side that is not finite: the TOD or the "
+            "spectrum of the fill has NaN or inf."
+        )
 
-    def gap_precision(y: NDArray[np.float64]) -> NDArray[np.float64]:
+    def project(y: NDArray[np.float64]) -> NDArray[np.float64]:
         """Q_gg y: ``y`` in the gaps of a vector of zeros, Q, and the gaps again."""
         v = np.zeros(n_samples)
         v[gaps] = y
         return _apply_precision(v, variances)[gaps]
 
-    y = _conjugate_gradient(gap_precision, b, tol, maxiter)
+    def precondition(r: NDArray[np.float64]) -> NDArray[np.float64]:
+        r"""
+        :math:`M^{-1}\mathbf{r} = C_{gg}\,\mathbf{r}`, the covariance on the gaps.
+
+        As ``project``, with :math:`C` instead of :math:`Q = C^{-1}`. It is close to
+        :math:`Q_{gg}^{-1} = C_{gg} - C_{go}\,C_{oo}^{-1}\,C_{og}`, with ``o`` the good
+        samples. The diagonal of :math:`Q_{gg}` would not help: :math:`Q` is circulant,
+        so it is the same number for every sample.
+        """
+        v = np.zeros(n_samples)
+        v[gaps] = r
+        return _apply_precision(v, 1 / variances)[gaps]
+
+    A = LinearOperator((b.size, b.size), matvec=project, dtype=np.float64)
+    M = LinearOperator((b.size, b.size), matvec=precondition, dtype=np.float64)
+
+    y, info = cg(A, b, rtol=tol, atol=0.0, maxiter=maxiter, M=M)
+    if info > 0:
+        _warn(
+            f"The conjugate gradient of the gap filling did not reach rtol = {tol} in "
+            f"{info} iterations: the gaps are filled with its last iterate.",
+            RuntimeWarning,
+        )
 
     out = tod.copy()
     out[gaps] = noise[gaps] + y
@@ -384,59 +413,6 @@ def _constrained_fill(
     out = column.copy()
     out[~known] = filled[~known] + mean
     return out
-
-
-def _conjugate_gradient(
-    matvec: Callable[[NDArray[np.float64]], NDArray[np.float64]],
-    b: NDArray[np.float64],
-    tol: float,
-    maxiter: int | None,
-) -> NDArray[np.float64]:
-    r"""
-    Solve :math:`A\mathbf{y} = \mathbf{b}` for a symmetric positive definite
-    :math:`A`, given only as ``matvec``, the product with a vector.
-
-    The plain conjugate gradient, as :func:`scipy.sparse.linalg.cg`, from
-    :math:`\mathbf{y} = 0`, and stopped when
-    :math:`\|\mathbf{r}\| \le` ``tol`` :math:`\|\mathbf{b}\|`. It is written
-    out because the dot products of SciPy go through BLAS, whose own threads compete
-    with the threads of the callers (:meth:`~tolomeo.tod.Scan.patch` fills the
-    detectors in parallel); the sums of numpy here stay on the calling thread. With
-    ``maxiter`` None, ten times the size of ``b``, as SciPy. A ``RuntimeWarning`` if
-    ``tol`` is not reached: then ``y`` is the last iterate. A ``ValueError`` as soon
-    as the residual is not finite (NaN or inf in ``b`` or in the operator, as a
-    spectrum with no Welch block): the iterations could never stop on it.
-    """
-    maxiter = 10 * b.size if maxiter is None else maxiter
-    stop = tol**2 * (b * b).sum()
-
-    y = np.zeros_like(b)
-    r = b.copy()  # the residual b - A y, with y = 0
-    p = r.copy()  # the search direction
-    rr = (r * r).sum()
-    for _ in range(maxiter):
-        if not np.isfinite(rr):
-            raise ValueError(
-                "The conjugate gradient of the gap filling has a residual that is not "
-                "finite: the TOD or the spectrum of the fill has NaN or inf."
-            )
-        if rr <= stop:
-            break
-        ap = matvec(p)
-        alpha = rr / (p * ap).sum()
-        y += alpha * p
-        r -= alpha * ap
-        rr_new = (r * r).sum()
-        p = r + (rr_new / rr) * p
-        rr = rr_new
-
-    if rr > stop:
-        _warn(
-            f"The conjugate gradient of the gap filling did not reach rtol = {tol} in "
-            f"{maxiter} iterations: the gaps are filled with its last iterate.",
-            RuntimeWarning,
-        )
-    return y
 
 
 def _apply_precision(
