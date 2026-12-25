@@ -3,7 +3,6 @@ import pytest
 from scipy.signal import welch
 
 from tests.common import (
-    MJD_START,
     N_SUBSCANS,
     SAMPLE_RATE,
     SUBSCAN_LEN,
@@ -12,14 +11,12 @@ from tests.common import (
     pixelized_source,
 )
 from tolomeo._signal.filters import gain
+from tolomeo._signal.spectra import _FLOOR_FACTOR
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise, estimate_inverse_noise
 from tolomeo.mapmaking._noise import (
-    _FLOOR_FACTOR,
-    _MIN_BLOCKS,
     _STOP_FACTOR,
     LeaveOneOutError,
-    _auto_nperseg,
     _inverse_spectra,
     _shape_inverse,
 )
@@ -161,8 +158,9 @@ def test_estimate_inverse_noise_uses_the_passband_of_the_tod():
     assert inv_noise.passband == (2.0, 40.0)
 
 
-@pytest.mark.usefixtures("segments_only")
-def test_estimate_inverse_noise_automatic_nperseg():
+def test_estimate_inverse_noise_automatic_nperseg(monkeypatch):
+    # the rule of the segments only: one Welch block is enough
+    monkeypatch.setattr("tolomeo._signal.spectra._MIN_BLOCKS", 1)
     # Subscans of 4096 samples with a gap in time between them: blocks of 4096.
     scan = _long_scan(gap=1.0)
 
@@ -313,97 +311,6 @@ def test_estimate_inverse_noise_samples_left_out(capsys):
     # 4 detectors: sample 0 of each; then also the middle 80 samples of each subscan
     assert "4 of 800 detector samples are masked" in flags_only
     assert "644 of 800 detector samples are masked" in with_mask
-
-
-# -----------------------------------------------------------------------------
-# _auto_nperseg
-# -----------------------------------------------------------------------------
-
-
-@pytest.fixture
-def segments_only(monkeypatch):
-    """``_auto_nperseg`` with the rule of the segments only: one Welch block is enough."""
-    monkeypatch.setattr("tolomeo.mapmaking._noise._MIN_BLOCKS", 1)
-
-
-def _times(n):
-    return MJD_START + np.arange(n) / SAMPLE_RATE / 86400
-
-
-def _segmented_times(lengths):
-    """Time of a TOD made of segments of the given lengths, one second apart."""
-    times = []
-    start = MJD_START
-    for length in lengths:
-        times.append(start + np.arange(length) / SAMPLE_RATE / 86400)
-        start = times[-1][-1] + 1.0 / 86400
-    return np.concatenate(times)
-
-
-@pytest.mark.parametrize(
-    "lengths, expected",
-    [
-        ([1000], 512),
-        ([1024], 1024),
-        ([1000, 50], 512),  # 50 of 1050 samples left out: below 10%
-        ([300, 1000], 256),  # with 512, 300 of 1300 samples left out: above 10%
-        ([3, 3], 2),
-    ],
-)
-@pytest.mark.usefixtures("segments_only")
-def test_auto_nperseg(lengths, expected):
-    time = _segmented_times(lengths)
-
-    assert _auto_nperseg(time, np.ones(time.size, dtype=bool), SAMPLE_RATE) == expected
-
-
-@pytest.mark.usefixtures("segments_only")
-def test_auto_nperseg_flags_and_gaps_end_the_segments():
-    # Check that a run of flagged samples and a jump in time both end a segment: if
-    # either were missed, the 100 samples would be one segment, and nperseg 64.
-    ok = np.ones(100, dtype=bool)
-    ok[20:30] = False  # segments of 20 and 70 samples: 16
-    time = _times(100)
-    time[60:] += 1.0 / 86400  # one second of nothing: segments of 60 and 40, 32
-
-    assert _auto_nperseg(_times(100), np.ones(100, dtype=bool), SAMPLE_RATE) == 64
-    assert _auto_nperseg(_times(100), ok, SAMPLE_RATE) == 16
-    assert _auto_nperseg(time, np.ones(100, dtype=bool), SAMPLE_RATE) == 32
-
-
-def test_auto_nperseg_is_at_least_two():
-    # Isolated good samples are segments of one sample: still a block of 2, as the
-    # Notes promise, not 1 (half of it would be a division by zero in Welch).
-    ok = np.zeros(100, dtype=bool)
-    ok[::2] = True
-
-    assert _auto_nperseg(_times(100), ok, SAMPLE_RATE) == 2
-
-
-@pytest.mark.parametrize(
-    "n_samples, expected",
-    [
-        ((_MIN_BLOCKS + 1) * 256, 512),  # exactly _MIN_BLOCKS blocks of 512
-        ((_MIN_BLOCKS + 1) * 256 - 1, 256),  # one sample less: too few blocks of 512
-        (10, 2),  # a tiny TOD: the smallest block
-    ],
-)
-def test_auto_nperseg_min_blocks(n_samples, expected):
-    # Check that a continuous TOD, as a patched scan, gets blocks short enough for
-    # _MIN_BLOCKS Welch blocks, not one block as long as the TOD.
-    time = _times(n_samples)
-
-    nperseg = _auto_nperseg(time, np.ones(n_samples, dtype=bool), SAMPLE_RATE)
-
-    assert nperseg == expected
-    if nperseg > 2:
-        # blocks of welch on the whole TOD, with half overlap
-        assert (n_samples - nperseg) // (nperseg // 2) + 1 >= _MIN_BLOCKS
-
-
-def test_auto_nperseg_no_good_sample_raises():
-    with pytest.raises(ValueError, match=r"No good sample"):
-        _auto_nperseg(_times(10), np.zeros(10, dtype=bool), SAMPLE_RATE)
 
 
 # -----------------------------------------------------------------------------

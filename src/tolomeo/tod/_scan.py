@@ -10,15 +10,13 @@ import numpy as np
 from astropy.coordinates import EarthLocation
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, field_validator
-from scipy.fft import next_fast_len
 from scipy.interpolate import make_lsq_spline
-from scipy.signal import welch
 from scipy.stats import median_abs_deviation
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
-from .._signal.realization import fill_gaps, rfft_variances
+from .._signal.realization import fill_column
 from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
 from ..calibration._gain import AntennaGain
 from ..coordinates import Pointing
@@ -614,10 +612,6 @@ class Scan(BaseModel):
                     )
 
         else:
-            # imported here because mapmaking imports tod: at the top of the module
-            # the import would be circular
-            from ..mapmaking._noise import _FLOOR_FACTOR, _auto_nperseg
-
             # (detector, chunk) with no spectrum, filled with the spline; appended from
             # the threads, read after them
             no_spectrum = []
@@ -639,13 +633,15 @@ class Scan(BaseModel):
                     good = known[rows]
                     if background is not None:
                         good = good & background[cell]
-                    psd = None
-                    if good.any():
-                        nperseg = _auto_nperseg(time[rows], good, sample_rate)
-                        freqs, psd = _welch_on_runs(
-                            signal[cell], good, sample_rate, nperseg
-                        )
-                    if psd is None or not np.isfinite(psd).all():
+                    filled = fill_column(
+                        signal[cell],
+                        known[rows],
+                        good,
+                        time[rows],
+                        sample_rate,
+                        rngs[j],
+                    )
+                    if filled is None:
                         if empty_spectrum == "raise":
                             raise ValueError(
                                 f"Detector {self.channel_ids[j]} has no Welch block "
@@ -661,15 +657,7 @@ class Scan(BaseModel):
                                     seconds[fit], signal[fit, j], seconds[hole], rngs[j]
                                 )
                         continue
-                    psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
-                    signal[cell] = _constrained_fill(
-                        signal[cell],
-                        known[rows],
-                        freqs,
-                        psd,
-                        sample_rate,
-                        rngs[j],
-                    )
+                    signal[cell] = filled
 
         # one detector per thread, each with its own generator; list() raises the
         # exception of a thread, if any
@@ -754,84 +742,3 @@ def _spline_fill(
     # standard deviation for Gaussian noise (x 1.4826)
     sigma = median_abs_deviation(y - model, scale="normal")
     return model_new + sigma * rng.standard_normal(x_new.size)
-
-
-def _constrained_fill(
-    column: NDArray[np.float64],
-    known: NDArray[np.bool_],
-    freqs: NDArray[np.float64],
-    psd: NDArray[np.float64],
-    sample_rate: float,
-    rng: np.random.Generator,
-) -> NDArray[np.float64]:
-    """
-    ``column`` with its holes (``known`` False) drawn as a constrained realization.
-
-    ``psd`` at ``freqs`` is the one-sided spectrum of the detector, from
-    :func:`_welch_on_runs` on the known samples.
-    :func:`~tolomeo._signal.realization.fill_gaps` keeps the known samples and draws
-    the others.
-    """
-    # the FFTs of fill_gaps are fast only for lengths with small prime factors: the
-    # column is padded to the next such length with samples that are gaps too (drawn
-    # and then dropped), which also keep the two ends of the column apart in the
-    # circulant covariance
-    n = len(column)
-    pad = next_fast_len(n, real=True) - n
-    padded = np.concatenate((column, np.zeros(pad)))
-    good = np.concatenate((known, np.zeros(pad, dtype=bool)))
-
-    # fill_gaps wants a TOD with zero mean
-    mean = column[known].mean()
-    variances = rfft_variances(freqs, psd, n + pad, sample_rate)
-    filled = fill_gaps(padded - mean, good, variances, rng)[:n]
-
-    # only the holes are written: adding the mean back to the whole column would move
-    # the known samples by a rounding error
-    out = column.copy()
-    out[~known] = filled[~known] + mean
-    return out
-
-
-def _welch_on_runs(
-    x: NDArray[np.float64],
-    good: NDArray[np.bool_],
-    sample_rate: float,
-    nperseg: int,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """
-    Welch's method on the runs of good samples only.
-
-    Every run of contiguous good samples at least ``nperseg`` long gets its own
-    estimate, with the blocks of :func:`scipy.signal.welch` (Hann window, half
-    overlap); the estimates are averaged with the number of blocks of each run as
-    weight, which is the average over all the blocks. No block crosses a bad sample,
-    so the values of the bad samples never enter the spectrum. ``x`` is one detector,
-    ``(n_samples,)``, or several, ``(n_samples, n_det)``, with the same ``good``: the
-    spectra of all the columns come from one call of Welch per run.
-
-    Returns
-    -------
-    freqs, psd : :class:`~numpy.ndarray` of float64
-        Frequencies, in Hz, and one-sided PSD of every column. Shape
-        ``(nperseg // 2 + 1,)`` and ``(nperseg // 2 + 1,)`` or
-        ``(nperseg // 2 + 1, n_det)``. The PSD is NaN if no run holds a block.
-    """
-    # first and one-past-last sample of every run of good samples
-    edges = np.flatnonzero(np.diff(np.r_[0, good.astype(np.int8), 0]))
-    freqs = np.fft.rfftfreq(nperseg, 1 / sample_rate)
-    total, n_blocks = np.zeros((freqs.size, *x.shape[1:])), 0
-    for start, stop in zip(edges[::2], edges[1::2], strict=True):
-        if stop - start < nperseg:
-            continue
-        # blocks of welch with noverlap = nperseg // 2; the tail that does not fill a
-        # block is dropped
-        n = (stop - start - nperseg) // (nperseg // 2) + 1
-        _, psd = welch(
-            x[start:stop], fs=sample_rate, window="hann", nperseg=nperseg, axis=0
-        )
-        total += n * psd
-        n_blocks += n
-    if n_blocks == 0:  # no run as long as a block: no spectrum
-        return freqs, np.full_like(total, np.nan)
-    return freqs, total / n_blocks

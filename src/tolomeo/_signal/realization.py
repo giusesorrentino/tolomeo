@@ -7,7 +7,8 @@ white noise, times the square root of the variance per frequency
 :math:`S_k = (f_s/2)\,P(f_k)` of a one-sided PSD :math:`P` (:func:`rfft_variances`,
 :func:`draw_noise`). A constrained realization keeps the good samples of a TOD and
 fills its gaps with noise consistent with them and with the spectrum
-(:func:`fill_gaps`, the method of Hoffman & Ribak 1991).
+(:func:`fill_gaps`, the method of Hoffman & Ribak 1991); :func:`fill_column` does it with
+the spectrum of the column itself.
 
 The covariance of the noise is taken as circulant, diagonal in Fourier space with
 eigenvalues :math:`S_k`: the TOD is treated as periodic, so its two ends are
@@ -23,9 +24,10 @@ from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.fft import irfft, rfft
+from scipy.fft import irfft, next_fast_len, rfft
 
 from .._lib.messages import _warn
+from .spectra import _FLOOR_FACTOR, _auto_nperseg, _welch_on_runs
 
 
 def rfft_variances(
@@ -178,6 +180,107 @@ def fill_gaps(
 
     out = tod.copy()
     out[gaps] = noise[gaps] + y
+    return out
+
+
+def fill_column(
+    column: NDArray[np.float64],
+    known: NDArray[np.bool_],
+    good: NDArray[np.bool_],
+    time: NDArray[np.float64],
+    sample_rate: float,
+    rng: np.random.Generator,
+) -> NDArray[np.float64] | None:
+    """
+    Fill the holes of one detector with noise that has its own spectrum.
+
+    The spectrum is estimated with Welch's method on the runs of ``good`` samples only,
+    with blocks chosen on those same runs, and it has a floor (``_FLOOR_FACTOR`` times
+    its median) so that every variance is positive. The holes are then drawn as a
+    constrained realization (:func:`fill_gaps`): they join the known samples on both
+    sides, and they contain noise, not only a smooth curve.
+
+    ``known`` and ``good`` are two different things. ``known`` says which samples are
+    kept as they are; ``good`` which ones enter the spectrum. For a hole in time next
+    to a source, the samples on the source are known but not good.
+
+    Parameters
+    ----------
+    column : :class:`~numpy.ndarray` of float64
+        TOD of one detector, in one chunk. The values in the holes are not used.
+        Shape ``(n_samples,)``.
+    known : :class:`~numpy.ndarray` of bool
+        True for the samples kept as they are, False in the holes; at least one True.
+        Shape ``(n_samples,)``.
+    good : :class:`~numpy.ndarray` of bool
+        True for the samples used for the spectrum: known, and without source.
+        Shape ``(n_samples,)``.
+    time : :class:`~numpy.ndarray` of float64
+        Time of every sample, in MJD. Shape ``(n_samples,)``.
+    sample_rate : float
+        Sampling frequency, in Hz.
+    rng : :class:`~numpy.random.Generator`
+        Source of the random numbers.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64 or None
+        The filled column, a new array: the known samples are identical to those of
+        ``column``. None if there is no spectrum, because no run of good samples is as
+        long as a block: the caller chooses what to do.
+
+    Notes
+    -----
+    The runs end at the samples that are not good, not at the jumps in time: a block
+    can cross a jump of a TOD that is not patched.
+    """
+    if known.all():
+        return column.copy()
+    if not good.any():
+        return None
+
+    nperseg = _auto_nperseg(time, good, sample_rate)
+    freqs, psd = _welch_on_runs(column, good, sample_rate, nperseg)
+    if not np.isfinite(psd).all():
+        return None
+
+    psd = np.maximum(psd, np.median(psd, axis=0) * _FLOOR_FACTOR)
+    return _constrained_fill(column, known, freqs, psd, sample_rate, rng)
+
+
+def _constrained_fill(
+    column: NDArray[np.float64],
+    known: NDArray[np.bool_],
+    freqs: NDArray[np.float64],
+    psd: NDArray[np.float64],
+    sample_rate: float,
+    rng: np.random.Generator,
+) -> NDArray[np.float64]:
+    """
+    ``column`` with its holes (``known`` False) drawn as a constrained realization.
+
+    ``psd`` at ``freqs`` is the one-sided spectrum of the detector, from
+    :func:`~tolomeo._signal.spectra._welch_on_runs`. :func:`fill_gaps` keeps the known samples and draws
+    the others.
+    """
+    # the FFTs of fill_gaps are fast only for lengths with small prime factors: the
+    # column is padded to the next such length with samples that are gaps too (drawn
+    # and then dropped), which also keep the two ends of the column apart in the
+    # circulant covariance
+    n = len(column)
+    pad = next_fast_len(n, real=True) - n
+    padded = np.concatenate((column, np.zeros(pad)))
+    good = np.concatenate((known, np.zeros(pad, dtype=bool)))
+
+    # fill_gaps wants a TOD with zero mean
+    mean = column[known].mean()
+    variances = rfft_variances(freqs, psd, n + pad, sample_rate)
+    filled = fill_gaps(padded - mean, good, variances, rng)[:n]
+
+    # only the holes are written: adding the mean back to the whole column would move
+    # the known samples by a rounding error
+    out = column.copy()
+    out[~known] = filled[~known] + mean
     return out
 
 
