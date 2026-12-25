@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.linalg import matmul_toeplitz, solve_circulant
 
 from tolomeo.mapmaking import InverseNoise
 from tolomeo.mapmaking._blocks import BlockLayout
@@ -136,6 +137,24 @@ def test_inverse_noise_filter_scales_every_detector():
     np.testing.assert_allclose(filtered, scale[:, None] * block, atol=1e-13)
 
 
+def test_inverse_noise_filter_solves_the_circulant_system():
+    # Check that the filter is N^-1: on one block N is circulant, its eigenvalues are
+    # the noise spectrum, and solve_circulant inverts it from its first column, the
+    # autocovariance. Every detector has its own 1/f noise.
+    knee = np.array([1.0, 2.0, 4.0])
+    k = np.maximum(np.arange(N_FREQS), 1)  # the bin 0 as the bin 1: no zero in N
+    spectrum = 1 + (knee[:, None] / k) ** 2  # (n_det, n_freqs)
+    autocovariance = np.fft.irfft(spectrum, n=NPERSEG, axis=1)
+    noise_filter = InverseNoiseFilter(LAYOUT, 1 / spectrum)
+    block = rng.standard_normal((N_DET, NPERSEG))
+
+    filtered = noise_filter.filter_block(block.copy())
+
+    for j in range(N_DET):
+        expected = solve_circulant(autocovariance[j], block[j])
+        np.testing.assert_allclose(filtered[j], expected, atol=1e-13)
+
+
 def test_inverse_noise_filter_from_inv_noiseps():
     # Check that column i goes to the detector of det_pairs[i], in any order.
     inv_noiseps = rng.random((N_FREQS, N_DET))
@@ -244,6 +263,32 @@ def test_build_rhs_with_unit_weights_bins_the_tod():
 
     expected = np.bincount(pixels.ravel(), weights=tod.ravel(), minlength=N_PIXELS)
     np.testing.assert_allclose(b, expected, atol=1e-12)
+
+
+def test_build_rhs_is_a_toeplitz_product():
+    # Check that, with every sample of every detector in its own pixel, b = N^-1 d is
+    # the product of the TOD with the Toeplitz matrix of the kernel of its detector:
+    # no circular wrap at the edges of the blocks, and zeros outside the TOD.
+    kernels, weights = _short_kernel()
+    n_unknowns = N_SAMPLES * N_DET
+    pixels = np.arange(n_unknowns).reshape(N_SAMPLES, N_DET)
+    tod = rng.standard_normal((N_SAMPLES, N_DET))
+
+    b = _build_rhs(
+        tod,
+        PointingOperator(pixels, LAYOUT),
+        InverseNoiseFilter(LAYOUT, weights),
+        LAYOUT,
+        n_unknowns,
+    )
+
+    half = NPERSEG // 4  # the kernel is [h_K .. h_0 .. h_K], with K = half
+    for j in range(N_DET):
+        # first column of the symmetric matrix: h_0 .. h_K, then zeros
+        column = np.zeros(N_SAMPLES)
+        column[: half + 1] = kernels[j, half:]
+        expected = matmul_toeplitz(column, tod[:, j])
+        np.testing.assert_allclose(b[pixels[:, j]], expected, atol=1e-12)
 
 
 def test_filter_and_bin_is_the_transpose_of_the_gather():
