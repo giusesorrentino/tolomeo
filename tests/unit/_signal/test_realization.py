@@ -7,7 +7,6 @@ from tests.common import MJD_START
 from tolomeo._lib.spectral import _prepare_for_spectrum
 from tolomeo._signal.realization import (
     _apply_precision,
-    _conjugate_gradient,
     draw_noise,
     fill_column,
     fill_gaps,
@@ -189,13 +188,29 @@ def test_fill_gaps_not_converged_warns():
         fill_gaps(tod, good, variances, np.random.default_rng(9), maxiter=1)
 
 
-def test_conjugate_gradient_stops_on_a_residual_not_finite():
-    # A NaN must stop it at once, not after maxiter iterations.
-    b = np.ones(16)
-    b[3] = np.nan
+def test_fill_gaps_with_a_nan_raises():
+    # At once: the conjugate gradient would go on until maxiter.
+    n_samples = 512
+    good = _gaps(n_samples, [100], 50)
+    tod = np.ones(n_samples)
+    tod[3] = np.nan
 
     with pytest.raises(ValueError, match="not finite"):
-        _conjugate_gradient(lambda v: v, b, tol=1e-8, maxiter=None)
+        fill_gaps(tod, good, _one_over_f(n_samples), np.random.default_rng(0))
+
+
+@pytest.mark.filterwarnings("error")
+def test_fill_gaps_converges_in_a_few_iterations():
+    # A steep 1/f, as in a TOD that is not cleaned: S_k covers five orders of
+    # magnitude. It takes 13 iterations, and 52 without the preconditioner: then it warns.
+    n_samples = 2**14
+    variances = _one_over_f(n_samples, knee=5.0, alpha=2.0)
+    good = _gaps(n_samples, range(500, 16000, 2000), 600)
+    noise = draw_noise(variances, n_samples, np.random.default_rng(10))
+
+    filled = fill_gaps(noise, good, variances, np.random.default_rng(11), maxiter=25)
+
+    np.testing.assert_array_equal(filled[good], noise[good])
 
 
 # -----------------------------------------------------------------------------
