@@ -47,6 +47,8 @@ def test_noise_config_defaults():
     assert config.nperseg is None  # auto
     assert config.filters == []
     assert config.mask is None
+    assert config.source_fill == "constrained"
+    assert config.seed == 1
     assert config.leave_one_out is True
 
 
@@ -78,6 +80,11 @@ def test_noise_config_filters_and_mask():
 
     assert [type(f) for f in config.filters] == [Lowpass, Bandpass]
     assert isinstance(config.mask, RadiusMask)
+
+
+def test_noise_config_unknown_source_fill_raises():
+    with pytest.raises(ValidationError):
+        NoiseConfig(source_fill="spline")
 
 
 def test_noise_config_unknown_key_raises():

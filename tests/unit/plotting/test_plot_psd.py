@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 from matplotlib.figure import Figure
 
-from tests.common import DETECTOR_IDS, SAMPLE_RATE, make_scan
+from tests.common import DETECTOR_IDS, SAMPLE_RATE, make_scan, with_signal
+from tolomeo._signal.realization import draw_noise
 from tolomeo.plotting import plot_psd
 
 # -----------------------------------------------------------------------------
@@ -141,6 +142,7 @@ def test_plot_psd_no_long_enough_stretch_raises():
         ({"channel": "some"}, r"`channel` must be an integer or 'all'"),
         ({"channel": 99}, r"`channel` must be between 0 and"),
         ({"mode": "lomb"}, r"`mode` must be 'welch', 'fft' or 'both'"),
+        ({"source_fill": "spline"}, r"`source_fill` must be 'constrained' or 'linear'"),
         ({"nperseg": 1}, r"`nperseg` must be at least 2"),
     ],
 )
@@ -171,3 +173,70 @@ def test_plot_psd_unit_from_the_tod(unit, label):
     assert label in fig.axes[0].get_ylabel()
 
     plt.close(fig)
+
+
+# -----------------------------------------------------------------------------
+# source_fill
+# -----------------------------------------------------------------------------
+
+
+def _scan_with_a_source(gap):
+    """
+    A scan with the noise of a cleaned TOD, the same scan with a source, and the mask of
+    the source: 100 samples of every subscan of 1365, at different times for every
+    detector. ``gap`` is the time between two subscans, in seconds.
+    """
+    scan = make_scan(n_subscans=48, subscan_len=1365, gap=gap)
+    n_samples, n_det = scan.tod.signal.shape
+    rng = np.random.default_rng(5)
+    freqs = np.fft.rfftfreq(n_samples, d=1 / SAMPLE_RATE)
+    variances = 1 + 147 / (1 + (freqs / 0.5) ** 1.6)
+    noise = np.column_stack(
+        [draw_noise(variances, n_samples, rng) for _ in range(n_det)]
+    )
+    background = np.ones((n_samples, n_det), dtype=bool)
+    for j in range(n_det):
+        for start in scan.tod.segments[:-1] + 500 + 30 * j:
+            background[start : start + 100, j] = False
+    signal = np.where(background, noise, noise + 1e3)
+    return with_signal(scan, noise), with_signal(scan, signal), background
+
+
+def _curve(*args, **kwargs):
+    """Frequencies and spectrum of the only line of ``plot_psd``."""
+    fig = plot_psd(*args, **kwargs)
+    line = fig.axes[0].get_lines()[0]
+    plt.close(fig)
+    return np.array(line.get_xdata()), np.array(line.get_ydata())
+
+
+@pytest.mark.parametrize("gap", [0.0, 9.0])
+@pytest.mark.parametrize(
+    ("source_fill", "tolerance"), [("constrained", 0.05), ("linear", 0.15)]
+)
+def test_plot_psd_under_a_mask(source_fill, tolerance, gap):
+    # The spectrum of a TOD with a masked source is the one of the noise alone, also
+    # when the TOD is not patched and every subscan is a short stretch.
+    noise, scan, background = _scan_with_a_source(gap)
+
+    freqs, psd = _curve(scan, background=background, source_fill=source_fill)
+
+    _, expected = _curve(noise)
+    for lo, hi in ((0.3, 2), (2, 10), (10, 120)):
+        band = (freqs >= lo) & (freqs < hi)
+        assert psd[band].sum() == pytest.approx(expected[band].sum(), rel=tolerance)
+
+
+def test_plot_psd_source_fill_is_reproducible():
+    # The same curve with any number of threads, another one with another seed, and the
+    # TOD is not modified.
+    _, scan, background = _scan_with_a_source(gap=0.0)
+    before = scan.tod.signal.copy()
+
+    _, one = _curve(scan, background=background, workers=1)
+    _, four = _curve(scan, background=background, workers=4)
+    _, other = _curve(scan, background=background, seed=2)
+
+    np.testing.assert_array_equal(one, four)
+    assert not np.array_equal(one, other)
+    np.testing.assert_array_equal(scan.tod.signal, before)

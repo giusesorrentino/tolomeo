@@ -487,6 +487,23 @@ def test_estimate_noise_does_not_borrow_the_mask_of_filtering(tmp_path):
     np.testing.assert_allclose(inv_noise.inv_noiseps, expected.inv_noiseps)
 
 
+def test_estimate_noise_passes_the_source_fill(tmp_path):
+    # noise.source_fill and noise.seed arrive at estimate_inverse_noise: the spectra are
+    # those of a direct call, and not those of the defaults.
+    mask = RadiusMask(radius=0.5)
+    noise = {"nperseg": 128, "mask": mask}
+    fill = {"source_fill": "linear", "seed": 5}
+    config = _config(tmp_path, noise=NoiseConfig(**noise, **fill, leave_one_out=False))
+
+    inv_noise = MapPipeline(config)._estimate_noise(config.scan).inv_noiseps
+
+    kwargs = {**noise, "geometry": GEOMETRY, "workers": 1}
+    expected = estimate_inverse_noise(config.scan, **kwargs, **fill)
+    defaults = estimate_inverse_noise(config.scan, **kwargs)
+    np.testing.assert_array_equal(inv_noise, expected.inv_noiseps)
+    assert not np.allclose(inv_noise, defaults.inv_noiseps)
+
+
 def test_estimate_noise_leave_one_out_without_the_mask_of_filtering(tmp_path):
     # Check that with noise.leave_one_out the mask of the filtering is not passed:
     # estimate_inverse_noise would refuse it.

@@ -3,14 +3,17 @@ import pytest
 from scipy.signal import welch
 
 from tests.common import (
+    MJD_START,
     N_SUBSCANS,
     SAMPLE_RATE,
     SUBSCAN_LEN,
     make_scan,
     make_two_passes,
     pixelized_source,
+    with_signal,
 )
 from tolomeo._signal.filters import gain
+from tolomeo._signal.realization import draw_noise
 from tolomeo._signal.spectra import _FLOOR_FACTOR
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise, estimate_inverse_noise
@@ -31,6 +34,10 @@ FREQS = np.fft.rfftfreq(16, d=1 / SAMPLE_RATE)  # 9 bins, 15.25 Hz apart
 def _long_scan(noise_rms=2.0, **kwargs):
     """White noise scan of 32768 samples: enough Welch blocks for a stable spectrum."""
     return make_scan(n_subscans=8, subscan_len=4096, noise_rms=noise_rms, **kwargs)
+
+
+def _times(n_samples):
+    return MJD_START + np.arange(n_samples) / SAMPLE_RATE / 86400
 
 
 def _inverse_noise(n_det=4, nperseg=16, sample_rate=SAMPLE_RATE):
@@ -180,6 +187,11 @@ def test_estimate_inverse_noise_nperseg_longer_than_the_tod_raises():
         estimate_inverse_noise(make_scan(), nperseg=4096)
 
 
+def test_estimate_inverse_noise_unknown_source_fill_raises():
+    with pytest.raises(ValueError, match="source_fill"):
+        estimate_inverse_noise(make_scan(), nperseg=64, source_fill="spline")
+
+
 def test_estimate_inverse_noise_cutoff_above_nyquist_raises():
     with pytest.raises(ValueError, match=r"Nyquist"):
         estimate_inverse_noise(make_scan(), nperseg=64, filters=[Lowpass(fc=500.0)])
@@ -314,6 +326,76 @@ def test_estimate_inverse_noise_samples_left_out(capsys):
 
 
 # -----------------------------------------------------------------------------
+# source_fill
+# -----------------------------------------------------------------------------
+
+
+def _noise_with_a_source(n_samples=2**16, n_det=4):
+    """
+    Noise of a cleaned TOD, the same noise with a source, and its mask: 320 samples of
+    every 4096, at different times for every detector. The spectrum is flat at low
+    frequency, where the cleaning removes the 1/f, falls above 0.5 Hz, and is white at
+    the end, as the one of Uranus of 15 Dec 2024.
+    """
+    rng = np.random.default_rng(12)
+    freqs = np.fft.rfftfreq(n_samples, d=1 / SAMPLE_RATE)
+    variances = 1 + 147 / (1 + (freqs / 0.5) ** 1.6)
+    noise = np.column_stack(
+        [draw_noise(variances, n_samples, rng) for _ in range(n_det)]
+    )
+    background = np.ones((n_samples, n_det), dtype=bool)
+    for j in range(n_det):
+        for start in range(1500 + 60 * j, n_samples - 400, 4096):
+            background[start : start + 320, j] = False
+    return noise, np.where(background, noise, noise + 1e3), background
+
+
+def _mean_ratios(inverse, expected, nperseg):
+    """Mean spectrum over the expected one, in three bands of frequency."""
+    freqs = np.fft.rfftfreq(nperseg, d=1 / SAMPLE_RATE)
+    spectrum = (1 / inverse[1:]).mean(axis=1) / (1 / expected[1:]).mean(axis=1)
+    bands = ((0.4, 2), (2, 10), (10, 120))
+    return [spectrum[(freqs[1:] >= a) & (freqs[1:] < b)].mean() for a, b in bands]
+
+
+@pytest.mark.parametrize("n_chunks", [1, 2])
+@pytest.mark.parametrize(
+    ("source_fill", "tolerance"), [("constrained", 0.03), ("linear", 0.1)]
+)
+def test_inverse_spectra_under_a_mask(source_fill, tolerance, n_chunks):
+    # The spectra of a TOD with a masked source are those of the noise alone, with one
+    # chunk and with two (each with its own times).
+    noise, signal, background = _noise_with_a_source()
+    n_samples = len(noise)
+    chunks = np.linspace(0, n_samples, n_chunks + 1).astype(np.int64)
+    args = (_times(n_samples), SAMPLE_RATE, 1024)
+
+    inverse = _inverse_spectra(
+        signal, *args, background, chunks=chunks, source_fill=source_fill
+    )
+
+    expected = _inverse_spectra(noise, *args, chunks=chunks)
+    np.testing.assert_allclose(_mean_ratios(inverse, expected, 1024), 1, atol=tolerance)
+
+
+def test_estimate_inverse_noise_source_fill_is_reproducible():
+    # The same seed gives the same spectra with any number of threads, another seed
+    # does not, and the TOD of the scan is not modified.
+    _, signal, background = _noise_with_a_source()
+    scan = with_signal(make_scan(n_subscans=16, subscan_len=4096), signal)
+    before = scan.tod.signal.copy()
+    kwargs = {"nperseg": 1024, "background": background}
+
+    one = estimate_inverse_noise(scan, **kwargs, workers=1).inv_noiseps
+    four = estimate_inverse_noise(scan, **kwargs, workers=4).inv_noiseps
+    other = estimate_inverse_noise(scan, **kwargs, seed=2).inv_noiseps
+
+    np.testing.assert_array_equal(one, four)
+    assert not np.array_equal(one, other)
+    np.testing.assert_array_equal(scan.tod.signal, before)
+
+
+# -----------------------------------------------------------------------------
 # _inverse_spectra
 # -----------------------------------------------------------------------------
 
@@ -328,7 +410,7 @@ def test_inverse_spectra_against_welch_with_the_floor():
     spectrum[(f > 40) & (f < 80)] = 0.0
     tod = np.fft.irfft(spectrum, n=n, axis=0)
 
-    inverse = _inverse_spectra(tod, SAMPLE_RATE, nperseg)
+    inverse = _inverse_spectra(tod, _times(len(tod)), SAMPLE_RATE, nperseg)
 
     _, psd = welch(tod, fs=SAMPLE_RATE, window="hann", nperseg=nperseg, axis=0)
     floor = np.median(psd, axis=0) * _FLOOR_FACTOR
@@ -344,15 +426,16 @@ def test_inverse_spectra_background_of_all_the_detectors():
     background = np.ones(2048, dtype=bool)
     background[500:700] = False
 
-    one = _inverse_spectra(tod, SAMPLE_RATE, 128, background)
-    every = _inverse_spectra(tod, SAMPLE_RATE, 128, np.tile(background[:, None], 3))
+    args = (tod, _times(len(tod)), SAMPLE_RATE, 128)
+    one = _inverse_spectra(*args, background)
+    every = _inverse_spectra(*args, np.tile(background[:, None], 3))
 
     np.testing.assert_array_equal(one, every)
 
 
 def test_inverse_spectra_1d_tod_raises():
     with pytest.raises(ValueError, match=r"must be 2D"):
-        _inverse_spectra(np.zeros(256), SAMPLE_RATE, 64)
+        _inverse_spectra(np.zeros(256), _times(256), SAMPLE_RATE, 64)
 
 
 # -----------------------------------------------------------------------------
