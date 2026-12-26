@@ -12,6 +12,12 @@ To use `tolomeo` without changing its code, install it directly from GitHub, wit
 pip install git+https://github.com/giusesorrentino/tolomeo.git
 ```
 
+This is enough to make maps. The plots (`tolomeo.plotting`, and `output.plot` in the YAML file of `tolomeo map`) need `matplotlib` too, which comes with the `plot` extra:
+
+```bash
+pip install "tolomeo[plot] @ git+https://github.com/giusesorrentino/tolomeo.git"
+```
+
 ### For development
 
 `tolomeo` manages its dependencies with [`uv`](https://docs.astral.sh/uv/). If you do not have it yet, follow the [installation guide](https://docs.astral.sh/uv/getting-started/installation/) by Astral.
@@ -50,7 +56,7 @@ The prompt of the terminal now starts with the name of the environment:
 > [!NOTE]
 > Activate the environment again in every new terminal session.
 
-With the environment active, install `tolomeo` with its core and development dependencies:
+With the environment active, install `tolomeo` with its core and development dependencies (`matplotlib` is one of them):
 
 ```bash
 uv sync

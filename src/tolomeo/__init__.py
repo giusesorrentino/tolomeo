@@ -1,5 +1,7 @@
+import importlib
 import logging
 import sys
+from typing import TYPE_CHECKING
 
 
 class _StdoutHandler(logging.StreamHandler):
@@ -63,11 +65,31 @@ from . import (
     map,
     mapmaking,
     masks,
-    plotting,
     processing,
     scan,
     transfer,
 )
+
+if TYPE_CHECKING:  # for the editors, which do not run __getattr__
+    from . import plotting
+
+
+def __getattr__(name: str):
+    """
+    Import ``tolomeo.plotting`` the first time it is used (PEP 562).
+
+    It needs matplotlib, an optional dependency: ``import tolomeo`` works without it,
+    and is faster.
+    """
+    if name == "plotting":
+        return importlib.import_module(".plotting", __name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """The names of the module, with ``plotting`` also before its import."""
+    return sorted({*globals(), "plotting"})
+
 
 __all__ = [
     "beammap",

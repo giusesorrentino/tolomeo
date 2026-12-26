@@ -1,4 +1,5 @@
 import copy
+import sys
 import warnings
 
 import astropy.units as u
@@ -257,6 +258,15 @@ def test_calibration_config_needs_the_atmosphere_of_the_skydips(tmp_path, missin
 def test_output_config_invalid_suffix_raises(tmp_path):
     with pytest.raises(ValidationError, match=r"must end with one of"):
         MapOutputConfig(path=tmp_path / "map.png")
+
+
+def test_output_config_plot_without_matplotlib_raises(tmp_path, monkeypatch):
+    # An image is refused when the YAML is read, not after the map; no image is fine.
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+
+    assert MapOutputConfig(path=tmp_path / "map.fits").plot is None
+    with pytest.raises(ValidationError, match="need matplotlib"):
+        MapOutputConfig(path=tmp_path / "map.fits", plot=tmp_path / "map.png")
 
 
 # -----------------------------------------------------------------------------

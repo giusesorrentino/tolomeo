@@ -3,6 +3,7 @@
 # import `tests.common`: run as a script, only the folder of this file is on the path.
 
 from importlib.resources import files
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,6 @@ from tolomeo._cli import main
 from tolomeo.coordinates import Pointing
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
-from tolomeo.plotting._map import CMB_RGB_FILE, STYLE_FILE, _cmb_cmap
 from tolomeo.processing import FilteringConfig, process_tod
 from tolomeo.scan import Scan, TimeOrderedData
 
@@ -58,7 +58,7 @@ scan = Scan(
     channel_ids=[1, 2, 3],
 )
 
-geometry = MapGeometry.from_scan(scan, pixel_size=10.0)
+geometry = MapGeometry.from_scan(scan, center=(ra0, dec0), pixel_size=10.0)
 clean = process_tod(scan)
 inv_noise = estimate_inverse_noise(clean, nperseg=128, workers=1)
 result = gls_map(clean, geometry, inv_noise, tol=0.5, workers=1)
@@ -76,9 +76,20 @@ config = FilteringConfig.from_yaml(
 )
 assert len(config.steps) > 0
 
-assert STYLE_FILE.is_file()
-assert CMB_RGB_FILE.is_file()
-assert _cmb_cmap().N > 0
+# `spin smoke` installs the package both with the extra `plot` and without it
+if find_spec("matplotlib") is not None:
+    from tolomeo.plotting._map import CMB_RGB_FILE, STYLE_FILE, _cmb_cmap
+
+    assert STYLE_FILE.is_file()
+    assert CMB_RGB_FILE.is_file()
+    assert _cmb_cmap().N > 0
+else:
+    try:
+        tolomeo.plotting  # noqa: B018
+    except ModuleNotFoundError as error:
+        assert "plot" in str(error)
+    else:
+        raise AssertionError("tolomeo.plotting was imported without matplotlib")
 
 
 # -----------------------------------------------------------------------------

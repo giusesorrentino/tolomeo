@@ -115,7 +115,7 @@ Example::
       if_exists: error               # error | overwrite | number | timestamp
       header:                        # more FITS keywords. OBJECT is the SOURCE of the
         OBJECT: Jupiter              #   FITS files: set it only to replace it
-      plot: jupiter.png              # optional
+      plot: jupiter.png              # optional, needs matplotlib (the plot extra)
       unit: mJy/beam                 # optional: unit of the map (default: the one of the
                                      #   TOD, K after `calibration`); Jy/beam needs
                                      #   `calibration.gain`
@@ -157,6 +157,7 @@ from pydantic import (
 )
 
 from ..._lib.messages import _warn
+from ..._lib.optional import _require_matplotlib
 from ..._lib.units import (
     Degrees,
     Kelvin,
@@ -462,7 +463,8 @@ class MapOutputConfig(BaseModel):
     header : dict
         More FITS keywords, written to both HDUs (``extra_header`` of ``write_map``).
     plot : :class:`~pathlib.Path`, optional
-        Image of the map (``plot_map`` with its defaults); no image if None.
+        Image of the map (``plot_map`` with its defaults); no image if None. It needs
+        matplotlib, of the ``plot`` extra of tolomeo.
     unit : str, optional
         Unit of the saved map, as a FITS unit string (``"mK"``, ``"mJy/beam"``):
         :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>` converts it after the
@@ -485,6 +487,18 @@ class MapOutputConfig(BaseModel):
         """Refuse a suffix that ``write_map`` would refuse, now and not after the run."""
         check_fits_suffix(path)
         return path
+
+    @field_validator("plot")
+    @classmethod
+    def _matplotlib_for_the_plot(cls, plot: Path | None) -> Path | None:
+        """Refuse an image without matplotlib, now and not after the run."""
+        if plot is not None:
+            try:
+                _require_matplotlib()
+            except ModuleNotFoundError as error:
+                # a ValueError is an error of the YAML file, shown without traceback
+                raise ValueError(str(error)) from error
+        return plot
 
 
 class MapConfig(BaseModel):

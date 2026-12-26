@@ -1,9 +1,6 @@
 import logging
 import time
 
-import matplotlib
-import matplotlib.pyplot as plt
-
 from ..._lib.messages import _warn
 from ...calibration import antenna_temperature, skydip_responsivity
 from ...io import output_path, read_skydip, write_map
@@ -11,7 +8,6 @@ from ...map import MapGeometry
 from ...mapmaking import InverseNoise, MapResult, estimate_inverse_noise, gls_map
 from ...mapmaking._noise import LeaveOneOutError
 from ...masks._masks import RadiusMask
-from ...plotting import plot_map
 from ...processing import process_tod
 from ...scan import Scan
 from .config import MapConfig
@@ -412,6 +408,12 @@ class MapPipeline:
         if out.plot is not None:
             plot_path = output_path(out.plot, out.if_exists)
             plot_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # imported here: matplotlib is optional, and only the image needs it
+            import matplotlib
+            import matplotlib.pyplot as plt
+
+            from ...plotting import plot_map
 
             matplotlib.use("Agg")  # no display needed; before the first figure
             fig = plot_map(result=result)

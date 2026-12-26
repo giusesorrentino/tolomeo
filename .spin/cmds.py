@@ -1,4 +1,3 @@
-import os
 import shutil
 import sys
 import sysconfig
@@ -116,7 +115,6 @@ def test(paths, verbose, run_slow):
     spin.util.run(cmd=cmd, cwd=ROOT)
 
 
-
 @click.command()
 def smoke():
     """🔥 Build and smoke-test the wheel and sdist distributions.
@@ -154,35 +152,28 @@ def smoke():
     wheel = next(whldir.glob("*.whl"))
     sdist = next(whldir.glob("*.tar.gz"))
 
-    print("✅ Testing wheel installation...")
-    spin.util.run(
-        [
-            "uv",
-            "run",
-            "--active",
-            "--isolated",
-            "--no-project",
-            "--with",
-            str(wheel),
-            "tests/smoke_test.py",
-        ],
-        cwd=ROOT,
-    )
-
-    print("✅ Testing sdist installation...")
-    spin.util.run(
-        [
-            "uv",
-            "run",
-            "--active",
-            "--isolated",
-            "--no-project",
-            "--with",
-            str(sdist),
-            "tests/smoke_test.py",
-        ],
-        cwd=ROOT,
-    )
+    # without the extra matplotlib is not installed: the rest must work all the same
+    plot = "tolomeo[plot] @ "
+    installations = {
+        "wheel": str(wheel),
+        "wheel with plots": plot + wheel.as_uri(),
+        "sdist with plots": plot + sdist.as_uri(),
+    }
+    for name, requirement in installations.items():
+        print(f"✅ Testing {name} installation...")
+        spin.util.run(
+            [
+                "uv",
+                "run",
+                "--active",
+                "--isolated",
+                "--no-project",
+                "--with",
+                requirement,
+                "tests/smoke_test.py",
+            ],
+            cwd=ROOT,
+        )
 
     shutil.rmtree(whldir)
     print(f"🎉 Smoke test passed for {tag}!")
