@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+title: "tolomeo"
+version: "0.2.0.dev0"
+type: software
+license: MPL-2.0
+repository-code: "https://github.com/giusesorrentino/tolomeo"
+abstract: "A maximum-likelihood mapmaker for MISTRAL."
+authors:
+  - family-names: Sorrentino
+    given-names: Giuseppe
+references:
+  - type: article
+    title: "ROMA: A map-making algorithm for polarised CMB data sets"
+    authors:
+      - family-names: de Gasperis
+        given-names: Giancarlo
+      - family-names: Balbi
+        given-names: Amedeo
+      - family-names: Cabella
+        given-names: Paolo
+      - family-names: Natoli
+        given-names: Paolo
+      - family-names: Vittorio
+        given-names: Nicola
+    journal: "Astronomy & Astrophysics"
+    volume: 436
+    start: 1159
+    end: 1165
+    year: 2005
+    doi: 10.1051/0004-6361:20042512
+    notes: "tolomeo is derived from ROMA"
