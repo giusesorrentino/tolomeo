@@ -249,7 +249,7 @@ def estimate_inverse_noise(
     seed : int or None, optional
         Seed of the noise of ``source_fill``; every detector gets its own generator
         from it, so the result is the same with any ``workers``. Defaults to ``1``,
-        not the default of :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, so that the
+        not the default of :meth:`Scan.patch <tolomeo.tod.Scan.patch>`, so that the
         two fills do not start from the same random numbers; None gives a different
         noise at every call.
     cross_spectra : bool

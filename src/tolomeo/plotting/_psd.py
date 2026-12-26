@@ -20,8 +20,8 @@ from .._lib.spectral import _prepare_for_spectrum
 from .._lib.units import _SECONDS_PER_DAY
 from .._signal.realization import fill_source
 from .._signal.spectra import _auto_nperseg
-from ..scan import Scan, TimeOrderedData
-from ..scan._tod import _JUMP_FACTOR
+from ..tod import Scan, TimeOrderedData
+from ..tod._tod import _JUMP_FACTOR
 
 __all__ = ["plot_psd"]
 

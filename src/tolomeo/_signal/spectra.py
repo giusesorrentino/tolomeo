@@ -88,7 +88,7 @@ def _auto_nperseg(
     with blocks that overlap by half: a block of :math:`n` samples gives
     :math:`K = \lfloor (N - n) / (n/2) \rfloor + 1` blocks, and :math:`K \ge K_{\min}`
     (``_MIN_BLOCKS``) if and only if :math:`n \le 2N/(K_{\min} + 1)`. It matters for a
-    continuous TOD, as a patched scan (:meth:`~tolomeo.scan.Scan.patch`): with one
+    continuous TOD, as a patched scan (:meth:`~tolomeo.tod.Scan.patch`): with one
     segment the first condition alone would give a block as long as the TOD, and a
     spectrum averaged over one to three blocks, whose bins fluctuate by tens of
     percent and whose inverse, the weight of the map, is biased high.
