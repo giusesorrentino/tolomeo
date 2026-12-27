@@ -66,6 +66,8 @@ def write_map(
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
     * ``"ERROR"``: ``result.error``, with the WCS and the keywords of the unit and of
       the beam of ``"SCI"``, since it is in the same unit; only if it is not None.
+      ``NSIMS`` and ``NFAILED`` are ``result.error_sims`` and ``result.error_failed``:
+      the noise simulations it comes from, and how many did not converge.
     * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
       not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
       and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
@@ -213,6 +215,13 @@ def write_map(
         error_hdr = base.copy()
         # in the unit of the map
         error_hdr.update(_image_keywords(result))
+        if result.error_sims is not None:
+            error_hdr["NSIMS"] = (result.error_sims, "Noise simulations")
+        if result.error_failed is not None:
+            error_hdr["NFAILED"] = (
+                result.error_failed,
+                "Simulations that did not converge",
+            )
         error_hdr["COMMENT"] = "Error of the pixel (1 sigma) from noise simulations."
         hdus.append(fits.ImageHDU(result.error, header=error_hdr, name="ERROR"))
 
@@ -262,7 +271,8 @@ def read_map(path: str | Path) -> MapResult:
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
         written before it existed, is read as ``"radec"``. ``weights`` and ``error`` come
-        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``unit`` and
+        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``error_sims`` and
+        ``error_failed`` from ``NSIMS`` and ``NFAILED`` of the latter, ``unit`` and
         ``source_name`` from the keywords ``BUNIT`` and ``OBJECT``, ``mjd`` and ``mean_elevation`` from ``MJD-OBS`` and
         ``MEANEL``; a file without them gives None. ``gain`` comes from the
         ``"GAIN"`` extension and the beam in the header of the map
@@ -325,9 +335,11 @@ def read_map(path: str | Path) -> MapResult:
         if "WEIGHTS" in hdul:
             weights = hdul["WEIGHTS"].data.astype(np.float64)
 
-        error = None
+        error, error_sims, error_failed = None, None, None
         if "ERROR" in hdul:
             error = hdul["ERROR"].data.astype(np.float64)
+            error_sims = hdul["ERROR"].header.get("NSIMS")
+            error_failed = hdul["ERROR"].header.get("NFAILED")
 
         gain = None
         if "GAIN" in hdul:
@@ -346,6 +358,8 @@ def read_map(path: str | Path) -> MapResult:
             geometry=geometry,
             weights=weights,
             error=error,
+            error_sims=error_sims,
+            error_failed=error_failed,
             converged=converged,
             solver=solver_name,
             unit=unit,

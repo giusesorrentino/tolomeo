@@ -54,6 +54,8 @@ def _map_result(
         solver="minres",
         weights=rng.random((NY, NX)) if weights else None,
         error=rng.random((NY, NX)) if error else None,
+        error_sims=30 if error else None,
+        error_failed=2 if error else None,
         converged=False,
         unit=unit,
         temperature_type=temperature_type,
@@ -75,6 +77,8 @@ def _assert_same_map(read, result):
         assert read.error is None
     else:
         np.testing.assert_array_equal(read.error, result.error)
+    assert read.error_sims == result.error_sims
+    assert read.error_failed == result.error_failed
     assert read.n_iter == result.n_iter
     assert read.residual == result.residual
     assert read.converged == result.converged
@@ -200,6 +204,8 @@ def test_map_round_trip_with_the_error(tmp_path):
         ]
         assert hdul["ERROR"].header["BUNIT"] == "K"
         assert hdul["ERROR"].header["TEMPTYPE"] == "antenna"
+        assert hdul["ERROR"].header["NSIMS"] == 30
+        assert hdul["ERROR"].header["NFAILED"] == 2
 
 
 def test_map_round_trip_converted_unit(tmp_path):
@@ -858,6 +864,8 @@ def test_convert_map_converts_the_error(tmp_path):
         np.testing.assert_allclose(hdul["ERROR"].data, 2e4 * result.error, rtol=1e-12)
         assert hdul["ERROR"].header["BUNIT"] == "mJy beam-1"
         assert "TEMPTYPE" not in hdul["ERROR"].header
+        assert hdul["ERROR"].header["NSIMS"] == 30  # not changed by the conversion
+        assert hdul["ERROR"].header["NFAILED"] == 2
 
 
 def test_convert_map_replaces_the_gain(tmp_path):

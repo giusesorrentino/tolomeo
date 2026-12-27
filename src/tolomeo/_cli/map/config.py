@@ -108,6 +108,10 @@ Example::
       tol: 1.0e-3
       maxiter: 300
       min_hits_frac: 0.1             # optional: only pixels with >= 0.1 * max hits
+      error_sims: 30                 # optional: error of every pixel (ERROR) from 30
+                                     #   simulations of the noise, each one as long as
+                                     #   the map
+      seed: 1                        # seed of the simulations
       workers: -1                    # -1 = all the cores
 
     output:
@@ -289,8 +293,8 @@ class MapMakingConfig(BaseModel):
     """
     The solver (arguments of ``gls_map``).
 
-    ``solver``, ``residual_norm``, ``tol``, ``maxiter`` and ``min_hits_frac`` have the
-    meaning and the defaults of ``gls_map``. ``workers`` follows the convention of
+    ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
+    ``error_sims`` and ``seed`` have the meaning and the defaults of ``gls_map``. ``workers`` follows the convention of
     ``gls_map``: None is one thread, -1 is all the cores; ``estimate_inverse_noise``
     uses it too. ``initial_map`` is not exposed yet.
     """
@@ -302,6 +306,8 @@ class MapMakingConfig(BaseModel):
     tol: float = Field(default=1e-3, gt=0)
     maxiter: int = Field(default=300, gt=0)
     min_hits_frac: float | None = Field(default=None, ge=0, lt=1)
+    error_sims: int | None = Field(default=None, ge=2)
+    seed: int | None = 1
     workers: int | None = -1
 
 

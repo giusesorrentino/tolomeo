@@ -9,6 +9,7 @@ from .._lib.parallel import _resolve_workers
 from .._typing import ResidualNorm, Solver
 from ..map import MapGeometry
 from ..scan import Scan
+from ._error import _error_map
 from ._noise import InverseNoise
 from ._operators import _normal_equations
 from ._pointing import _pointing_matrix
@@ -91,6 +92,8 @@ def gls_map(
     tol: float = 1e-3,
     maxiter: int = 300,
     min_hits_frac: float | None = None,
+    error_sims: int | None = None,
+    seed: int | None = 1,
     workers: int | None = -1,
 ) -> MapResult:
     """
@@ -135,6 +138,14 @@ def gls_map(
         the hits of the most observed pixel: the others are flagged like the samples
         outside the map, and their pixels stay empty (hits 0). Between 0 (included) and 1
         (excluded). None means every pixel. Defaults to ``None``.
+    error_sims : int, optional
+        Number of simulations of the noise, at least 2, for the ``error`` of every pixel:
+        each one costs as much as another solution of the map. The error has only the
+        noise of ``inv_noise``: not what is correlated between the detectors, like the
+        residual atmosphere. Defaults to ``None``: no error map.
+    seed : int or None, optional
+        Seed of the simulations. None gives different ones at every call. Defaults to
+        ``1``.
     workers : int or None, optional
         Threads of the pointing and the solver, with SciPy's convention:
         None is one thread, a positive number that many, ``-1`` all the cores, ``-2``
@@ -145,8 +156,8 @@ def gls_map(
     :class:`~tolomeo.mapmaking.MapResult`
         ``image``, ``hits`` and ``weights`` with shape ``(ny, nx)``, the solver, its
         number of iterations, the final relative residual and whether it converged.
-        ``image`` is NaN where ``hits == 0``. A ``RuntimeWarning`` is issued if the
-        solver did not converge.
+        ``image`` is NaN where ``hits == 0``. With ``error_sims``, also ``error``. A
+        ``RuntimeWarning`` is issued if the solver did not converge.
 
     Raises
     ------
@@ -167,6 +178,8 @@ def gls_map(
         )
     if min_hits_frac is not None and not 0.0 <= min_hits_frac < 1.0:
         raise ValueError(f"`min_hits_frac` must be in [0, 1), got {min_hits_frac}.")
+    if error_sims is not None and error_sims < 2:
+        raise ValueError(f"`error_sims` must be at least 2, got {error_sims}.")
     if initial_map is not None and np.shape(initial_map) != (n_pixels,):
         raise ValueError(
             f"`initial_map` has shape {np.shape(initial_map)}, expected ({n_pixels},): "
@@ -312,6 +325,21 @@ def gls_map(
     hits = hits.reshape(shape)
     image = np.where(hits > 0, x[:n_pixels].reshape(shape), np.nan)
 
+    error, error_failed = None, None
+    if error_sims is not None:
+        logger.info(f"[MAPMAKER] Error map from {error_sims} simulations of the noise")
+        t0 = time.perf_counter()
+        error, error_failed = _error_map(
+            operator,
+            inv_noise.sample_rate,
+            error_sims,
+            tol=tol,
+            maxiter=maxiter,
+            seed=seed,
+        )
+        error = np.where(hits > 0, error[:n_pixels].reshape(shape), np.nan)
+        logger.info(f"[MAPMAKER] Error map done in {time.perf_counter() - t0:.2f}s")
+
     el = np.rad2deg(scan.pointing.el)
     mean_el = np.nanmean(el[valid.any(axis=1)])
 
@@ -322,6 +350,9 @@ def gls_map(
         residual=residual,
         geometry=geometry,
         weights=weights.reshape(shape),
+        error=error,
+        error_sims=error_sims,
+        error_failed=error_failed,
         converged=converged,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,

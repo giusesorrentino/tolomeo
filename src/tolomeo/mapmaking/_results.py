@@ -54,6 +54,12 @@ class MapResult(BaseModel):
         :func:`~tolomeo.calibration.antenna_gain` uses it, when there is one, in place
         of ``weights``. NaN where ``hits == 0``. Defaults to ``None``: not computed.
         Shape ``(ny, nx)``.
+    error_sims : int, optional
+        Number of simulations ``error`` comes from: its relative error is
+        ``1 / sqrt(2 * error_sims)``. Defaults to ``None``: no ``error``.
+    error_failed : int, optional
+        How many of them did not converge: with more than 0 ``error`` can be wrong.
+        Defaults to ``None``: no ``error``.
     converged : bool
         True if the solver reached ``tol``; False if it stopped before, at ``maxiter``
         or for numerical reasons. Defaults to ``True``.
@@ -106,6 +112,8 @@ class MapResult(BaseModel):
     solver: Solver
     weights: NDArray[np.float64] | None = None
     error: NDArray[np.float64] | None = None
+    error_sims: int | None = None
+    error_failed: int | None = None
     converged: bool = True
     unit: str | None = None
     temperature_type: TemperatureType | None = None

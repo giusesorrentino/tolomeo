@@ -137,6 +137,8 @@ def test_mapmaking_config_defaults():
     assert config.tol == 1e-3
     assert config.maxiter == 300
     assert config.min_hits_frac is None
+    assert config.error_sims is None
+    assert config.seed == 1
     assert config.workers == -1
 
 
@@ -146,10 +148,11 @@ def test_mapmaking_config_defaults():
         {"tol": 0},
         {"maxiter": 0},
         {"min_hits_frac": 1.0},
+        {"error_sims": 1},
         {"residual_norm": "max"},
         {"solver": "gc"},
     ],
-    ids=["tol", "maxiter", "min_hits_frac", "residual_norm", "solver"],
+    ids=["tol", "maxiter", "min_hits_frac", "error_sims", "residual_norm", "solver"],
 )
 def test_mapmaking_config_invalid_value_raises(kwargs):
     with pytest.raises(ValidationError):

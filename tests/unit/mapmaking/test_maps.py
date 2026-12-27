@@ -295,6 +295,24 @@ def test_gls_map_min_hits_frac():
     assert np.isnan(result.image[~keep]).all()
 
 
+def test_gls_map_error():
+    # Without error_sims there is no error; with it, one value in every observed pixel,
+    # and the image does not change.
+    scan = make_scan()
+    inv_noise = _white_inverse_noise(scan)
+
+    plain = gls_map(scan, GEOMETRY, inv_noise)
+    result = gls_map(scan, GEOMETRY, inv_noise, error_sims=3)
+
+    assert plain.error is None
+    assert plain.error_sims is None
+    assert plain.error_failed is None
+    assert result.error_sims == 3
+    assert result.error_failed == 0
+    np.testing.assert_array_equal(result.image, plain.image)
+    np.testing.assert_array_equal(np.isfinite(result.error), result.hits > 0)
+
+
 def test_gls_map_does_not_depend_on_workers():
     scan = make_scan()
     inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, workers=1)
@@ -312,10 +330,18 @@ def test_gls_map_does_not_depend_on_workers():
         ({"solver": "gc"}, r"`solver` must be 'cg' or 'minres'"),
         ({"residual_norm": "max"}, r"`residual_norm` must be"),
         ({"min_hits_frac": 1.0}, r"`min_hits_frac` must be in \[0, 1\)"),
+        ({"error_sims": 1}, r"`error_sims` must be at least 2"),
         ({"initial_map": np.zeros((18, 24))}, r"`initial_map` has shape"),
         ({"workers": 0}, r"workers"),
     ],
-    ids=["solver", "residual_norm", "min_hits_frac", "initial_map", "workers"],
+    ids=[
+        "solver",
+        "residual_norm",
+        "min_hits_frac",
+        "error_sims",
+        "initial_map",
+        "workers",
+    ],
 )
 def test_gls_map_invalid_option_raises(kwargs, match):
     scan = make_scan()
