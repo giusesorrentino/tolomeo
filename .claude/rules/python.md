@@ -34,7 +34,7 @@ paths:
   - Classes are the exception: a class name never starts with an underscore, also when the class is private
     (`BlockLayout`, `NormalOperator`, `CGOperator`). Whether a class is public is decided only by `__all__`: a private
     class lives in a private module and is in no `__all__`. Do not add an underscore to a class name.
-  - A module that defines no public name has no `__all__` (`_blocks.py`, `_operators.py`, `_pointing.py`, `_solver.py`).
+  - A module that defines no public name has no `__all__` (`_operators.py`, `_pointing.py`, `_solver.py`).
   - Not every module follows these rules yet (for example `InverseNoise` is missing from the `__all__` of `_noise.py`).
     The user knows and will fix them: do not change an `__all__` or rename anything the task does not need, and do
     not point these mismatches out unless the task changes the public names of that module.

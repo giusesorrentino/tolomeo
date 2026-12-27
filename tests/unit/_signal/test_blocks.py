@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo.mapmaking._blocks import BlockLayout, BlockWindow
+from tolomeo._signal.blocks import BlockLayout, BlockWindow
 
 LAYOUTS = [(10, 8), (16, 8), (1, 8), (1000, 64), (97, 12), (50, 6), (5, 2)]
 LAYOUT_IDS = [f"n{n}_nperseg{nperseg}" for n, nperseg in LAYOUTS]

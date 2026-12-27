@@ -18,7 +18,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.messages import _log_progress, _warn
-from ._operators import InverseNoiseFilter, NormalOperator, _build_rhs
+from .._signal.noise_filter import InverseNoiseFilter
+from ._operators import NormalOperator, _build_rhs
 from ._solver import _conjugate_gradient
 from ._two_level import TwoLevelOperator, _slowest_maps
 

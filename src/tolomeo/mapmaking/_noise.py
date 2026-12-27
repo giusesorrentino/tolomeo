@@ -3,8 +3,8 @@ Noise model of the GLS map maker: the estimate of ``N^-1``.
 
 :func:`estimate_inverse_noise` estimates, from a cleaned scan, the inverse noise power
 spectrum of every detector, applies the filters and the marginalization to it and
-returns an :class:`InverseNoise`. ``InverseNoiseFilter``, in ``_operators.py``, applies
-``N^-1``, built from those spectra, to the blocks of the TOD.
+returns an :class:`InverseNoise`. ``InverseNoiseFilter``, in ``_signal/noise_filter.py``,
+applies ``N^-1``, built from those spectra, to the blocks of the TOD.
 
 The noise model
 ---------------
