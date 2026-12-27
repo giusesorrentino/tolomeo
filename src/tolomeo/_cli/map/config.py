@@ -96,6 +96,9 @@ Example::
       source_fill: constrained       # constrained | linear: what replaces the masked
                                      #   samples in the spectra
       seed: 1                        # seed of the noise of source_fill
+      n_modes: 0                     # optional, default 0: common modes (the atmosphere)
+                                     #   in the noise model. With it no common mode in
+                                     #   `filtering`, no `patch`, leave_one_out false
       filters:                       # optional: filters of the inverse spectra, not of the TOD
         - type: bandpass             # lowpass | highpass | bandpass, as in `filtering`
           f_lower: 0.1               # Hz
@@ -234,8 +237,7 @@ class NoiseConfig(BaseModel):
     keys. ``mask`` leaves samples out of the spectra, with the same keys as
     ``filtering.mask``; without it no sample is left out, and a bright source enters
     the spectra (the mask of ``filtering`` is not used: give it here too).
-    ``background`` and ``cross_spectra`` are not exposed yet; the threads are
-    ``mapmaking.workers``.
+    ``background`` is not exposed yet; the threads are ``mapmaking.workers``.
 
     ``source_fill`` is what replaces the samples left out of the spectra, only for the
     estimate (the TOD that is mapped does not change): ``constrained``, a constrained
@@ -247,6 +249,11 @@ class NoiseConfig(BaseModel):
     ``estimate_inverse_noise``). It excludes ``mask``. With a single scan it cannot
     be done: a warning says so and the spectra are estimated without a mask. Defaults
     to ``true``.
+
+    ``n_modes`` is the number of common modes, for example the atmosphere, in the noise
+    model, for a TOD whose common mode was not removed. It needs ``leave_one_out:
+    false``; a ``common_mode`` step in ``filtering`` or a ``patch`` section gives a
+    warning (see :class:`MapConfig`). Defaults to ``0``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -257,6 +264,7 @@ class NoiseConfig(BaseModel):
     source_fill: Literal["constrained", "linear"] = "constrained"
     seed: int | None = 1
     leave_one_out: bool = True
+    n_modes: int = Field(default=0, ge=0)
 
     @field_validator("nperseg", mode="before")
     @classmethod
@@ -281,6 +289,12 @@ class NoiseConfig(BaseModel):
             raise ValueError(
                 "`mask` and `leave_one_out` exclude each other: the leave-one-out "
                 "removes the source without a mask."
+            )
+        if self.leave_one_out and self.n_modes > 0:
+            raise ValueError(
+                "`n_modes` needs `leave_one_out: false`: the leave-one-out subtracts a "
+                "binned map, which with the common modes in the TOD is full of them. "
+                "Use `mask`."
             )
         return self
 
@@ -567,6 +581,31 @@ class MapConfig(BaseModel):
         start = "rad" if self.calibration is None else "K"
         _conversion_factor(start, self.output.unit, gain=gain)
 
+        return self
+
+    @model_validator(mode="after")
+    def _modes_need_the_raw_tod(self) -> Self:
+        """
+        Warn if ``noise.n_modes`` comes after a step that spoils the common modes.
+
+        A ``common_mode`` step takes them, and some of the sky, away from the TOD before
+        the noise model sees them; ``patch`` fills the holes of every detector with its
+        own noise, where the modes are not common any more.
+        """
+        if self.noise.n_modes == 0:
+            return self
+
+        steps = [] if self.filtering is None else self.filtering.steps
+        if any(step.type == "common_mode" for step in steps):
+            _warn(
+                "`noise.n_modes` is given, but `filtering` removes the common mode "
+                "first, with part of the sky: remove the `common_mode` step."
+            )
+        if self.patch is not None:
+            _warn(
+                "`noise.n_modes` is given, but `patch` fills the holes with a noise that "
+                "is not common to the detectors: the map is noisier than without `patch`."
+            )
         return self
 
     @field_validator("location", mode="before")

@@ -3,6 +3,7 @@
 # Original implementation by Thomas W. Morris (Maria).
 
 import logging
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -31,6 +32,37 @@ _DEFICIENT = (
 # coefficient with little data, as a spline knot over the hole of the mask) is done by
 # lstsq on its samples. A choice, not a standard value
 _MAX_GRAM_COND = 1e8
+
+
+def remove_chunk_means(
+    tod: NDArray[np.float64], good: NDArray[np.bool_], chunks: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """
+    Subtract from every detector its mean, one for each chunk of the TOD.
+
+    Parameters
+    ----------
+    tod : :class:`~numpy.ndarray`
+        TOD, one column per detector. Shape ``(n_samples, n_det)``.
+    good : :class:`~numpy.ndarray` of bool
+        True for the samples of the mean, the same for all the detectors; the mean is
+        subtracted from all of them. A chunk without a good sample uses all its
+        samples. Shape ``(n_samples,)``.
+    chunks : :class:`~numpy.ndarray` of int64
+        First row of every chunk, followed by ``n_samples``, as
+        :attr:`TimeOrderedData.chunks <tolomeo.scan.TimeOrderedData.chunks>`.
+        Shape ``(n_chunks + 1,)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray`
+        New array. ``tod`` is not modified. Shape ``(n_samples, n_det)``.
+    """
+    out = np.empty_like(tod)
+    for a, b in pairwise(chunks):
+        rows = good[a:b] if good[a:b].any() else slice(None)
+        out[a:b] = tod[a:b] - tod[a:b][rows].mean(axis=0)
+    return out
 
 
 def remove_baseline(

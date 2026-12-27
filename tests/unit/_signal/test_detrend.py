@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from tolomeo._signal.detrend import remove_baseline, remove_spline
+from tolomeo._signal.detrend import (
+    remove_baseline,
+    remove_chunk_means,
+    remove_spline,
+)
 from tolomeo._signal.splines import bspline_basis_from_knots, bspline_knots
 
 rng = np.random.default_rng(5)
@@ -165,3 +169,21 @@ def test_remove_spline_knot_over_the_hole_warns():
     assert np.isfinite(out).all()
     np.testing.assert_allclose(out[:, 1:], 0.0, atol=1e-8)
     np.testing.assert_allclose(out[mask[:, 0], 0], 0.0, atol=1e-8)
+
+
+# -----------------------------------------------------------------------------
+# remove_chunk_means
+# -----------------------------------------------------------------------------
+
+
+def test_remove_chunk_means_by_hand():
+    # Two chunks; the last sample of the first is not good, and the second has none
+    # good, so that it uses all its samples.
+    tod = np.array([[1.0, 10.0], [3.0, 20.0], [9.0, 0.0], [5.0, 5.0], [7.0, 1.0]])
+    good = np.array([True, True, False, False, False])
+
+    out = remove_chunk_means(tod, good, np.array([0, 3, 5]))
+
+    expected = [[-1.0, -5.0], [1.0, 5.0], [7.0, -15.0], [-1.0, 2.0], [1.0, -2.0]]
+    np.testing.assert_allclose(out, expected)
+    assert tod[0, 0] == 1.0  # the input is not modified

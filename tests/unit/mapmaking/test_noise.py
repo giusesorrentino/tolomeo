@@ -21,6 +21,7 @@ from tolomeo.mapmaking._noise import (
     _STOP_FACTOR,
     LeaveOneOutError,
     _inverse_spectra,
+    _mode_core,
     _shape_inverse,
 )
 from tolomeo.masks import EdgeMask
@@ -197,9 +198,10 @@ def test_estimate_inverse_noise_cutoff_above_nyquist_raises():
         estimate_inverse_noise(make_scan(), nperseg=64, filters=[Lowpass(fc=500.0)])
 
 
-def test_estimate_inverse_noise_cross_spectra_not_implemented():
-    with pytest.raises(NotImplementedError):
-        estimate_inverse_noise(make_scan(), nperseg=64, cross_spectra=True)
+@pytest.mark.parametrize("n_modes", [-1, 1000])
+def test_estimate_inverse_noise_bad_number_of_modes(n_modes):
+    with pytest.raises(ValueError, match=r"n_modes"):
+        estimate_inverse_noise(make_scan(), nperseg=64, n_modes=n_modes)
 
 
 def test_estimate_inverse_noise_nan_raises():
@@ -501,3 +503,77 @@ def test_shape_inverse_without_filters_and_band_does_nothing():
     inv = rng.random((FREQS.size, 2))
 
     assert _shape_inverse(inv, FREQS, [], None, SAMPLE_RATE) is inv
+
+
+# -----------------------------------------------------------------------------
+# common modes
+# -----------------------------------------------------------------------------
+
+
+def test_mode_core_gives_the_inverse_of_the_noise_matrix():
+    # Check the Woodbury formula against the inverse of the whole matrix, (n_det, n_det)
+    # at every frequency, and the bin 0, where all the inverse spectra are zero.
+    n_freqs, n_det, n_modes = 5, 6, 2
+    weights = rng.uniform(-1, 1, (n_modes, n_det))
+    inv_noiseps = rng.uniform(0.5, 2.0, (n_freqs, n_det))
+    inv_mode_spectra = rng.uniform(0.01, 1.0, (n_freqs, n_modes))
+    inv_noiseps[0] = inv_mode_spectra[0] = 0.0
+
+    core = _mode_core(inv_noiseps, weights, inv_mode_spectra)
+
+    assert core.shape == (n_freqs, n_modes, n_modes)
+    np.testing.assert_array_equal(core[0], 0.0)
+    for k in range(1, n_freqs):
+        noise = np.diag(1 / inv_noiseps[k])
+        noise += weights.T @ np.diag(1 / inv_mode_spectra[k]) @ weights
+        inv_d = np.diag(inv_noiseps[k])
+        inverse = inv_d - inv_d @ weights.T @ core[k] @ weights @ inv_d
+        np.testing.assert_allclose(inverse, np.linalg.inv(noise), atol=1e-12)
+
+
+def _scan_with_a_common_mode(gains, offsets):
+    """White noise of rms 1, and a 100 times stronger signal seen by every detector."""
+    scan = _long_scan(noise_rms=1.0)
+    drift = np.cumsum(rng.standard_normal(scan.tod.signal.shape[0]))
+    drift *= 100 / drift.std()
+    return with_signal(scan, scan.tod.signal + np.outer(drift, gains) + offsets)
+
+
+def test_estimate_inverse_noise_with_a_common_mode():
+    # Check that the mode has the gains of the detectors, that the spectra are those of
+    # the noise of each detector, without the mode, and that the scan does not change.
+    gains = np.array([0.8, 1.0, 1.1, 1.3])
+    scan = _scan_with_a_common_mode(gains, offsets=[1e3, 0.0, -1e3, 50.0])
+    signal = scan.tod.signal.copy()
+
+    inv_noise = estimate_inverse_noise(scan, nperseg=256, n_modes=1)
+
+    np.testing.assert_array_equal(scan.tod.signal, signal)
+    assert inv_noise.mode_core.shape == (129, 1, 1)
+    ratio = inv_noise.mode_weights[0] / inv_noise.mode_weights[0, 1]
+    np.testing.assert_allclose(ratio, gains, rtol=1e-2)
+    # white noise of rms 1: the one-sided spectrum is 2 / sample_rate. The fit of one
+    # mode in 4 detectors takes away 1/4 of the noise, on average
+    spectra = 1 / np.median(inv_noise.inv_noiseps[1:], axis=0)
+    assert np.mean(spectra) * SAMPLE_RATE / 2 == pytest.approx(3 / 4, rel=0.05)
+
+
+def test_estimate_inverse_noise_modes_with_leave_one_out_raises():
+    with pytest.raises(ValueError, match=r"cannot be used with `n_modes`"):
+        estimate_inverse_noise(make_scan(), n_modes=1, leave_one_out=True)
+
+
+def test_estimate_inverse_noise_modes_with_a_mask_on_everything_raises():
+    background = np.zeros((N_SUBSCANS * SUBSCAN_LEN, 4), dtype=bool)
+
+    with pytest.raises(ValueError, match=r"Only 0 samples"):
+        estimate_inverse_noise(
+            make_scan(), nperseg=64, n_modes=1, background=background
+        )
+
+
+def test_estimate_inverse_noise_without_modes():
+    inv_noise = estimate_inverse_noise(make_scan(), nperseg=64)
+
+    assert inv_noise.mode_weights is None
+    assert inv_noise.mode_core is None

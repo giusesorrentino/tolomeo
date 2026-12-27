@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from tolomeo._signal.common_mode import decompose, remove_common_mode
+from tolomeo._signal.common_mode import decompose, remove_common_mode, split_modes
 
 rng = np.random.default_rng(3)
 
@@ -138,3 +138,35 @@ def test_decompose_modes_are_sorted():
 def test_decompose_unknown_norm_raises():
     with pytest.raises(ValueError, match=r"Invalid norm"):
         decompose(np.outer(COMMON, np.ones(N_DET)), k=1, norm="max")
+
+
+# -----------------------------------------------------------------------------
+# split_modes
+# -----------------------------------------------------------------------------
+
+
+def test_split_modes_by_hand():
+    # One mode in three detectors; in the second sample a source of 3 in the second
+    # one: (10 * 1 + 14 * 1.1 + 9 * 0.9) / 3.02 = 11.0927.
+    weights = np.array([[1.0, 1.1, 0.9]])
+    signal = np.array([[10.0, 11.0, 9.0], [10.0, 14.0, 9.0]])
+
+    amplitudes, residual = split_modes(signal, weights)
+
+    np.testing.assert_allclose(amplitudes, [[10.0], [11.0927]], atol=1e-4)
+    np.testing.assert_allclose(
+        residual, [[0.0, 0.0, 0.0], [-1.0927, 1.7980, -0.9834]], atol=1e-4
+    )
+
+
+def test_split_modes_with_the_weights_of_some_samples():
+    # Two modes: the weights of the first half of the TOD split all of it.
+    second = np.sin(np.linspace(0, 40, N_SAMPLES))
+    D = np.outer(COMMON, rng.uniform(0.5, 2.0, N_DET))
+    D += np.outer(second, np.linspace(-1, 1, N_DET))
+    _, weights = decompose(D[: N_SAMPLES // 2], k=2)
+
+    amplitudes, residual = split_modes(D, weights)
+
+    assert amplitudes.shape == (N_SAMPLES, 2)
+    np.testing.assert_allclose(residual, 0.0, atol=1e-8 * np.abs(D).max())

@@ -44,6 +44,8 @@ from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
 from .._lib.units import _is_temperature
+from .._signal.common_mode import decompose, split_modes
+from .._signal.detrend import remove_chunk_means
 from .._signal.filters import gain
 from .._signal.realization import fill_source
 from .._signal.spectra import _FLOOR_FACTOR, _auto_nperseg
@@ -112,6 +114,13 @@ class InverseNoise(BaseModel):
         zero. None means no marginalization.
     filters : tuple of :data:`~tolomeo.processing.FrequencyFilter`
         Filters applied to the inverse spectra (not to the TOD).
+    mode_weights : :class:`~numpy.ndarray` of float64, optional
+        How much of each common mode is in each detector, the matrix :math:`A^T` of
+        :func:`_mode_core`. Shape ``(n_modes, n_det)``. Defaults to ``None``: the
+        noise of the detectors is independent.
+    mode_core : :class:`~numpy.ndarray` of float64, optional
+        The matrix :math:`C(f)` of :func:`_mode_core`, given together with
+        ``mode_weights``. Shape ``(n_freqs, n_modes, n_modes)``. Defaults to ``None``.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
@@ -124,6 +133,8 @@ class InverseNoise(BaseModel):
     channel_ids: list[int]
     passband: tuple[float, float] | None = None  # [Hz]
     filters: tuple[FrequencyFilter, ...] = ()
+    mode_weights: NDArray[np.float64] | None = None  # shape (n_modes, n_det)
+    mode_core: NDArray[np.float64] | None = None  # shape (n_freqs, n_modes, n_modes)
 
     @property
     def nperseg(self) -> int:
@@ -205,7 +216,7 @@ def estimate_inverse_noise(
     background: NDArray[np.bool_] | None = None,
     source_fill: Literal["constrained", "linear"] = "constrained",
     seed: int | None = 1,
-    cross_spectra: bool = False,
+    n_modes: int = 0,
     leave_one_out: bool = False,
     workers: int | None = -1,
 ) -> InverseNoise:
@@ -252,9 +263,14 @@ def estimate_inverse_noise(
         not the default of :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, so that the
         two fills do not start from the same random numbers; None gives a different
         noise at every call.
-    cross_spectra : bool
-        Also estimate the cross spectra of the detector pairs. Not implemented yet:
-        True raises ``NotImplementedError``. Defaults to ``False``.
+    n_modes : int, optional
+        Number of common modes (for example the atmosphere) in the noise model, for a
+        TOD whose common mode was not removed. The modes are correlated between the
+        detectors, so ``N^-1`` filters them out of the TOD and of the model of the sky
+        in the same way. They are found in the samples with no detector on the source
+        (``mask`` or ``background``). The holes of the TOD must not be filled with
+        :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, which gives every detector its own
+        noise there. Defaults to ``0``: the detectors are independent.
     leave_one_out : bool, optional
         Remove the source from the TOD instead of masking it: the TOD is cut in two
         halves at the boundary of subscans nearest to its middle, and each half is
@@ -277,21 +293,23 @@ def estimate_inverse_noise(
         If ``mask`` and ``background`` are both given, if ``source_fill`` is not one of
         the accepted values, if ``leave_one_out`` is given with either ``mask`` or
         ``background`` or without ``geometry``, if a cutoff of ``filters`` is
-        above the Nyquist frequency, if ``nperseg`` is odd, smaller than 2 or longer
+        above the Nyquist frequency, if ``n_modes`` is negative or not smaller than
+        the number of detectors, if ``nperseg`` is odd, smaller than 2 or longer
         than the TOD, or if the TOD has NaN or inf.
     LeaveOneOutError
         If ``leave_one_out`` is True and the scan is not two scans of the same field
         (see :func:`_leave_one_out_residual`). A subclass of ``RuntimeError``.
-    NotImplementedError
-        If ``cross_spectra`` is True.
     """
     sample_rate = scan.tod.sample_rate
     n_det = scan.tod.n_det
     workers = _resolve_workers(workers)
 
     # the arguments are checked here, before the slow estimate
-    if cross_spectra:
-        raise NotImplementedError("The cross-spectra are not implemented yet.")
+    if not 0 <= n_modes < n_det:
+        raise ValueError(
+            f"`n_modes` must be at least 0 and smaller than the number of detectors "
+            f"({n_det}), got {n_modes}."
+        )
     if mask is not None and background is not None:
         raise ValueError("Give either `background` or `mask`, not both.")
     if source_fill not in ("constrained", "linear"):
@@ -302,6 +320,11 @@ def estimate_inverse_noise(
         raise ValueError(
             "`leave_one_out` removes the source without a mask: do not give `mask` "
             "or `background` with it."
+        )
+    if leave_one_out and n_modes > 0:
+        raise ValueError(
+            "`leave_one_out` cannot be used with `n_modes`: it subtracts a binned map of "
+            "the TOD, which here still has the common modes. Use a mask."
         )
     if leave_one_out and geometry is None:
         raise ValueError(
@@ -362,6 +385,21 @@ def estimate_inverse_noise(
                 "source in the spectra. Calibrate the scan first."
             )
 
+    # common modes: their weights and the small matrices of N^-1, None without modes
+    weights, core = None, None
+    if n_modes > 0:
+        # the samples with no detector on the source
+        rows = background if background.ndim == 1 else background.all(axis=1)
+        if np.count_nonzero(rows) < n_det:
+            raise ValueError(
+                f"Only {np.count_nonzero(rows)} samples have all the detectors out of "
+                "the mask: the common modes cannot be found. Use a smaller mask, or none."
+            )
+
+        tod = remove_chunk_means(tod, rows, scan.tod.chunks)
+        _, weights = decompose(tod[rows], k=n_modes)
+        amplitudes, tod = split_modes(tod, weights)
+
     inv_noiseps = _inverse_spectra(
         tod,
         scan.tod.time,
@@ -376,6 +414,20 @@ def estimate_inverse_noise(
     freqs = np.fft.rfftfreq(nperseg, d=1 / sample_rate)
     inv_noiseps = _shape_inverse(inv_noiseps, freqs, filters, passband, sample_rate)
 
+    if n_modes > 0:
+        inv_mode_spectra = _inverse_spectra(
+            amplitudes,
+            scan.tod.time,
+            sample_rate,
+            nperseg,
+            rows,
+            chunks=scan.tod.chunks,
+            source_fill=source_fill,
+            seed=seed,
+            workers=workers,
+        )
+        core = _mode_core(inv_noiseps, weights, inv_mode_spectra)
+
     # after the filters and the marginalization, so that the preconditioner sees the
     # same weights as N^-1
     lag_zero = inv_noiseps[:, :n_det].sum(axis=0) / nperseg
@@ -389,6 +441,8 @@ def estimate_inverse_noise(
         channel_ids=scan.channel_ids,
         passband=passband,
         filters=tuple(filters),
+        mode_weights=weights,
+        mode_core=core,
     )
 
 
@@ -611,6 +665,54 @@ def _shape_inverse(
         inv[0, :] = 0.0
 
     return inv
+
+
+def _mode_core(
+    inv_noiseps: NDArray[np.float64],
+    weights: NDArray[np.float64],
+    inv_mode_spectra: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    r"""
+    The small matrix of ``N^-1`` when the detectors share some common modes.
+
+    With :math:`D` the diagonal matrix of the spectra of the detectors, :math:`A` the
+    transpose of ``weights`` and :math:`\Lambda` the diagonal matrix of the spectra of
+    the modes, the noise is :math:`N = D + A \Lambda A^T` and its inverse is
+    (Woodbury formula)
+
+    .. math::
+
+        N^{-1} = D^{-1} - D^{-1} A\,C\,A^T D^{-1}, \qquad
+        C = \left(\Lambda^{-1} + A^T D^{-1} A\right)^{-1}
+
+    so that at every frequency only a matrix ``(n_modes, n_modes)`` is inverted.
+
+    Parameters
+    ----------
+    inv_noiseps : :class:`~numpy.ndarray` of float64
+        Inverse spectrum of the noise of every detector without the modes,
+        :math:`D^{-1}`. Shape ``(n_freqs, n_det)``.
+    weights : :class:`~numpy.ndarray` of float64
+        How much of each mode is in each detector, from
+        :func:`~tolomeo._signal.common_mode.decompose`. Shape ``(n_modes, n_det)``.
+    inv_mode_spectra : :class:`~numpy.ndarray` of float64
+        Inverse spectrum of the amplitude of every mode, :math:`\Lambda^{-1}`, from
+        :func:`_inverse_spectra`. Shape ``(n_freqs, n_modes)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The matrix :math:`C` at every frequency, zero at ``f = 0``, where the inverse
+        spectra are zero and the matrix is singular.
+        Shape ``(n_freqs, n_modes, n_modes)``.
+    """
+    M = np.einsum("kj,fj,lj -> fkl", weights, inv_noiseps, weights)
+    n_modes = weights.shape[0]
+    k = np.arange(n_modes)
+    M[:, k, k] += inv_mode_spectra
+    core = np.zeros_like(M)
+    core[1:] = np.linalg.inv(M[1:])
+    return core
 
 
 def _leave_one_out_residual(

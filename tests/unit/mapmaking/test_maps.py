@@ -5,6 +5,7 @@ from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_sig
 from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise, binned_map, estimate_inverse_noise, gls_map
+from tolomeo.mapmaking._plane import _fit_plane
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
 rng = np.random.default_rng(29)
@@ -366,3 +367,51 @@ def test_gls_map_mean_elevation_of_the_samples_in_the_map():
     expected = np.rad2deg(scan.pointing.el[used].mean())
     assert result.mean_elevation == pytest.approx(expected, rel=1e-12)
     assert isinstance(result.mean_elevation, float)
+
+
+def test_gls_map_with_modes_ignores_the_offsets_of_the_detectors():
+    # Check that the offset of a detector does not enter the map: the filter pads the
+    # TOD with zeros, and without the mean removed the jump would.
+    scan = make_scan()
+    drift = np.cumsum(rng.standard_normal(scan.tod.signal.shape[0]))
+    scan = with_signal(scan, scan.tod.signal + drift[:, None])
+    inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, n_modes=1)
+    offsets = np.array([1e3, -20.0, 5.0, 300.0])
+    shifted = with_signal(scan, scan.tod.signal + offsets)
+
+    # the same steps of the solver on both: no need to converge
+    with pytest.warns(RuntimeWarning, match=r"did not converge"):
+        maps = [gls_map(s, GEOMETRY, inv_noise, maxiter=20) for s in (scan, shifted)]
+
+    np.testing.assert_allclose(maps[1].image, maps[0].image, atol=1e-6)
+
+
+def test_gls_map_with_modes_has_no_plane():
+    # Check that the plane that the common modes leave in the map is removed.
+    scan = make_scan()
+    drift = np.cumsum(rng.standard_normal(scan.tod.signal.shape[0]))
+    scan = with_signal(scan, scan.tod.signal + drift[:, None])
+    inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, n_modes=1)
+
+    with pytest.warns(RuntimeWarning, match=r"did not converge"):
+        result = gls_map(scan, GEOMETRY, inv_noise, maxiter=20)
+
+    plane = _fit_plane(result.image, result.weights)
+    np.testing.assert_allclose(plane, 0.0, atol=1e-8 * np.nanstd(result.image))
+
+
+def test_gls_map_with_modes_starts_from_zero():
+    # Check that the solver does not start from the binned map, full of the common mode.
+    scan = make_scan()
+    drift = 1e3 * np.cumsum(rng.standard_normal(scan.tod.signal.shape[0]))
+    scan = with_signal(scan, scan.tod.signal + drift[:, None])
+    inv_noise = estimate_inverse_noise(scan, nperseg=NPERSEG, n_modes=1)
+    zeros = np.zeros(GEOMETRY.n_pixels)
+
+    with pytest.warns(RuntimeWarning, match=r"did not converge"):
+        maps = [
+            gls_map(scan, GEOMETRY, inv_noise, initial_map=start, maxiter=3)
+            for start in (None, zeros)
+        ]
+
+    np.testing.assert_array_equal(maps[0].image, maps[1].image)

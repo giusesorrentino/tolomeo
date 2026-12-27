@@ -145,8 +145,8 @@ class MapPipeline:
         ``CONVERGD``, ``SOLVER``); these follow: ``NDET`` (detectors read),
         ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
         ``NPERSEG`` (from ``inv_noise``: the value used, also when
-        ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and, if set,
-        ``MINHITS``.
+        ``noise.nperseg`` is ``auto``), ``NMODES`` (common modes in the noise model),
+        ``GLSTOL``, ``MAXITER`` and, if set, ``MINHITS``.
 
         Parameters
         ----------
@@ -171,6 +171,9 @@ class MapPipeline:
             keywords["PATCHWHR"] = (config.patch.where, "Holes filled: gap, flag, both")
 
         keywords["NPERSEG"] = (inv_noise.nperseg, "Samples per noise block")
+        weights = inv_noise.mode_weights
+        n_modes = 0 if weights is None else weights.shape[0]
+        keywords["NMODES"] = (n_modes, "Common modes in the noise model")
         keywords["GLSTOL"] = (config.mapmaking.tol, "Tolerance of the solver")
         keywords["MAXITER"] = (
             config.mapmaking.maxiter,
@@ -295,7 +298,7 @@ class MapPipeline:
         """
         ``estimate_inverse_noise(scan, ...)`` with the fields of ``config.noise``.
 
-        ``nperseg``, ``filters``, ``mask``, ``source_fill``, ``seed`` and
+        ``nperseg``, ``filters``, ``mask``, ``source_fill``, ``seed``, ``n_modes`` and
         ``leave_one_out`` map one to one onto its arguments (same names; ``nperseg``
         None is the automatic choice). Without
         ``noise.mask`` no sample is left out (the mask of ``config.filtering`` is not
@@ -316,7 +319,7 @@ class MapPipeline:
             "background": None,
             "source_fill": noise.source_fill,
             "seed": noise.seed,
-            "cross_spectra": False,
+            "n_modes": noise.n_modes,
             "workers": self.config.mapmaking.workers,
         }
         try:

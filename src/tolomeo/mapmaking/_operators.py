@@ -162,9 +162,11 @@ class InverseNoiseFilter:
         self,
         layout: BlockLayout,
         weights: NDArray[np.float64],
+        mode_weights: NDArray[np.float64] | None = None,
+        mode_core: NDArray[np.float64] | None = None,
     ) -> None:
         """
-        Keep the block layout and the weights.
+        Keep the block layout, the weights and the common modes.
 
         Parameters
         ----------
@@ -173,9 +175,15 @@ class InverseNoiseFilter:
         weights : :class:`~numpy.ndarray` of float64
             Inverse noise spectrum of every detector (see :meth:`from_inv_noiseps`).
             Shape ``(n_det, n_freqs)``.
+        mode_weights, mode_core : :class:`~numpy.ndarray` of float64, optional
+            The common modes of the detectors, as in
+            :class:`~tolomeo.mapmaking.InverseNoise`. Shapes ``(n_modes, n_det)`` and
+            ``(n_freqs, n_modes, n_modes)``. Defaults to ``None``: no common mode.
         """
         self.layout = layout
         self.weights = weights  # (n_det, n_freqs)
+        self.mode_weights = mode_weights  # (n_modes, n_det)
+        self.mode_core = mode_core  # (n_freqs, n_modes, n_modes)
 
     @classmethod
     def from_inv_noiseps(
@@ -183,12 +191,15 @@ class InverseNoiseFilter:
         inv_noiseps: NDArray[np.float64],
         det_pairs: NDArray[np.integer],
         layout: BlockLayout,
+        mode_weights: NDArray[np.float64] | None = None,
+        mode_core: NDArray[np.float64] | None = None,
     ) -> InverseNoiseFilter:
         """
         Build the filter from the arrays that ``gls_map`` passes to the kernel.
 
         ``inv_noiseps`` is ``(n_freqs, n_cols)`` and ``det_pairs`` is
-        ``(n_cols, 2)``; only auto spectra are supported.
+        ``(n_cols, 2)``; only auto spectra are supported. ``mode_weights`` and
+        ``mode_core`` go to the filter as they are.
         """
         n_det = layout.n_det
         n_freqs = inv_noiseps.shape[0]
@@ -223,6 +234,8 @@ class InverseNoiseFilter:
         return cls(
             layout=layout,
             weights=weights,
+            mode_weights=mode_weights,
+            mode_core=mode_core,
         )
 
     def filter_block(self, time_buf: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -253,6 +266,11 @@ class InverseNoiseFilter:
 
         # multiply each detector's spectrum by its own weights
         freq_buf *= self.weights
+
+        if self.mode_weights is not None:
+            common = self.mode_weights @ freq_buf
+            common = np.einsum("fkl,lf->kf", self.mode_core, common)
+            freq_buf -= self.weights * (self.mode_weights.T @ common)
 
         # back to time: (n_det, n_freqs) -> (n_det, block_len). The length is given
         # explicitly, so that it never depends on how irfft guesses it from n_freqs
@@ -443,6 +461,8 @@ class NormalOperator:
         inv_noiseps: NDArray[np.float64],
         det_pairs: NDArray[np.integer],
         workers: int = 1,
+        mode_weights: NDArray[np.float64] | None = None,
+        mode_core: NDArray[np.float64] | None = None,
     ) -> None:
         """
         Build the ``PointingOperator`` and the ``InverseNoiseFilter`` once, here.
@@ -452,6 +472,9 @@ class NormalOperator:
         ``inf``, no warning) and kept as ``inv_diag``, instead of dividing at every
         iteration.
         ``workers`` is the number of threads of every product ``A x``.
+        ``mode_weights`` and ``mode_core`` are the common modes of the noise, None
+        without them: the same given to the filter of the right-hand side, otherwise
+        ``A`` and ``b`` would use two different ``N^-1``.
         """
         self.layout = layout
 
@@ -461,6 +484,8 @@ class NormalOperator:
             inv_noiseps=inv_noiseps,
             det_pairs=det_pairs,
             layout=layout,
+            mode_weights=mode_weights,
+            mode_core=mode_core,
         )
 
         # 1 / diag where diag > 0, 0 elsewhere (pixels with no hits): np.divide only
@@ -515,7 +540,11 @@ def _normal_equations(
     t0 = time.perf_counter()
     pointing = PointingOperator(pixels=pixels, layout=layout)
     noise_filter = InverseNoiseFilter.from_inv_noiseps(
-        inv_noiseps=inv_noise.inv_noiseps, det_pairs=inv_noise.det_pairs, layout=layout
+        inv_noiseps=inv_noise.inv_noiseps,
+        det_pairs=inv_noise.det_pairs,
+        layout=layout,
+        mode_weights=inv_noise.mode_weights,
+        mode_core=inv_noise.mode_core,
     )
     b = _build_rhs(
         tod=tod,
@@ -547,5 +576,7 @@ def _normal_equations(
         inv_noiseps=inv_noise.inv_noiseps,
         det_pairs=inv_noise.det_pairs,
         workers=workers,
+        mode_weights=inv_noise.mode_weights,
+        mode_core=inv_noise.mode_core,
     )
     return operator, b

@@ -155,6 +155,29 @@ def test_inverse_noise_filter_solves_the_circulant_system():
         np.testing.assert_allclose(filtered[j], expected, atol=1e-13)
 
 
+def test_inverse_noise_filter_with_modes_solves_the_full_system():
+    # Check that with two common modes the filter is the inverse of the noise matrix of
+    # all the detectors, D + A Lambda A^T, at every frequency.
+    mode_weights = rng.uniform(-1, 1, (2, N_DET))
+    inv_noiseps = rng.uniform(0.5, 2.0, (N_FREQS, N_DET))
+    inv_mode_spectra = rng.uniform(0.01, 1.0, (N_FREQS, 2))
+    mode_core = np.zeros((N_FREQS, 2, 2))
+    for k in range(N_FREQS):
+        small = mode_weights @ np.diag(inv_noiseps[k]) @ mode_weights.T
+        mode_core[k] = np.linalg.inv(np.diag(inv_mode_spectra[k]) + small)
+    noise_filter = InverseNoiseFilter(LAYOUT, inv_noiseps.T, mode_weights, mode_core)
+    block = rng.standard_normal((N_DET, NPERSEG))
+
+    filtered = np.fft.rfft(noise_filter.filter_block(block.copy()), axis=1)
+
+    spectrum = np.fft.rfft(block, axis=1)
+    for k in range(N_FREQS):
+        noise = np.diag(1 / inv_noiseps[k])
+        noise += mode_weights.T @ np.diag(1 / inv_mode_spectra[k]) @ mode_weights
+        expected = np.linalg.solve(noise, spectrum[:, k])
+        np.testing.assert_allclose(filtered[:, k], expected, atol=1e-12)
+
+
 def test_inverse_noise_filter_from_inv_noiseps():
     # Check that column i goes to the detector of det_pairs[i], in any order.
     inv_noiseps = rng.random((N_FREQS, N_DET))

@@ -83,6 +83,15 @@ def test_noise_config_filters_and_mask():
     assert isinstance(config.mask, RadiusMask)
 
 
+def test_noise_config_modes():
+    assert NoiseConfig().n_modes == 0
+    assert NoiseConfig(n_modes=3, leave_one_out=False).n_modes == 3
+    with pytest.raises(ValueError, match=r"needs `leave_one_out: false`"):
+        NoiseConfig(n_modes=3)
+    with pytest.raises(ValidationError):
+        NoiseConfig(n_modes=-1, leave_one_out=False)
+
+
 def test_noise_config_unknown_source_fill_raises():
     with pytest.raises(ValidationError):
         NoiseConfig(source_fill="spline")

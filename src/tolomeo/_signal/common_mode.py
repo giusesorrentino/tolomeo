@@ -11,8 +11,6 @@ from scipy.sparse.linalg import svds
 
 from .._typing import CommonModeMethod
 
-__all__ = ["decompose", "remove_common_mode"]
-
 
 def remove_common_mode(
     D: NDArray[np.float64],
@@ -164,6 +162,44 @@ def decompose(
     weights = (s[:, None] * unorm[:, None] * v * dnorm)[mode_sort]
 
     return modes, weights
+
+
+def split_modes(
+    signal: NDArray[np.float64], weights: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""
+    Split a TOD into the modes with the given weights, and the rest.
+
+    At every sample :math:`t` the amplitudes of the modes are the least squares fit of
+    the detectors, with :math:`A` the transpose of ``weights``:
+
+    .. math::
+
+        c_t = (A^T A)^{-1} A^T d_t, \qquad r_t = d_t - A\,c_t
+
+    The weights can come from some samples only (the ones with no detector on the
+    source, given to :func:`decompose`), and the amplitudes are for all of them.
+
+    Parameters
+    ----------
+    signal : :class:`~numpy.ndarray`
+        TOD, one column per detector, each with zero mean.
+        Shape ``(n_samples, n_det)``.
+    weights : :class:`~numpy.ndarray`
+        How much of each mode is in each detector, from :func:`decompose`.
+        Shape ``(k, n_det)``.
+
+    Returns
+    -------
+    amplitudes : :class:`~numpy.ndarray`
+        The modes at every sample. Shape ``(n_samples, k)``.
+    residual : :class:`~numpy.ndarray`
+        ``signal - amplitudes @ weights``, in the units of ``signal``: the noise of
+        each detector. Shape ``(n_samples, n_det)``.
+    """
+    amplitudes = np.linalg.lstsq(weights.T, signal.T)[0].T
+    residual = signal - amplitudes @ weights
+    return amplitudes, residual
 
 
 # The "corr" method is adapted from the custom common mode of MIRTOS:

@@ -37,7 +37,7 @@ from tolomeo.io import read_map
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import MapResult, estimate_inverse_noise
 from tolomeo.masks import RadiusMask
-from tolomeo.processing import Baseline, FilteringConfig
+from tolomeo.processing import Baseline, CommonMode, FilteringConfig
 
 GEOMETRY = MapGeometry(nx=36, ny=30, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
 
@@ -235,6 +235,7 @@ def test_mapmaking_keywords(tmp_path):
 
     assert keywords["NDET"][0] == config.scan.tod.n_det
     assert keywords["NPERSEG"][0] == 128  # the value used, not the one of the config
+    assert keywords["NMODES"][0] == 0
     assert keywords["GLSTOL"][0] == 1e-4
     assert keywords["MAXITER"][0] == 50
     assert keywords["MINHITS"][0] == 0.2
@@ -502,6 +503,31 @@ def test_estimate_noise_passes_the_source_fill(tmp_path):
     defaults = estimate_inverse_noise(config.scan, **kwargs)
     np.testing.assert_array_equal(inv_noise, expected.inv_noiseps)
     assert not np.allclose(inv_noise, defaults.inv_noiseps)
+
+
+def test_estimate_noise_passes_the_modes(tmp_path):
+    noise = {"nperseg": 128, "n_modes": 2, "leave_one_out": False}
+    config = _config(tmp_path, noise=NoiseConfig(**noise))
+    pipeline = MapPipeline(config)
+
+    inv_noise = pipeline._estimate_noise(config.scan)
+
+    assert inv_noise.mode_weights.shape == (2, config.scan.tod.n_det)
+    assert pipeline._mapmaking_keywords(config.scan, inv_noise)["NMODES"][0] == 2
+
+
+@pytest.mark.parametrize(
+    "section, match",
+    [
+        ({"filtering": FilteringConfig(steps=[CommonMode()])}, r"`filtering` removes"),
+        ({"patch": PatchConfig()}, r"`patch` fills"),
+    ],
+)
+def test_modes_after_a_step_that_spoils_them_warn(tmp_path, section, match):
+    noise = NoiseConfig(n_modes=1, leave_one_out=False)
+
+    with pytest.warns(UserWarning, match=match):
+        _config(tmp_path, noise=noise, **section)
 
 
 def test_estimate_noise_leave_one_out_without_the_mask_of_filtering(tmp_path):

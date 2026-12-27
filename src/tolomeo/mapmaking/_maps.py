@@ -6,11 +6,13 @@ from numpy.typing import NDArray
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
+from .._signal.detrend import remove_chunk_means
 from .._typing import ResidualNorm, Solver
 from ..map import MapGeometry
 from ..scan import Scan
 from ._noise import InverseNoise
 from ._operators import _normal_equations
+from ._plane import _fit_plane
 from ._pointing import _pointing_matrix
 from ._results import BinnedMapResult, MapResult
 from ._solver import _conjugate_gradient, _minimal_residual
@@ -110,10 +112,13 @@ def gls_map(
         Map grid; the map has shape ``(ny, nx)``.
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
         Noise model of ``scan``, from :func:`~tolomeo.mapmaking.estimate_inverse_noise`:
-        same detectors, in the same order, and same sampling frequency.
+        same detectors, in the same order, and same sampling frequency. With common
+        modes a plane of the sky as large as the map cannot be told from the noise: it
+        is removed, and the background of the map is at 0.
     initial_map : :class:`~numpy.ndarray` of float64, optional
         Starting point of the solver, flat (``iy * nx + ix``). None means the binned
-        map: the mean of the used samples of every pixel, 0 where there is none.
+        map: the mean of the used samples of every pixel, 0 where there is none; with
+        common modes in ``inv_noise``, zero everywhere.
         Shape ``(n_pixels,)``.
     solver : :class:`~tolomeo._typing.Solver`
         ``"cg"``, the preconditioned conjugate gradient (Fletcher-Reeves), or
@@ -185,6 +190,11 @@ def gls_map(
     tod = scan.tod.signal
     n_samples, n_det = tod.shape
 
+    if inv_noise.mode_weights is not None:
+        # the offsets of the detectors: the filter pads the TOD with zeros, and they
+        # would be a jump there
+        tod = remove_chunk_means(tod, scan.tod.flags, scan.tod.chunks)
+
     logger.info(
         f"[POINTING] Projecting {n_samples} samples x {n_det} detectors on a "
         f"{geometry.nx}x{geometry.ny} "
@@ -235,7 +245,12 @@ def gls_map(
 
     # starting point of the solver: the binned map (mean of the used samples of every
     # pixel, 0 in the pixels without samples)
-    if initial_map is None:
+    if initial_map is None and inv_noise.mode_weights is not None:
+        # the binned map is full of the common modes, still in the TOD: from there the
+        # first residual is hundreds of times larger than from zero
+        initial_map = np.zeros(n_pixels)
+        logger.info("[MAP] Starting the solver from zero")
+    elif initial_map is None:
         total = _bin(pixels, valid, n_pixels, values=tod)
         initial_map = np.divide(total, hits, out=np.zeros(n_pixels), where=hits > 0)
         logger.info("[MAP] Starting the solver from the binned map")
@@ -311,6 +326,18 @@ def gls_map(
     shape = (geometry.ny, geometry.nx)
     hits = hits.reshape(shape)
     image = np.where(hits > 0, x[:n_pixels].reshape(shape), np.nan)
+    weights = weights.reshape(shape)
+
+    # with common modes a plane of the sky is not determined (see _plane.py): it is
+    # fitted on the pixels without the source and removed, as in destripe
+    if inv_noise.mode_weights is not None:
+        plane = _fit_plane(image, weights)
+        image -= plane
+        logger.info(
+            "[MAP] Removed a plane: from one side of the map to the other it changes by "
+            f"{plane[0, -1] - plane[0, 0]:.3g} along x and "
+            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})"
+        )
 
     el = np.rad2deg(scan.pointing.el)
     mean_el = np.nanmean(el[valid.any(axis=1)])
@@ -321,7 +348,7 @@ def gls_map(
         n_iter=n_iter,
         residual=residual,
         geometry=geometry,
-        weights=weights.reshape(shape),
+        weights=weights,
         converged=converged,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
