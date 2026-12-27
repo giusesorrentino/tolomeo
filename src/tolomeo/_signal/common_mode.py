@@ -11,8 +11,6 @@ from scipy.sparse.linalg import svds
 
 from .._typing import CommonModeMethod
 
-__all__ = ["decompose", "remove_common_mode"]
-
 
 def remove_common_mode(
     D: NDArray[np.float64],

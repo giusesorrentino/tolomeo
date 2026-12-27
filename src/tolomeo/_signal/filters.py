@@ -8,8 +8,6 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import butter, freqz_sos, sosfiltfilt
 
-__all__ = ["bandpass", "gain", "highpass", "lowpass"]
-
 
 def _apply(
     data: NDArray[np.float64],
