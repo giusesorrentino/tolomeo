@@ -20,6 +20,7 @@ from numpy.typing import NDArray
 from .._lib.messages import _log_progress, _warn
 from ._operators import InverseNoiseFilter, NormalOperator, _build_rhs
 from ._solver import _conjugate_gradient
+from ._two_level import TwoLevelOperator, _slowest_maps
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ def _error_map(
     tol: float,
     maxiter: int,
     seed: int | None,
+    n_slow: int = 10,
 ) -> tuple[NDArray[np.float64], int]:
     r"""
     Error of every pixel, from ``n_sims`` maps of noise only.
@@ -105,6 +107,10 @@ def _error_map(
         norm ``"plain"``.
     seed : int or None
         Seed of the random numbers. None gives different ones at every call.
+    n_slow : int
+        Slowest maps that the two-level preconditioner solves exactly (see
+        ``_two_level.py``): about half the iterations, for the cost of two or three
+        simulations at the start. 0 is only the diagonal one. Defaults to 10.
 
     Returns
     -------
@@ -120,16 +126,22 @@ def _error_map(
         If the conjugate gradient of some simulations did not reach ``tol``.
     """
     rng = np.random.default_rng(seed)
+    solver_operator = operator
     squares = []
     n_failed = 0  # simulations that did not converge
 
     for i in range(n_sims):
         _log_progress(logger, "Simulation", i, n_sims)
         b = _noise_rhs(operator, rng)
+        # the matrix is the same in every simulation: its slowest maps are found once
+        if i == 0 and n_slow > 0:
+            solver_operator = TwoLevelOperator(
+                operator, _slowest_maps(operator, b, n_slow)
+            )
         x = np.zeros_like(b)
         # the messages of the CG only at DEBUG: here the progress is that of the loop
         _, res = _conjugate_gradient(
-            b, x, operator, "plain", tol, maxiter, log_level=logging.DEBUG
+            b, x, solver_operator, "plain", tol, maxiter, log_level=logging.DEBUG
         )
         n_failed += res > tol
         squares.append(x**2)
