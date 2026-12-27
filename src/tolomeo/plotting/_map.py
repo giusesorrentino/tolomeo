@@ -44,6 +44,10 @@ def _get_cmap(name: str) -> Colormap:
     return _cmb_cmap() if name == "cmb" else plt.get_cmap(name)
 
 
+# labels of the colorbar of the fields without a unit
+_FIELD_LABELS = {"hits": "Hits", "snr": "SNR"}
+
+
 def _colorbar_label(
     unit: str | None, temperature_type: TemperatureType | None = None
 ) -> str:
@@ -100,6 +104,7 @@ def _colorbar_label(
 
 def plot_map(
     result: MapResult | BinnedMapResult,
+    field: Literal["image", "error", "weights", "hits", "snr"] = "image",
     percentiles: tuple[float, float] | None = None,
     min_hits_frac: float = 0.1,
     vmin: float | None = None,
@@ -127,6 +132,13 @@ def plot_map(
     ----------
     result : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
         The map to plot.
+    field : {"image", "error", "weights", "hits", "snr"}, optional
+        What to plot: one of the maps of ``result``, or ``"snr"``, the ``image`` (after
+        ``offset``) divided by the ``error``. On the large scales the latter is too
+        high: the ``error`` does not have the noise common to the detectors (see
+        :func:`~tolomeo.mapmaking.gls_map`). The ``"weights"`` are only proportional to
+        the inverse of the variance: compare them between pixels, but do not read an
+        error from them. Defaults to ``"image"``.
     percentiles : 2-tuple of float, optional
         Lower and upper percentile of the pixels shown that give the limits of the
         colour scale, for example ``(1, 99.5)``. Not used for a limit given with
@@ -153,11 +165,13 @@ def plot_map(
         "Phase" for an angle, "Surface brightness" for ``Jy/beam``, ``Jy/sr`` and
         ``Jy/pixel`` and "Signal" for any other unit, followed by the unit; "Signal
         [arbitrary units]" without a unit, always for a
-        :class:`~tolomeo.mapmaking.BinnedMapResult`.
+        :class:`~tolomeo.mapmaking.BinnedMapResult`. For the other fields: "Error" with
+        the same unit, "Weight" with one over its square (only proportional to it), "Hits"
+        and "SNR".
     offset : "median", float or None, optional
         Value subtracted from the map, whose zero the GLS does not fix: ``"median"``
         for the median of the pixels shown, a number, or None to plot the map as it
-        is. Defaults to ``"median"``.
+        is. Used only for the ``"image"`` and the ``"snr"``. Defaults to ``"median"``.
     xlim, ylim : 2-tuple of float, optional
         Limits of the axes, in arcmin with ``"offset"`` and in pixels with
         ``"world"`` (the image is drawn in pixel coordinates). A limit given here is
@@ -195,12 +209,18 @@ def plot_map(
     Raises
     ------
     ValueError
-        If ``coords`` is not valid or is ``"world"`` for a map in the ``"azel"``
+        If ``field`` is not valid or ``result`` does not have it (for ``"snr"``, the
+        ``error``), if ``coords`` is not valid or is ``"world"`` for a map in the ``"azel"``
         frame, if ``min_hits_frac`` is not between 0 and 1, or if no pixel shown has a
         finite value.
     NotImplementedError
         If ``coords`` is ``"pixel"``.
     """
+    if field not in ("image", "error", "weights", "hits", "snr"):
+        raise ValueError(
+            "`field` must be 'image', 'error', 'weights', 'hits' or 'snr', "
+            f"got {field!r}."
+        )
     if coords not in ("offset", "world", "pixel"):
         raise ValueError(
             f"`coords` must be 'offset', 'world' or 'pixel', got {coords!r}."
@@ -219,8 +239,23 @@ def plot_map(
             label = _colorbar_label(result.unit, result.temperature_type)
         else:
             label = _colorbar_label(None)
+        # the unit of the image, as "[$...$]" or as "[text]" when it is not known
+        unit = label.partition("[")[2].removesuffix("]")
+        if field == "error":
+            label = f"Error [{unit}]"
+        elif field == "weights":
+            known = unit.startswith("$")
+            weight_unit = rf"$\propto 1/({unit.strip('$')})^2$" if known else unit
+            label = f"Weight [{weight_unit}]"
+        elif field != "image":
+            label = _FIELD_LABELS[field]
 
-    data = result.image
+    # None if it was not computed; a BinnedMapResult does not have all the fields
+    needed = "error" if field == "snr" else field
+    if getattr(result, needed, None) is None:
+        raise ValueError(f"The map has no `{needed}`: `field` cannot be {field!r}.")
+    data = result.image if field == "snr" else getattr(result, field)
+
     hits = result.hits
     if not 0.0 <= min_hits_frac <= 1.0:
         raise ValueError(
@@ -241,10 +276,14 @@ def plot_map(
     # the zero of the map is not fixed by the GLS (a constant added to the whole map does
     # not change the cleaned TOD): set it to the median of the observed pixels, or to a
     # given value
-    if offset == "median":
-        data = data - np.nanmedian(data[good])
-    elif offset is not None:
-        data = data - offset
+    if field in ("image", "snr"):
+        if offset == "median":
+            data = data - np.nanmedian(data[good])
+        elif offset is not None:
+            data = data - offset
+
+    if field == "snr":
+        data = np.divide(data, result.error, where=good, out=np.full_like(data, np.nan))
 
     geometry = result.geometry
 

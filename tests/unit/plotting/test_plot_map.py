@@ -18,7 +18,9 @@ NX, NY = 20, 16
 GEOMETRY = MapGeometry(nx=NX, ny=NY, pixel_size=6.0, center=(RA0, DEC0))
 
 
-def _map_result(image=None, hits=None, unit=None, temperature_type=None):
+def _map_result(
+    image=None, hits=None, unit=None, temperature_type=None, error=None, weights=None
+):
     """A MapResult with a Gaussian source on noise, every pixel observed 10 times."""
     if image is None:
         y, x = np.mgrid[:NY, :NX]
@@ -33,6 +35,8 @@ def _map_result(image=None, hits=None, unit=None, temperature_type=None):
         solver="cg",
         unit=unit,
         temperature_type=temperature_type,
+        error=error,
+        weights=weights,
     )
 
 
@@ -129,6 +133,64 @@ def test_plot_map_explicit_label():
     assert fig.axes[1].get_ylabel() == "Flux"
 
     plt.close(fig)
+
+
+@pytest.mark.parametrize("field", ["error", "weights", "hits"])
+def test_plot_map_field_is_drawn_as_it_is(field):
+    # Check that the offset is not subtracted from the maps that are not the image.
+    result = _map_result(
+        error=rng.uniform(1, 2, (NY, NX)), weights=rng.uniform(1, 2, (NY, NX))
+    )
+
+    fig = plot_map(result, field)
+
+    np.testing.assert_array_equal(_image_data(fig), getattr(result, field))
+
+    plt.close(fig)
+
+
+def test_plot_map_snr():
+    # The offset goes away from the image before the division by the error.
+    result = _map_result(error=rng.uniform(1, 2, (NY, NX)))
+
+    fig = plot_map(result, "snr")
+
+    expected = (result.image - np.median(result.image)) / result.error
+    np.testing.assert_allclose(_image_data(fig), expected, rtol=1e-12)
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "field, unit, label",
+    [
+        ("error", "mK", r"Error [$\mathrm{mK}_\mathrm{RJ}$]"),
+        ("error", None, "Error [arbitrary units]"),
+        ("weights", "mK", r"Weight [$\propto 1/(\mathrm{mK}_\mathrm{RJ})^2$]"),
+        ("weights", None, "Weight [arbitrary units]"),
+        ("hits", "mK", "Hits"),
+        ("snr", "mK", "SNR"),
+    ],
+)
+def test_plot_map_label_of_a_field(field, unit, label):
+    ones = np.ones((NY, NX))
+
+    fig = plot_map(_map_result(unit=unit, error=ones, weights=ones), field)
+
+    assert fig.axes[1].get_ylabel() == label
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("field", ["error", "weights", "snr"])
+def test_plot_map_missing_field_raises(field):
+    with pytest.raises(ValueError, match=r"The map has no `(error|weights)`"):
+        plot_map(_map_result(), field)
+
+
+def test_plot_map_invalid_field_raises():
+    with pytest.raises(ValueError, match=r"`field` must be"):
+        plot_map(_map_result(), "geometry")
 
 
 def test_plot_map_offset_coords_extent():
