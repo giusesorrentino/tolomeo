@@ -43,7 +43,7 @@ def write_map(
     if_exists: IfExists = "error",
 ) -> None:
     """
-    Write a map, its hit count and its weights to a FITS file.
+    Write a map, its hit count, its weights and its error to a FITS file.
 
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
       ``result.geometry`` and the keywords that describe the image: ``OBJECT``
@@ -64,6 +64,8 @@ def write_map(
       ``OBSGEO-Z`` (``location``).
     * ``"HITS"``: ``result.hits``, with the WCS and ``BUNIT = "count"``.
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
+    * ``"ERROR"``: ``result.error``, with the WCS and the keywords of the unit and of
+      the beam of ``"SCI"``, since it is in the same unit; only if it is not None.
     * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
       not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
       and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
@@ -92,8 +94,8 @@ def write_map(
         Output file; it must end with a FITS suffix (``.fits``, ``.fit``, ``.fts``,
         optionally ``.gz``).
     extra_header : dict, optional
-        More header keywords, added to the image HDUs (``SCI``, ``HITS`` and
-        ``WEIGHTS``) after ``OBJECT``: ``{"OBJECT": "Jupiter"}`` replaces the name of
+        More header keywords, added to the image HDUs (``SCI``, ``HITS``, ``WEIGHTS``
+        and ``ERROR``) after ``OBJECT``: ``{"OBJECT": "Jupiter"}`` replaces the name of
         the source.
     calibration : dict, optional
         Keywords of the ``"CALIB"`` extension, as ``{name: value}`` or
@@ -207,6 +209,13 @@ def write_map(
         weights_hdr["COMMENT"] = "Sum of the zero-lag noise weights of the samples."
         hdus.append(fits.ImageHDU(result.weights, header=weights_hdr, name="WEIGHTS"))
 
+    if result.error is not None:
+        error_hdr = base.copy()
+        # in the unit of the map
+        error_hdr.update(_image_keywords(result))
+        error_hdr["COMMENT"] = "Error of the pixel (1 sigma) from noise simulations."
+        hdus.append(fits.ImageHDU(result.error, header=error_hdr, name="ERROR"))
+
     # the records that are not images, each in an extension with only a header
     if result.gain is not None:
         hdus.append(_header_only_hdu("GAIN", _gain_keywords(result.gain)))
@@ -252,9 +261,9 @@ def read_map(path: str | Path) -> MapResult:
         pixel size from ``CDELT2``, the frame from ``FRAME``, and the centre and the
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
-        written before it existed, is read as ``"radec"``. ``weights``, ``unit`` and
-        ``source_name`` come from the ``"WEIGHTS"`` extension and the keywords
-        ``BUNIT`` and ``OBJECT``, ``mjd`` and ``mean_elevation`` from ``MJD-OBS`` and
+        written before it existed, is read as ``"radec"``. ``weights`` and ``error`` come
+        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``unit`` and
+        ``source_name`` from the keywords ``BUNIT`` and ``OBJECT``, ``mjd`` and ``mean_elevation`` from ``MJD-OBS`` and
         ``MEANEL``; a file without them gives None. ``gain`` comes from the
         ``"GAIN"`` extension and the beam in the header of the map
         (:func:`_read_gain`), None without that extension.
@@ -316,6 +325,10 @@ def read_map(path: str | Path) -> MapResult:
         if "WEIGHTS" in hdul:
             weights = hdul["WEIGHTS"].data.astype(np.float64)
 
+        error = None
+        if "ERROR" in hdul:
+            error = hdul["ERROR"].data.astype(np.float64)
+
         gain = None
         if "GAIN" in hdul:
             gain = _read_gain(hdul["GAIN"].header, header)
@@ -332,6 +345,7 @@ def read_map(path: str | Path) -> MapResult:
             residual=residual,
             geometry=geometry,
             weights=weights,
+            error=error,
             converged=converged,
             solver=solver_name,
             unit=unit,
@@ -360,11 +374,11 @@ def convert_map(
     :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`; then a copy of the file is
     written to ``output``, in which only what the conversion changes is new:
 
-    * the data of ``"SCI"`` and of ``"WEIGHTS"``;
-    * the keywords of ``"SCI"`` that describe its values: those of
+    * the data of ``"SCI"``, of ``"WEIGHTS"`` and of ``"ERROR"``;
+    * the keywords of ``"SCI"`` and of ``"ERROR"`` that describe their values: those of
       ``_IMAGE_KEYWORDS`` are removed, then those of :func:`_image_keywords` of the
       converted map are written;
-    * the ``"GAIN"`` extension, replaced, or added after ``"WEIGHTS"``, if the
+    * the ``"GAIN"`` extension, replaced, or added after the images, if the
       converted map has a gain.
 
     The other extensions (``"HITS"``, ``"CALIB"``, ``"MAPMAKING"``, ``"CONFIG"``)
@@ -424,16 +438,22 @@ def convert_map(
     with fits.open(path) as hdul:
         hdul["SCI"].data = result.image
         # the last image HDU, which GAIN follows
+        last_image = "HITS"
         if "WEIGHTS" in hdul:
             hdul["WEIGHTS"].data = result.weights
             last_image = "WEIGHTS"
-        else:
-            last_image = "HITS"
+        if "ERROR" in hdul:
+            hdul["ERROR"].data = result.error
+            last_image = "ERROR"
 
-        header = hdul["SCI"].header
-        for key in _IMAGE_KEYWORDS:
-            header.remove(key, ignore_missing=True)
-        header.update(_image_keywords(result))
+        # the two images in the unit of the map
+        for name in ("SCI", "ERROR"):
+            if name not in hdul:
+                continue
+            header = hdul[name].header
+            for key in _IMAGE_KEYWORDS:
+                header.remove(key, ignore_missing=True)
+            header.update(_image_keywords(result))
 
         if result.gain is not None:
             gain_hdu = _header_only_hdu("GAIN", _gain_keywords(result.gain))
@@ -517,7 +537,7 @@ def header_table(path: str | Path, extension: str | int) -> Table:
     return Table(rows=rows, names=("keyword", "value", "unit", "description"))
 
 
-# the keywords of "SCI" that describe the values of the image: _image_keywords writes
+# the keywords of "SCI" and "ERROR" that describe their values: _image_keywords writes
 # them, and convert_map removes the old ones before
 _IMAGE_KEYWORDS = (
     "BUNIT",

@@ -47,6 +47,13 @@ class MapResult(BaseModel):
         :class:`~tolomeo.mapmaking.InverseNoise`); for correlated noise the variance
         is :math:`(A^{-1})_{pp}`, which :math:`1/A_{pp}` only approximates. 0 where
         ``hits == 0``. None if it was not computed. Shape ``(ny, nx)``.
+    error : :class:`~numpy.ndarray` of float64, optional
+        Error of every pixel (1 sigma), in the units of ``image``, from the noise
+        simulations of :func:`~tolomeo.mapmaking.gls_map` (``error_sims``): an estimate
+        of :math:`\sqrt{(A^{-1})_{pp}}`, with the correlations of the noise in time.
+        :func:`~tolomeo.calibration.antenna_gain` uses it, when there is one, in place
+        of ``weights``. NaN where ``hits == 0``. Defaults to ``None``: not computed.
+        Shape ``(ny, nx)``.
     converged : bool
         True if the solver reached ``tol``; False if it stopped before, at ``maxiter``
         or for numerical reasons. Defaults to ``True``.
@@ -98,6 +105,7 @@ class MapResult(BaseModel):
     geometry: MapGeometry
     solver: Solver
     weights: NDArray[np.float64] | None = None
+    error: NDArray[np.float64] | None = None
     converged: bool = True
     unit: str | None = None
     temperature_type: TemperatureType | None = None
@@ -108,12 +116,12 @@ class MapResult(BaseModel):
     gain: AntennaGain | None = None
 
     def model_post_init(self, context: Any, /) -> None:
-        """Raise ``ValueError`` if ``image``, ``hits`` or ``weights`` is not ``(ny, nx)``."""
-        # image, hits and weights must be 2D maps with the shape of the geometry
+        """Raise ``ValueError`` if one of the maps does not have the shape ``(ny, nx)``."""
+        # all the maps must be 2D, with the shape of the geometry
         shape = (self.geometry.ny, self.geometry.nx)
-        for name in ("image", "hits", "weights"):
+        for name in ("image", "hits", "weights", "error"):
             array = getattr(self, name)
-            if array is None:  # only `weights` can be missing
+            if array is None:  # only `weights` and `error` can be missing
                 continue
             if array.shape != shape:
                 raise ValueError(
@@ -130,8 +138,8 @@ class MapResult(BaseModel):
         r"""
         The same map in another unit.
 
-        ``image`` is multiplied by the conversion factor :math:`c` and ``weights``,
-        an inverse variance, is divided by :math:`c^2`; ``gain`` keeps the gain of
+        ``image`` and ``error`` are multiplied by the conversion factor :math:`c` and
+        ``weights``, an inverse variance, is divided by :math:`c^2`; ``gain`` keeps the gain of
         the conversion and ``temperature_type`` the new temperature scale; the
         other fields do not change. Between a temperature and a flux density, or
         between two temperature scales or two areas of a flux density (``Jy/beam``,
@@ -162,8 +170,8 @@ class MapResult(BaseModel):
         Returns
         -------
         :class:`~tolomeo.mapmaking.MapResult`
-            A copy with the new ``image``, ``weights``, ``unit``, ``gain`` and
-            ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"``
+            A copy with the new ``image``, ``weights``, ``error``, ``unit``, ``gain``
+            and ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"``
             for ``"Jy/beam"``). The other arrays are shared with this map, not
             copied.
 
@@ -247,10 +255,12 @@ class MapResult(BaseModel):
 
         # new arrays: the copy shares with this map the fields that are not updated
         weights = None if self.weights is None else self.weights / factor**2
+        error = None if self.error is None else factor * self.error
         return self.model_copy(
             update={
                 "image": factor * self.image,
                 "weights": weights,
+                "error": error,
                 "unit": unit,
                 "gain": after,
                 "frequency": frequency,

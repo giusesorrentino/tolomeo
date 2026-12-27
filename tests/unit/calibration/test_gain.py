@@ -829,6 +829,28 @@ def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
     assert result.value == pytest.approx(gain, rel=0.01)
 
 
+def test_antenna_gain_uses_the_error_of_the_map():
+    # White noise of 5 mK: with that error the reduced chi2 is 1. The weights are wrong
+    # on purpose, and they would make it 25 times smaller.
+    noise = 0.005
+    image = synthetic_map(model_params(0.6), 0.0, noise=noise)
+    sky_map = MapResult(
+        image=image,
+        hits=np.full(image.shape, 100, dtype=np.int64),
+        n_iter=1,
+        residual=0.0,
+        geometry=square_geometry(64, 2.0),
+        solver="cg",
+        weights=np.full(image.shape, (5 * noise) ** -2),
+        error=np.full(image.shape, noise),
+        unit="K",
+    )
+
+    result = antenna_gain(sky_map, 20.0)
+
+    assert result.fit.chi2_red == pytest.approx(1.0, abs=0.1)
+
+
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
     image = synthetic_map(model_params(1.0), 0.0)
     sky_map = MapResult(

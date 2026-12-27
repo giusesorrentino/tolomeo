@@ -35,12 +35,13 @@ def test_map_result_defaults():
     result = _map_result(weights=None)
 
     assert result.weights is None
+    assert result.error is None
     assert result.converged
     assert result.unit is None
     assert result.source_name is None
 
 
-@pytest.mark.parametrize("name", ["image", "hits", "weights"])
+@pytest.mark.parametrize("name", ["image", "hits", "weights", "error"])
 def test_map_result_wrong_shape_raises(name):
     # Check that the maps must have the shape (ny, nx) of the geometry, not (nx, ny).
     wrong = np.zeros(SHAPE[::-1], dtype=np.int64 if name == "hits" else float)
@@ -104,6 +105,17 @@ def test_map_result_to_round_trip():
     np.testing.assert_allclose(back.image, image)
     np.testing.assert_allclose(back.weights, result.weights)
     assert back.unit == "K"
+
+
+def test_map_result_to_converts_the_error():
+    # The error is in the units of the image: K to mJy/beam with 0.05 K/Jy is 2e4.
+    result = _map_result(error=np.full(SHAPE, 3e-3), unit="K")
+
+    converted = result.to("mJy/beam", gain=0.05)
+
+    np.testing.assert_allclose(converted.error, 60.0, rtol=1e-12)
+    np.testing.assert_allclose(result.error, 3e-3)
+    assert _map_result(unit="K").to("mK").error is None
 
 
 def test_map_result_to_without_weights():

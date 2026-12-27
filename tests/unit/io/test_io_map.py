@@ -31,6 +31,7 @@ def _map_result(
     source_name=None,
     mjd=None,
     mean_elevation=None,
+    error=False,
 ):
     """
     A MapResult with random maps on a small grid. The solver is ``"minres"``, not the
@@ -52,6 +53,7 @@ def _map_result(
         geometry=geometry,
         solver="minres",
         weights=rng.random((NY, NX)) if weights else None,
+        error=rng.random((NY, NX)) if error else None,
         converged=False,
         unit=unit,
         temperature_type=temperature_type,
@@ -69,6 +71,10 @@ def _assert_same_map(read, result):
         assert read.weights is None
     else:
         np.testing.assert_array_equal(read.weights, result.weights)
+    if result.error is None:
+        assert read.error is None
+    else:
+        np.testing.assert_array_equal(read.error, result.error)
     assert read.n_iter == result.n_iter
     assert read.residual == result.residual
     assert read.converged == result.converged
@@ -174,6 +180,26 @@ def test_map_round_trip_without_weights_and_unit(tmp_path):
     write_map(result, path)
 
     _assert_same_map(read_map(path), result)
+
+
+def test_map_round_trip_with_the_error(tmp_path):
+    # ERROR follows WEIGHTS and has the unit of the map.
+    path = tmp_path / "map.fits"
+    result = _map_result(error=True)
+
+    write_map(result, path)
+
+    _assert_same_map(read_map(path), result)
+    with fits.open(path) as hdul:
+        assert [hdu.name for hdu in hdul] == [
+            "SCI",
+            "HITS",
+            "WEIGHTS",
+            "ERROR",
+            "MAPMAKING",
+        ]
+        assert hdul["ERROR"].header["BUNIT"] == "K"
+        assert hdul["ERROR"].header["TEMPTYPE"] == "antenna"
 
 
 def test_map_round_trip_converted_unit(tmp_path):
@@ -811,6 +837,27 @@ def test_convert_map_without_a_gain(tmp_path):
         assert hdul["SCI"].header["BUNIT"] == "mK"
         assert hdul["SCI"].header["TEMPTYPE"] == "antenna"
         np.testing.assert_allclose(hdul["SCI"].data, 1e3 * result.image, rtol=1e-12)
+
+
+def test_convert_map_converts_the_error(tmp_path):
+    # The data and the unit of ERROR change with those of SCI, and GAIN goes after it.
+    path, output = tmp_path / "map.fits", tmp_path / "jy.fits"
+    result = _map_result(error=True)
+    write_map(result, path)
+
+    convert_map(path, output, "mJy/beam", gain=_BEAM_GAIN)
+
+    with fits.open(output) as hdul:
+        assert [hdu.name for hdu in hdul][:5] == [
+            "SCI",
+            "HITS",
+            "WEIGHTS",
+            "ERROR",
+            "GAIN",
+        ]
+        np.testing.assert_allclose(hdul["ERROR"].data, 2e4 * result.error, rtol=1e-12)
+        assert hdul["ERROR"].header["BUNIT"] == "mJy beam-1"
+        assert "TEMPTYPE" not in hdul["ERROR"].header
 
 
 def test_convert_map_replaces_the_gain(tmp_path):

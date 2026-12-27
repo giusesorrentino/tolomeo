@@ -223,7 +223,8 @@ class CalibratorFit(BaseModel):
         gain, which the model already corrects.
     chi2_red : float
         Reduced chi-squared of the fit. It is meaningful for a
-        :class:`~tolomeo.mapmaking.BinnedMapResult`; the weights of a
+        :class:`~tolomeo.mapmaking.BinnedMapResult` and for a
+        :class:`~tolomeo.mapmaking.MapResult` with an ``error``; the ``weights`` of a
         :class:`~tolomeo.mapmaking.MapResult` are known up to a constant, which the errors
         of the fit take from it.
     n_pixels : int
@@ -661,7 +662,9 @@ def _cutout(
     ``center`` at its pixel ``[n // 2, n // 2]``, the origin of :func:`_model_map`.
 
     Returns ``data``, ``sigma`` (NaN where unknown), ``kx``, ``ky`` and the position of
-    ``center`` (the centre of that pixel) in arcsec from the centre of the map.
+    ``center`` (the centre of that pixel) in arcsec from the centre of the map. For a
+    :class:`~tolomeo.mapmaking.MapResult` ``sigma`` is its ``error``, if there is one;
+    else it comes from the ``weights``, or from the hits, up to a constant.
     """
     pixel = sky_map.geometry.pixel_size
     ny, nx = sky_map.image.shape
@@ -684,6 +687,8 @@ def _cutout(
             # the noise of one sample: the median of the std of the pixels, which near a
             # bright source also holds the change of the signal across the pixel
             sigma = np.nanmedian(sky_map.std[rows, cols]) / np.sqrt(hits)
+        elif sky_map.error is not None:
+            sigma = sky_map.error[rows, cols]
         elif sky_map.weights is not None:
             sigma = 1 / np.sqrt(sky_map.weights[rows, cols])
         else:
