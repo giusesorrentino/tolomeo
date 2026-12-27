@@ -1,0 +1,31 @@
+# NOTE: this template has been taken from the NumPy repository
+#       and slightly modified to meet our needs
+
+name: Post-install/importing issue
+description: Report an issue if you have trouble importing or using Tolomeo after installation.
+title: "defect: <Please write a comprehensive title after the 'defect: ' prefix>"
+labels: [defect]
+
+body:
+- type: textarea
+  attributes:
+    label: "Steps to reproduce:"
+    description: >
+      Please describe the installation method (e.g. pip, uv, building
+      from source), your OS and Tolomeo/Python version information.
+  validations:
+    required: true
+
+- type: textarea
+  attributes:
+    label: "Error message:"
+    description: >
+      Please include full error message, if any.
+    placeholder: |
+      << Full traceback starting from `Traceback: ...` >>
+    render: shell
+
+- type: textarea
+  attributes:
+    label: "Additional information:"
+    description: Please add any additional information that could help us diagnose the problem better.

@@ -1,0 +1,65 @@
+# NOTE: this template has been taken from the NumPy repository
+#       and slightly modified to meet our needs
+
+name: Bug report
+description: Report a bug. For security vulnerabilities see Report a security vulnerability in the templates.
+title: "bug: <Please write a comprehensive title after the 'bug: ' prefix>"
+labels: [bug]
+
+body:
+- type: markdown
+  attributes:
+    value: >
+      Thank you for taking the time to file a bug report. Before creating a new
+      issue, please make sure to take a few minutes to check the issue tracker
+      for existing issues about the bug.
+
+- type: textarea
+  attributes:
+    label: "Describe the issue:"
+  validations:
+    required: true
+
+- type: textarea
+  attributes:
+    label: "Code to reproduce the issue:"
+    description: >
+      A short code example that reproduces the problem. It
+      should be self-contained, i.e., can be copy-pasted into the Python
+      interpreter or run as-is via `python myproblem.py`.
+    placeholder: |
+      import tolomeo
+      << your code here >>
+    render: python
+  validations:
+    required: true
+
+- type: textarea
+  attributes:
+    label: "Error message:"
+    description: >
+      Please include full error message, if any.
+    placeholder: |
+      << Full traceback starting from `Traceback: ...` >>
+    render: shell
+
+- type: textarea
+  attributes:
+    label: "Python and Tolomeo Versions:"
+    description: >
+      Output from `import sys; from importlib.metadata import version;
+      print(version("tolomeo"), sys.version)`.
+  validations:
+    required: true
+
+- type: textarea
+  attributes:
+    label: "How does this issue affect you or how did you find it:"
+    description: |
+      Please explain how this issue concretely affects you or others.
+      Especially if it does not impact you how did you find it?
+      (If an issue has no concrete impact this is also helpful to know.)
+    placeholder: |
+      << description of how the issue affects you >>
+  validations:
+    required: false
