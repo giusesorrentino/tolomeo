@@ -10,7 +10,14 @@ class _StdoutHandler(logging.StreamHandler):
 
     ``StreamHandler(sys.stdout)`` would keep the stream of the moment of the import, and
     miss a later redirection (``contextlib.redirect_stdout``, the capture of pytest).
+
+    A message with ``extra={"progress": fraction}`` (``_lib.messages._log_progress``)
+    takes the place of the previous one on the same line, until ``fraction`` is 1. This
+    works on a terminal and in a notebook; elsewhere, for example in the log file of a
+    job, it is a line like the others.
     """
+
+    _line_open = False  # True after a progress message that has not ended its line
 
     @property
     def stream(self):
@@ -21,6 +28,23 @@ class _StdoutHandler(logging.StreamHandler):
     def stream(self, value):
         # StreamHandler.__init__ assigns the stream: ignored, it is always sys.stdout
         pass
+
+    def emit(self, record):
+        """Write a message, in place if it is a progress one."""
+        progress = getattr(record, "progress", None)
+
+        if progress is not None and (sys.stdout.isatty() or "ipykernel" in sys.modules):
+            # "\r" goes back to the start of the line, which the message writes over
+            self._line_open = progress < 1
+            end = "" if self._line_open else "\n"
+            self.stream.write("\r" + self.format(record) + end)
+            self.flush()
+            return
+
+        if self._line_open:
+            self.stream.write("\n")
+            self._line_open = False
+        super().emit(record)
 
 
 # Progress and timings go to the logger "tolomeo"; every module logs on its child,

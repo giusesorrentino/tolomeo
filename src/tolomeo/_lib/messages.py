@@ -10,6 +10,7 @@ logging HOWTO:
 * an error is an exception.
 """
 
+import logging
 import os
 import warnings
 
@@ -38,3 +39,30 @@ def _warn(message: str, category: type[Warning] = UserWarning) -> None:
         converge).
     """
     warnings.warn(message, category, skip_file_prefixes=(_PACKAGE_DIR,))
+
+
+def _log_progress(logger: logging.Logger, name: str, done: int, total: int) -> None:
+    """
+    Log how far a loop is, always on the same line of the terminal.
+
+    The text is ``"{name} 3 of 30... [7%]"``: the step at work and the fraction of the
+    steps already done. Call it before every step, with ``done`` from 0, and once after
+    the last one, with ``done`` equal to ``total``, which ends the line. The line is
+    rewritten by the handler of the package (see ``tolomeo/__init__.py``).
+
+    Parameters
+    ----------
+    logger : :class:`~logging.Logger`
+        Logger of the module of the loop.
+    name : str
+        What a step is, for example ``"Simulation"``.
+    done : int
+        Steps already done.
+    total : int
+        Number of steps.
+    """
+    step = min(done + 1, total)
+    logger.info(
+        f"{name} {step} of {total}... [{100 * done / total:.0f}%]",
+        extra={"progress": done / total},
+    )

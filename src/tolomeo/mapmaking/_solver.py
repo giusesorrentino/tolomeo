@@ -69,6 +69,7 @@ def _conjugate_gradient(
     residual_norm: ResidualNorm,
     tol: float,
     maxiter: int,
+    log_level: int = logging.INFO,
 ) -> tuple[int, float]:
     """
     Solve ``A x = b``. ``x`` is the starting point and is updated **in place**.
@@ -77,6 +78,9 @@ def _conjugate_gradient(
     when the relative residual (norm chosen with ``residual_norm``) is ``<= tol``, or
     after ``maxiter`` iterations. The norms are those of ``_minimal_residual``;
     ``"m_inverse"`` is ``sqrt(g . h)``, which the loop computes anyway for ``beta``.
+
+    ``log_level`` is the level of its messages: ``logging.DEBUG`` hides them by default,
+    for the callers that solve many systems.
 
     Return ``(iterations, residual)``: the number of completed iterations and the
     relative residual reached. It is ``0`` iterations if ``b`` is zero or if the
@@ -90,7 +94,9 @@ def _conjugate_gradient(
 
     def log_total_time() -> None:
         """Log the time since the start of the CG, as the Rust backend does."""
-        logger.info(f"Total time was {time.perf_counter() - start_time:.5e} seconds.")
+        logger.log(
+            log_level, f"Total time was {time.perf_counter() - start_time:.5e} seconds."
+        )
 
     # g = A x - b is the residual; h = M^-1 g is the preconditioned residual
     g = operator.project(x) - b
@@ -120,8 +126,9 @@ def _conjugate_gradient(
 
     # b = 0 means x = 0 is the solution, and the relative residual would divide by zero
     if ref_norm == 0.0:
-        logger.info(
-            "Conjugate Gradient: RHS vector `b` is zero. Solved in 0 iterations."
+        logger.log(
+            log_level,
+            "Conjugate Gradient: RHS vector `b` is zero. Solved in 0 iterations.",
         )
         log_total_time()
         return 0, 0.0
@@ -132,13 +139,16 @@ def _conjugate_gradient(
     n_iter, res = 0, float(this_norm / ref_norm)
 
     # step 0: the residual of the starting point, written like the steps of the loop
-    logger.info(f"[CG {0:3.0f}%] step {0:4d}/{maxiter} ▸ residual = {res:.3e}")
+    logger.log(
+        log_level, f"[CG {0:3.0f}%] step {0:4d}/{maxiter} ▸ residual = {res:.3e}"
+    )
 
     # the starting point may already be good enough
     if res <= tol:
-        logger.info(
+        logger.log(
+            log_level,
             f"Conjugate Gradient: Initial guess satisfies tolerance "
-            f"({res:.3e} <= {tol:.3e})."
+            f"({res:.3e} <= {tol:.3e}).",
         )
         log_total_time()
         return 0, res
@@ -156,9 +166,10 @@ def _conjugate_gradient(
         # NOTE: after this `break` the code below prints the "Reached max iterations"
         # message, which is not exactly what happened; kept as in the Rust backend
         if d2 == 0.0:
-            logger.info(
+            logger.log(
+                log_level,
                 f"Conjugate Gradient: Zero curvature encountered at iteration {it}. "
-                "Stopping."
+                "Stopping.",
             )
             break
 
@@ -188,18 +199,22 @@ def _conjugate_gradient(
 
         # one line per iteration, with the same text as the Rust backend so that the
         # two logs can be compared
-        logger.info(
+        logger.log(
+            log_level,
             f"[CG {100 * it / maxiter:3.0f}%] step {it:4d}/{maxiter} "
-            f"▸ residual = {res:.3e}"
+            f"▸ residual = {res:.3e}",
         )
 
         if res <= tol:
-            logger.info(
+            logger.log(
+                log_level,
                 f"Conjugate Gradient: Converged in {n_iter} iterations "
-                f"(res = {res:.3e} <= {tol:.3e})."
+                f"(res = {res:.3e} <= {tol:.3e}).",
             )
             condition = _condition_number(taus, betas)
-            logger.info(f"Condition number of M^-1 A: at least {condition:.3e}")
+            logger.log(
+                log_level, f"Condition number of M^-1 A: at least {condition:.3e}"
+            )
             log_total_time()
             return n_iter, float(res)
 
@@ -211,12 +226,13 @@ def _conjugate_gradient(
 
         d = beta * d - h
 
-    logger.info(
+    logger.log(
+        log_level,
         f"Conjugate Gradient: Reached max iterations ({maxiter}) without full "
-        f"convergence. Final residual: {res:.3e}"
+        f"convergence. Final residual: {res:.3e}",
     )
     condition = _condition_number(taus, betas)
-    logger.info(f"Condition number of M^-1 A: at least {condition:.3e}")
+    logger.log(log_level, f"Condition number of M^-1 A: at least {condition:.3e}")
     log_total_time()
     return n_iter, float(res)
 

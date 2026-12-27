@@ -7,6 +7,7 @@ import sys
 import pytest
 
 import tolomeo
+from tolomeo._lib.messages import _log_progress
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +63,55 @@ def test_debug_messages_hidden_by_default(capsys):
 
     out, _ = capsys.readouterr()
     assert out == ""
+
+
+class _Terminal(io.StringIO):
+    """A stream that says it is a terminal."""
+
+    def isatty(self):
+        return True
+
+
+def _log_two_steps():
+    logger = logging.getLogger("tolomeo.mapmaking")
+    for done in range(3):
+        _log_progress(logger, "Simulation", done, 2)
+    logger.info("done")
+
+
+def test_progress_rewrites_its_line_on_a_terminal():
+    with contextlib.redirect_stdout(_Terminal()) as stream:
+        _log_two_steps()
+
+    assert stream.getvalue() == (
+        "\rSimulation 1 of 2... [0%]"
+        "\rSimulation 2 of 2... [50%]"
+        "\rSimulation 2 of 2... [100%]\n"
+        "done\n"
+    )
+
+
+def test_progress_is_a_line_per_step_in_a_file():
+    with contextlib.redirect_stdout(io.StringIO()) as stream:
+        _log_two_steps()
+
+    assert "\r" not in stream.getvalue()
+    assert stream.getvalue().splitlines() == [
+        "Simulation 1 of 2... [0%]",
+        "Simulation 2 of 2... [50%]",
+        "Simulation 2 of 2... [100%]",
+        "done",
+    ]
+
+
+def test_message_in_the_middle_of_a_progress_starts_a_new_line():
+    logger = logging.getLogger("tolomeo.mapmaking")
+
+    with contextlib.redirect_stdout(_Terminal()) as stream:
+        _log_progress(logger, "Simulation", 0, 2)
+        logger.info("hello")
+
+    assert stream.getvalue() == "\rSimulation 1 of 2... [0%]\nhello\n"
 
 
 # -----------------------------------------------------------------------------
