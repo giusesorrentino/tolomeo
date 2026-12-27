@@ -851,6 +851,35 @@ def test_antenna_gain_uses_the_error_of_the_map():
     assert result.fit.chi2_red == pytest.approx(1.0, abs=0.1)
 
 
+@pytest.mark.parametrize(
+    "factor, expected", [(2.0, 2.0), (0.5, 1.0)], ids=["too_large", "too_small"]
+)
+def test_antenna_gain_error_of_the_map_is_never_made_smaller(factor, expected):
+    # The error of the map is ``factor`` times the real noise. Too large (reduced chi2
+    # 0.25) it stays as it is, and the error of the gain is twice the one of the weights,
+    # which take the level of the noise from the fit; too small (4) it is scaled to it.
+    noise = 0.005
+    image = synthetic_map(model_params(0.6), 0.0, noise=noise)
+    from_weights = MapResult(
+        image=image,
+        hits=np.full(image.shape, 100, dtype=np.int64),
+        n_iter=1,
+        residual=0.0,
+        geometry=square_geometry(64, 2.0),
+        solver="cg",
+        weights=np.ones(image.shape),
+        unit="K",
+    )
+    error = np.full(image.shape, factor * noise)
+    from_error = from_weights.model_copy(update={"error": error})
+
+    reference = antenna_gain(from_weights, 20.0)
+    result = antenna_gain(from_error, 20.0)
+
+    assert result.value == pytest.approx(reference.value, rel=1e-4)
+    assert result.stat_error / reference.stat_error == pytest.approx(expected, rel=0.05)
+
+
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
     image = synthetic_map(model_params(1.0), 0.0)
     sky_map = MapResult(

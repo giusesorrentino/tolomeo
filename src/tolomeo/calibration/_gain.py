@@ -226,7 +226,8 @@ class CalibratorFit(BaseModel):
         :class:`~tolomeo.mapmaking.BinnedMapResult` and for a
         :class:`~tolomeo.mapmaking.MapResult` with an ``error``; the ``weights`` of a
         :class:`~tolomeo.mapmaking.MapResult` are known up to a constant, which the errors
-        of the fit take from it.
+        of the fit take from it. With an ``error`` they are only made larger, when it is
+        above 1.
     n_pixels : int
         Number of pixels in the fit.
     """
@@ -884,7 +885,12 @@ def antenna_gain(
     # when the noise is known up to a constant. pinv: for a round beam the angle is
     # not determined
     chi2_red = float(np.sum(fit.fun**2) / (n_pixels - len(fit.x)))
-    covariance = np.linalg.pinv(fit.jac.T @ fit.jac) * chi2_red
+    scale = chi2_red
+    if getattr(sky_map, "error", None) is not None:
+        # the noise is known, not only up to a constant: a chi2 below 1 is no reason for
+        # smaller errors (the rule of the scale factor of the Particle Data Group)
+        scale = max(1.0, chi2_red)
+    covariance = np.linalg.pinv(fit.jac.T @ fit.jac) * scale
     errors = np.sqrt(np.diag(covariance))
 
     for value in (fwhm_x, fwhm_y):
