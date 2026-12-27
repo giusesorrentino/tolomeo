@@ -208,6 +208,28 @@ def test_map_round_trip_with_the_error(tmp_path):
         assert hdul["ERROR"].header["NFAILED"] == 2
 
 
+def test_map_round_trip_of_a_binned_map(tmp_path):
+    # Its error does not come from simulations: the header must not say it does.
+    path = tmp_path / "map.fits"
+    result = _map_result(weights=False, error=True).model_copy(
+        update={
+            "solver": "binned",
+            "n_iter": 0,
+            "residual": 0.0,
+            "converged": True,
+            "error_sims": None,
+            "error_failed": None,
+        }
+    )
+
+    write_map(result, path)
+
+    _assert_same_map(read_map(path), result)
+    header = fits.getheader(path, "ERROR")
+    assert "NSIMS" not in header
+    assert "simulations" not in str(header["COMMENT"])
+
+
 def test_map_round_trip_converted_unit(tmp_path):
     # Check that the unit given by MapResult.to is written as BUNIT and read back.
     result = _map_result().to("mJy/beam", gain=0.5)

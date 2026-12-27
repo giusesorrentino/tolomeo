@@ -9,7 +9,7 @@ from matplotlib.patches import Ellipse
 from tests.common import DEC0, RA0
 from tolomeo.calibration import Beam
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import BinnedMapResult, MapResult
+from tolomeo.mapmaking import MapResult
 from tolomeo.plotting import plot_map
 
 rng = np.random.default_rng(31)
@@ -59,19 +59,6 @@ def test_plot_map_returns_figure():
     plt.close(fig)
 
 
-def test_plot_map_binned_result():
-    result = _map_result()
-    binned = BinnedMapResult(
-        image=result.image, hits=result.hits, std=np.ones((NY, NX)), geometry=GEOMETRY
-    )
-
-    fig = plot_map(binned)
-
-    assert isinstance(fig, Figure)
-
-    plt.close(fig)
-
-
 @pytest.mark.parametrize(
     ("unit", "label"),
     [
@@ -109,20 +96,6 @@ def test_plot_map_label_from_temperature_type(temperature_type, label):
     fig = plot_map(_map_result(unit="mK", temperature_type=temperature_type))
 
     assert fig.axes[1].get_ylabel() == label
-
-    plt.close(fig)
-
-
-def test_plot_map_binned_result_label():
-    # A BinnedMapResult has no unit.
-    result = _map_result()
-    binned = BinnedMapResult(
-        image=result.image, hits=result.hits, std=np.ones((NY, NX)), geometry=GEOMETRY
-    )
-
-    fig = plot_map(binned)
-
-    assert fig.axes[1].get_ylabel() == "Signal [arbitrary units]"
 
     plt.close(fig)
 

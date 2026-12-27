@@ -23,7 +23,7 @@ from ..instrument._bandpass import _as_frequency
 
 # map imports calibration (the gain): here the maps are only annotations
 if TYPE_CHECKING:
-    from ..mapmaking import BinnedMapResult, MapResult
+    from ..mapmaking import MapResult
 
 # limits of the fitted FWHM, relative to the expected one
 _FWHM_RANGE = (0.4, 2.5)
@@ -222,12 +222,9 @@ class CalibratorFit(BaseModel):
         pixels; with a halo it comes from the fitted model. It does not enter the
         gain, which the model already corrects.
     chi2_red : float
-        Reduced chi-squared of the fit. It is meaningful for a
-        :class:`~tolomeo.mapmaking.BinnedMapResult` and for a
-        :class:`~tolomeo.mapmaking.MapResult` with an ``error``; the ``weights`` of a
-        :class:`~tolomeo.mapmaking.MapResult` are known up to a constant, which the errors
-        of the fit take from it. With an ``error`` they are only made larger, when it is
-        above 1.
+        Reduced chi-squared of the fit. It is meaningful for a map with an ``error``: the
+        ``weights`` are known up to a constant, which the errors of the fit take from it.
+        With an ``error`` they are only made larger, when it is above 1.
     n_pixels : int
         Number of pixels in the fit.
     """
@@ -593,7 +590,7 @@ def _model_map(
     return np.fft.fftshift(np.fft.ifft2(spectrum).real) / pixel**2 + offset
 
 
-def _find_peak(sky_map: MapResult | BinnedMapResult, fwhm: float) -> tuple[int, int]:
+def _find_peak(sky_map: MapResult, fwhm: float) -> tuple[int, int]:
     r"""
     Pixel of the source: the maximum of the map smoothed with the beam.
 
@@ -613,7 +610,7 @@ def _find_peak(sky_map: MapResult | BinnedMapResult, fwhm: float) -> tuple[int, 
 
     Parameters
     ----------
-    sky_map : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
+    sky_map : :class:`~tolomeo.mapmaking.MapResult`
         Map of the source.
     fwhm : float
         FWHM of the Gaussian, the expected one of the beam, in arcsec.
@@ -653,7 +650,7 @@ def _find_peak(sky_map: MapResult | BinnedMapResult, fwhm: float) -> tuple[int, 
 
 
 def _cutout(
-    sky_map: MapResult | BinnedMapResult, radius: float, center: tuple[int, int]
+    sky_map: MapResult, radius: float, center: tuple[int, int]
 ) -> tuple[NDArray, NDArray, NDArray, NDArray, tuple[float, float]]:
     """
     Square of the map around ``center``, with the noise and the frequencies of it.
@@ -681,13 +678,11 @@ def _cutout(
     data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
     hits = sky_map.hits[rows, cols].astype(np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
-        # imported here, not at the top: see the imports of this module
-        from ..mapmaking import BinnedMapResult
-
-        if isinstance(sky_map, BinnedMapResult):
+        if sky_map.solver == "binned" and sky_map.error is not None:
             # the noise of one sample: the median of the std of the pixels, which near a
             # bright source also holds the change of the signal across the pixel
-            sigma = np.nanmedian(sky_map.std[rows, cols]) / np.sqrt(hits)
+            std = sky_map.error[rows, cols] * np.sqrt(hits)
+            sigma = np.nanmedian(std) / np.sqrt(hits)
         elif sky_map.error is not None:
             sigma = sky_map.error[rows, cols]
         elif sky_map.weights is not None:
@@ -706,7 +701,7 @@ def _cutout(
 
 
 def antenna_gain(
-    sky_map: MapResult | BinnedMapResult,
+    sky_map: MapResult,
     flux: float,
     flux_error: float | None = None,
     diameter: float | str | u.Quantity = 0.0,
@@ -756,9 +751,8 @@ def antenna_gain(
 
     Parameters
     ----------
-    sky_map : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
-        Map of the source, in a temperature; a :class:`~tolomeo.mapmaking.BinnedMapResult`
-        has no unit and is taken to be in K.
+    sky_map : :class:`~tolomeo.mapmaking.MapResult`
+        Map of the source, in a temperature; without a unit it is taken to be in K.
     flux : float
         Flux density of the source, in Jy: :func:`planet_flux` for a planet, a
         measure of the same days for a variable source like 3C84.
@@ -805,7 +799,7 @@ def antenna_gain(
         0, if a fitted FWHM of the core is at its limit, or if the fit finds a halo (its
         height above three times its error) with its FWHM at a limit.
     """
-    unit = getattr(sky_map, "unit", None)
+    unit = sky_map.unit
     if unit is not None and not _is_temperature(unit):
         raise ValueError(
             f"The map is in {unit!r}, not a temperature: convert the TOD with antenna_temperature first."
@@ -886,7 +880,7 @@ def antenna_gain(
     # not determined
     chi2_red = float(np.sum(fit.fun**2) / (n_pixels - len(fit.x)))
     scale = chi2_red
-    if getattr(sky_map, "error", None) is not None:
+    if sky_map.error is not None:
         # the noise is known, not only up to a constant: a chi2 below 1 is no reason for
         # smaller errors (the rule of the scale factor of the Particle Data Group)
         scale = max(1.0, chi2_red)
@@ -938,7 +932,7 @@ def antenna_gain(
         halo_fwhm=float(rho * np.sqrt(fwhm_x * fwhm_y)),
     )
     source = Calibrator(
-        name=getattr(sky_map, "source_name", None),
+        name=sky_map.source_name,
         flux=float(flux),
         flux_error=None if flux_error is None else float(flux_error),
         diameter=float(diameter),
@@ -961,8 +955,8 @@ def antenna_gain(
         stat_error=float(errors[0] * to_kelvin / flux),
         model_error=model_error,
         frequency=frequency,
-        mjd=getattr(sky_map, "mjd", None),
-        mean_elevation=getattr(sky_map, "mean_elevation", None),
+        mjd=sky_map.mjd,
+        mean_elevation=sky_map.mean_elevation,
         beam=beam,
         source=source,
         fit=quality,

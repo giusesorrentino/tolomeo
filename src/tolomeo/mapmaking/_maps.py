@@ -13,7 +13,7 @@ from ._error import _error_map
 from ._noise import InverseNoise
 from ._operators import _normal_equations
 from ._pointing import _pointing_matrix
-from ._results import BinnedMapResult, MapResult
+from ._results import MapResult
 from ._solver import _conjugate_gradient, _minimal_residual
 
 __all__ = ["binned_map", "gls_map"]
@@ -21,9 +21,9 @@ __all__ = ["binned_map", "gls_map"]
 logger = logging.getLogger(__name__)
 
 
-def binned_map(scan: Scan, geometry: MapGeometry) -> BinnedMapResult:
+def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
     """
-    Mean and standard deviation of the samples in every pixel, for quick checks.
+    Mean of the samples in every pixel, with its error, for quick checks.
 
     A sample is used if it falls inside the map, is not flagged in ``scan.tod.flags``
     and is finite. No noise weighting: every used sample counts the same.
@@ -37,9 +37,12 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> BinnedMapResult:
 
     Returns
     -------
-    :class:`~tolomeo.mapmaking.BinnedMapResult`
-        ``image`` (mean, NaN where ``hits == 0``), ``hits`` and ``std`` (sample standard
-        deviation, NaN where ``hits <= 1``), all ``(ny, nx)``.
+    :class:`~tolomeo.mapmaking.MapResult`
+        ``image`` (mean, NaN where ``hits == 0``), ``hits`` and ``error`` (sample standard
+        deviation over ``sqrt(hits)``, NaN where ``hits <= 1``), all ``(ny, nx)``. The
+        error is right only for white noise, and near a bright source it is too large: the
+        samples of a pixel differ also because the signal changes across it. ``solver``
+        is ``"binned"``, without ``weights``; the unit and the rest come from ``scan``.
     """
     # (n_samples, n_det) signal, one column per detector
     tod = scan.tod.signal
@@ -72,13 +75,36 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> BinnedMapResult:
     ) / (hits[observed_std] - 1)
     # rounding can make a tiny variance slightly negative: clip it before the square root
     std = np.sqrt(np.maximum(var, 0.0))
+    # error of the mean; hits is 0 only where std is NaN
+    error = std / np.sqrt(np.maximum(hits, 1))
 
     # flat maps back to 2-D images, (ny, nx)
     mean = mean.reshape((geometry.ny, geometry.nx))
     hits = hits.reshape((geometry.ny, geometry.nx))
-    std = std.reshape((geometry.ny, geometry.nx))
+    error = error.reshape((geometry.ny, geometry.nx))
 
-    return BinnedMapResult(image=mean, hits=hits, std=std, geometry=geometry)
+    # mean elevation of the samples in the map, None if there are none
+    seen = used.any(axis=1)
+    mean_el = None
+    if seen.any():
+        mean_el = float(np.nanmean(np.rad2deg(scan.pointing.el[seen])))
+
+    return MapResult(
+        image=mean,
+        hits=hits,
+        n_iter=0,
+        residual=0.0,
+        geometry=geometry,
+        solver="binned",
+        error=error,
+        unit=scan.tod.unit,
+        temperature_type=scan.tod.temperature_type,
+        frequency=scan.tod.frequency,
+        source_name=scan.pointing.source_name,
+        mjd=float(np.nanmin(scan.tod.time)),
+        mean_elevation=mean_el,
+        gain=scan.tod.gain,
+    )
 
 
 def gls_map(

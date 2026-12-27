@@ -880,6 +880,19 @@ def test_antenna_gain_error_of_the_map_is_never_made_smaller(factor, expected):
     assert result.stat_error / reference.stat_error == pytest.approx(expected, rel=0.05)
 
 
+def test_antenna_gain_of_a_binned_map_takes_the_median_noise():
+    # Near a bright source the error of a binned map also holds the signal: a few pixels
+    # with a larger one do not change the fit.
+    sky_map = binned_map(synthetic_map(model_params(0.6), 0.0), 2.0, 0.005)
+    error = sky_map.error.copy()
+    error[30:35, 30:35] *= 20
+
+    expected = antenna_gain(sky_map, 20.0)
+    result = antenna_gain(sky_map.model_copy(update={"error": error}), 20.0)
+
+    assert result == expected
+
+
 def test_antenna_gain_of_a_map_not_in_temperature_raises():
     image = synthetic_map(model_params(1.0), 0.0)
     sky_map = MapResult(

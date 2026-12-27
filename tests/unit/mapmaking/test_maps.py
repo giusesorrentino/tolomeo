@@ -70,7 +70,7 @@ def _expected_binned(scan, geometry=GEOMETRY):
 # -----------------------------------------------------------------------------
 
 
-def test_binned_map_mean_std_hits():
+def test_binned_map_mean_error_hits():
     scan = make_scan()
 
     result = binned_map(scan, GEOMETRY)
@@ -78,8 +78,35 @@ def test_binned_map_mean_std_hits():
     hits, mean, std = _expected_binned(scan)
     np.testing.assert_array_equal(result.hits, hits)
     np.testing.assert_allclose(result.image, mean, rtol=1e-12, equal_nan=True)
-    np.testing.assert_allclose(result.std, std, rtol=1e-9, equal_nan=True)
+    error = std / np.sqrt(np.maximum(hits, 1))
+    np.testing.assert_allclose(result.error, error, rtol=1e-9, equal_nan=True)
     assert result.geometry == GEOMETRY
+
+
+def test_binned_map_describes_the_observation():
+    # The unit, the source and the time are those that gls_map would give.
+    scan = make_scan()
+
+    binned = binned_map(scan, GEOMETRY)
+    gls = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
+
+    assert (binned.solver, binned.n_iter, binned.residual) == ("binned", 0, 0.0)
+    assert binned.weights is None
+    for name in ("unit", "temperature_type", "frequency", "source_name", "mjd", "gain"):
+        assert getattr(binned, name) == getattr(gls, name)
+    assert binned.mean_elevation == pytest.approx(gls.mean_elevation)
+
+
+def test_binned_map_without_samples_is_empty():
+    scan = make_scan()
+    scan.tod.flags[:] = False
+
+    result = binned_map(scan, GEOMETRY)
+
+    assert np.all(result.hits == 0)
+    assert np.isnan(result.image).all()
+    assert np.isnan(result.error).all()
+    assert result.mean_elevation is None
 
 
 def test_binned_map_skips_flagged_and_nan_samples():
@@ -103,7 +130,7 @@ def test_binned_map_constant_sky():
 
     observed = result.hits > 0
     np.testing.assert_allclose(result.image[observed], 5.0)
-    np.testing.assert_allclose(result.std[result.hits > 1], 0.0, atol=1e-12)
+    np.testing.assert_allclose(result.error[result.hits > 1], 0.0, atol=1e-12)
     assert np.isnan(result.image[~observed]).all()
 
 

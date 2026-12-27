@@ -80,7 +80,8 @@ def write_map(
       is given.
     * ``"MAPMAKING"``: only a header, with ``NITER``, ``RESID``, ``CONVERGD`` and
       ``SOLVER`` (iterations, final relative residual, whether the solver reached
-      the tolerance, and the solver: ``"cg"`` or ``"minres"``), then the keywords
+      the tolerance, and the solver: ``"cg"``, ``"minres"`` or, for a binned
+      map, ``"binned"``), then the keywords
       of ``mapmaking``.
     * ``"CONFIG"``: a table with one column, ``LINE``, that holds the lines of
       ``config``; only if it is given.
@@ -215,14 +216,16 @@ def write_map(
         error_hdr = base.copy()
         # in the unit of the map
         error_hdr.update(_image_keywords(result))
+        comment = "Error of the pixel (1 sigma)"
         if result.error_sims is not None:
+            comment += " from noise simulations"
             error_hdr["NSIMS"] = (result.error_sims, "Noise simulations")
         if result.error_failed is not None:
             error_hdr["NFAILED"] = (
                 result.error_failed,
                 "Simulations that did not converge",
             )
-        error_hdr["COMMENT"] = "Error of the pixel (1 sigma) from noise simulations."
+        error_hdr["COMMENT"] = f"{comment}."
         hdus.append(fits.ImageHDU(result.error, header=error_hdr, name="ERROR"))
 
     # the records that are not images, each in an extension with only a header
@@ -234,7 +237,7 @@ def write_map(
         "NITER": (result.n_iter, "Iterations of the solver"),
         "RESID": (result.residual, "Final relative residual"),
         "CONVERGD": (result.converged, "The solver reached the tolerance"),
-        "SOLVER": (result.solver, "Solver of the map: cg or minres"),
+        "SOLVER": (result.solver, "Solver of the map: cg, minres or binned"),
     }
     hdus.append(_header_only_hdu("MAPMAKING", solver | (mapmaking or {})))
 

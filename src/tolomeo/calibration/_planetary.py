@@ -21,7 +21,7 @@ from ._gain import AntennaGain, Calibrator, antenna_gain
 
 # map imports calibration (the gain): here the maps are only annotations
 if TYPE_CHECKING:
-    from ..mapmaking import BinnedMapResult, MapResult
+    from ..mapmaking import MapResult
 
 __all__ = [
     "brightness_temperature",
@@ -425,7 +425,7 @@ def planet_flux(
 
 
 def planet_gain(
-    sky_map: MapResult | BinnedMapResult,
+    sky_map: MapResult,
     body: SolarSystemBody,
     mjd: float,
     *,
@@ -458,7 +458,7 @@ def planet_gain(
 
     Parameters
     ----------
-    sky_map : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
+    sky_map : :class:`~tolomeo.mapmaking.MapResult`
         Map of the planet, calibrated in temperature, where the planet is the
         brightest source: made from :meth:`~tolomeo.scan.Scan.make_comoving`, best in
         the ``"azel"`` frame.

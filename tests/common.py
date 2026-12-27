@@ -9,7 +9,7 @@ from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.io import write_map
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import BinnedMapResult, MapResult
+from tolomeo.mapmaking import MapResult
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.scan import Scan, TimeOrderedData
 
@@ -368,9 +368,14 @@ def square_geometry(n, pixel):
 def binned_map(image, pixel, noise):
     """A binned map of ``image``, 100 samples of rms ``10 * noise`` in every pixel."""
     hits = np.full(image.shape, 100, dtype=np.int64)
-    std = np.full(image.shape, 10 * noise)
-    return BinnedMapResult(
-        image=image, hits=hits, std=std, geometry=square_geometry(image.shape[0], pixel)
+    return MapResult(
+        image=image,
+        hits=hits,
+        n_iter=0,
+        residual=0.0,
+        geometry=square_geometry(image.shape[0], pixel),
+        solver="binned",
+        error=np.full(image.shape, noise),
     )
 
 

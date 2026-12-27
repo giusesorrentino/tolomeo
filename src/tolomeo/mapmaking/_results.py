@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import astropy.units as u
 import numpy as np
@@ -13,12 +13,13 @@ from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 from ..map import MapGeometry
 
-__all__ = ["BinnedMapResult", "MapResult"]
+__all__ = ["MapResult"]
 
 
 class MapResult(BaseModel):
     r"""
-    Output of :func:`tolomeo.mapmaking.gls_map`.
+    A map: the output of :func:`~tolomeo.mapmaking.gls_map` and of
+    :func:`~tolomeo.mapmaking.binned_map`.
 
     Attributes
     ----------
@@ -29,14 +30,15 @@ class MapResult(BaseModel):
     hits : :class:`~numpy.ndarray` of int64
         Number of valid samples that fell in every pixel. Shape ``(ny, nx)``.
     n_iter : int
-        Iterations done by the solver.
+        Iterations done by the solver; 0 for a binned map.
     residual : float
         Final relative residual of the solver, in the norm ``residual_norm`` of
         :func:`~tolomeo.mapmaking.gls_map`.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Geometry the map was made with: the FITS writer needs it for the WCS.
     solver : :class:`~tolomeo._typing.Solver`
-        Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``.
+        Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``;
+        ``"binned"`` for a binned map, which needs no solver.
     weights : :class:`~numpy.ndarray` of float64, optional
         Noise weight of every pixel, :math:`A_{pp} = \sum_j \ell_j N_{pj}`: the sum,
         over the samples used in the pixel, of the zero-lag weight :math:`\ell_j` of
@@ -52,8 +54,10 @@ class MapResult(BaseModel):
         simulations of :func:`~tolomeo.mapmaking.gls_map` (``error_sims``): an estimate
         of :math:`\sqrt{(A^{-1})_{pp}}`, with the correlations of the noise in time.
         :func:`~tolomeo.calibration.antenna_gain` uses it, when there is one, in place
-        of ``weights``. NaN where ``hits == 0``. Defaults to ``None``: not computed.
-        Shape ``(ny, nx)``.
+        of ``weights``. NaN where ``hits == 0``. For a binned map it is the standard
+        deviation of the samples over ``sqrt(hits)``, right only for white noise, and it
+        is NaN also where ``hits == 1``. Defaults to ``None``: not computed. Shape
+        ``(ny, nx)``.
     error_sims : int, optional
         Number of simulations ``error`` comes from: its relative error is
         ``1 / sqrt(2 * error_sims)``. Defaults to ``None``: no ``error``.
@@ -109,7 +113,7 @@ class MapResult(BaseModel):
     n_iter: int
     residual: float
     geometry: MapGeometry
-    solver: Solver
+    solver: Solver | Literal["binned"]
     weights: NDArray[np.float64] | None = None
     error: NDArray[np.float64] | None = None
     error_sims: int | None = None
@@ -275,44 +279,3 @@ class MapResult(BaseModel):
                 "temperature_type": target_type,
             }
         )
-
-
-class BinnedMapResult(BaseModel):
-    """
-    Output of :func:`tolomeo.mapmaking.binned_map`.
-
-    Attributes
-    ----------
-    image : :class:`~numpy.ndarray` of float64
-        Mean of the samples in every pixel, in the units of the TOD; NaN where
-        ``hits == 0``. Pixel ``(iy, ix)`` is ``image[iy, ix]``. Shape ``(ny, nx)``.
-    hits : :class:`~numpy.ndarray` of int64
-        Number of samples used in every pixel. Shape ``(ny, nx)``.
-    std : :class:`~numpy.ndarray` of float64
-        Sample standard deviation in every pixel; NaN where ``hits <= 1``.
-        Shape ``(ny, nx)``.
-    geometry : :class:`~tolomeo.map.MapGeometry`
-        Geometry the map was made with: the FITS writer needs it for the WCS.
-
-    Unlike :class:`~tolomeo.mapmaking.MapResult`, the shapes are not checked.
-    """
-
-    # numpy arrays are not pydantic types: they are only checked with isinstance
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
-
-    image: NDArray[
-        np.float64
-    ]  # mean of the samples in every pixel, NaN where hits == 0
-    hits: NDArray[np.int64]
-    std: NDArray[np.float64]  # sample std in every pixel, NaN where hits <= 1
-    geometry: MapGeometry
-
-    # def __post_init__(self) -> None:
-    #     # image and hits must be 2D maps with the shape of the geometry
-    #     shape = (self.geometry.ny, self.geometry.nx)
-    #     for name in ("image", "hits"):
-    #         array = getattr(self, name)
-    #         if array.shape != shape:
-    #             raise ValueError(
-    #                 f"`{name}` must have shape (ny, nx) = {shape}, got {array.shape}."
-    #             )

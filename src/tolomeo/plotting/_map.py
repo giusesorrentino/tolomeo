@@ -14,7 +14,7 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from .._typing import PlotCoords, TemperatureType
 from ..calibration._gain import Beam
-from ..mapmaking import BinnedMapResult, MapResult
+from ..mapmaking import MapResult
 
 __all__ = ["plot_map"]
 
@@ -103,7 +103,7 @@ def _colorbar_label(
 
 
 def plot_map(
-    result: MapResult | BinnedMapResult,
+    result: MapResult,
     field: Literal["image", "error", "weights", "hits", "snr"] = "image",
     percentiles: tuple[float, float] | None = None,
     min_hits_frac: float = 0.1,
@@ -130,7 +130,7 @@ def plot_map(
 
     Parameters
     ----------
-    result : :class:`~tolomeo.mapmaking.MapResult` or :class:`~tolomeo.mapmaking.BinnedMapResult`
+    result : :class:`~tolomeo.mapmaking.MapResult`
         The map to plot.
     field : {"image", "error", "weights", "hits", "snr"}, optional
         What to plot: one of the maps of ``result``, or ``"snr"``, the ``image`` (after
@@ -164,8 +164,7 @@ def plot_map(
         Temperature", "Brightness Temperature", or "Temperature" in ``K_CMB``),
         "Phase" for an angle, "Surface brightness" for ``Jy/beam``, ``Jy/sr`` and
         ``Jy/pixel`` and "Signal" for any other unit, followed by the unit; "Signal
-        [arbitrary units]" without a unit, always for a
-        :class:`~tolomeo.mapmaking.BinnedMapResult`. For the other fields: "Error" with
+        [arbitrary units]" without a unit. For the other fields: "Error" with
         the same unit, "Weight" with one over its square (only proportional to it), "Hits"
         and "SNR".
     offset : "median", float or None, optional
@@ -234,11 +233,7 @@ def plot_map(
         )
 
     if label is None:
-        # a BinnedMapResult has no unit, nor a temperature scale
-        if isinstance(result, MapResult):
-            label = _colorbar_label(result.unit, result.temperature_type)
-        else:
-            label = _colorbar_label(None)
+        label = _colorbar_label(result.unit, result.temperature_type)
         # the unit of the image, as "[$...$]" or as "[text]" when it is not known
         unit = label.partition("[")[2].removesuffix("]")
         if field == "error":
@@ -250,9 +245,9 @@ def plot_map(
         elif field != "image":
             label = _FIELD_LABELS[field]
 
-    # None if it was not computed; a BinnedMapResult does not have all the fields
+    # None if it was not computed
     needed = "error" if field == "snr" else field
-    if getattr(result, needed, None) is None:
+    if getattr(result, needed) is None:
         raise ValueError(f"The map has no `{needed}`: `field` cannot be {field!r}.")
     data = result.image if field == "snr" else getattr(result, field)
 

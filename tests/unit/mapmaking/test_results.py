@@ -6,7 +6,7 @@ from tests.common import DEC0, RA0, round_beam
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import BinnedMapResult, MapResult
+from tolomeo.mapmaking import MapResult
 
 GEOMETRY = MapGeometry(nx=4, ny=3, pixel_size=10.0, center=(RA0, DEC0))
 SHAPE = (3, 4)  # (ny, nx)
@@ -286,23 +286,6 @@ def test_map_result_to_the_effective_gain_of_a_smoothed_map():
 
     np.testing.assert_allclose(converted.image, 2.0, rtol=1e-12)
     assert converted.gain == effective
-
-
-# -----------------------------------------------------------------------------
-# BinnedMapResult
-# -----------------------------------------------------------------------------
-
-
-def test_binned_map_result_is_frozen():
-    result = BinnedMapResult(
-        image=np.zeros(SHAPE),
-        hits=np.zeros(SHAPE, dtype=np.int64),
-        std=np.zeros(SHAPE),
-        geometry=GEOMETRY,
-    )
-
-    with pytest.raises(ValidationError):
-        result.image = np.ones(SHAPE)
 
 
 def test_map_result_to_keeps_the_mjd():
