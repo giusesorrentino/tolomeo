@@ -424,6 +424,54 @@ def planet_flux(
     return float(flux), diameter * _ARCSEC_PER_RAD, float(t_b)
 
 
+def _add_planet(
+    gain: AntennaGain,
+    body: SolarSystemBody,
+    mjd: float,
+    frequency: float | str | u.Quantity | Bandpass,
+    t_b: float,
+    t_b_error: float | None,
+) -> AntennaGain:
+    """
+    ``gain`` with the model of the planet it was measured on.
+
+    ``gain`` has in its ``source`` the flux density of the planet. This adds ``frequency``,
+    ``mjd``, the ``model_error`` that comes from the error ``t_b_error`` of the brightness
+    temperature ``t_b`` (see the formula in :func:`planet_gain`) and, in ``source``, the
+    two temperatures and the name of the planet when there is none.
+    """
+    if t_b_error is None:
+        model_error = None
+    else:
+        nu = _as_frequency(frequency) * 1e9
+        x = h * nu / (k * t_b)
+        xc = h * nu / (k * _T_CMB)
+        num = x * np.exp(x) / np.expm1(x) ** 2
+        den = 1 / np.expm1(x) - 1 / np.expm1(xc)
+        model_error = float(t_b_error * gain.value * num / (t_b * den))
+
+    # validated, unlike an update of model_copy: a negative t_b_error is refused
+    source = Calibrator.model_validate(
+        gain.source.model_dump()
+        | {
+            "name": gain.source.name or body,
+            "t_b": t_b,
+            "t_b_error": None if t_b_error is None else float(t_b_error),
+        }
+    )
+
+    return gain.model_copy(
+        update={
+            "model_error": model_error,
+            "frequency": frequency
+            if isinstance(frequency, Bandpass)
+            else _to_unit(frequency, u.GHz),
+            "mjd": float(mjd),
+            "source": source,
+        }
+    )
+
+
 def planet_gain(
     sky_map: MapResult,
     body: SolarSystemBody,
@@ -512,33 +560,4 @@ def planet_gain(
     if t_b_error is None and t_b is None:
         t_b_error = _brightness_error(body, frequency) * t_b_used
 
-    if t_b_error is None:
-        model_error = None
-    else:
-        nu = _as_frequency(frequency) * 1e9
-        x = h * nu / (k * t_b_used)
-        xc = h * nu / (k * _T_CMB)
-        num = x * np.exp(x) / np.expm1(x) ** 2
-        den = 1 / np.expm1(x) - 1 / np.expm1(xc)
-        model_error = float(t_b_error * result.value * num / (t_b_used * den))
-
-    # validated, unlike an update of model_copy: a negative t_b_error is refused
-    source = Calibrator.model_validate(
-        result.source.model_dump()
-        | {
-            "name": result.source.name or body,
-            "t_b": t_b_used,
-            "t_b_error": None if t_b_error is None else float(t_b_error),
-        }
-    )
-
-    return result.model_copy(
-        update={
-            "model_error": model_error,
-            "frequency": frequency
-            if isinstance(frequency, Bandpass)
-            else _to_unit(frequency, u.GHz),
-            "mjd": float(mjd),
-            "source": source,
-        }
-    )
+    return _add_planet(result, body, mjd, frequency, t_b_used, t_b_error)
