@@ -5,6 +5,7 @@ from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_sig
 from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import (
+    FillSeeds,
     InverseNoise,
     NoiseSims,
     SolverInfo,
@@ -343,9 +344,44 @@ def test_gls_map_error():
 
     assert plain.error is None
     assert plain.noise_sims is None
-    assert result.noise_sims == NoiseSims(n_sims=3, n_failed=0)
+    assert result.noise_sims == NoiseSims(n_sims=3, n_failed=0, seed=1)
     np.testing.assert_array_equal(result.image, plain.image)
     np.testing.assert_array_equal(np.isfinite(result.error), result.hits > 0)
+
+
+def test_gls_map_error_is_the_same_with_its_seed():
+    # Also when the seed is drawn: the one in the map gives its error again.
+    scan = make_scan()
+    inv_noise = _white_inverse_noise(scan)
+
+    drawn = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=None)
+    seed = drawn.noise_sims.seed
+    again = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=seed)
+    other = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=seed + 1)
+
+    np.testing.assert_array_equal(again.error, drawn.error)
+    assert again.noise_sims == drawn.noise_sims
+    assert not np.array_equal(other.error, drawn.error, equal_nan=True)
+
+
+def test_maps_keep_the_seeds_of_the_fills():
+    # From the scan and from the noise model, with nothing to give to the map; a seed that
+    # is drawn is also kept, and gives the same data again.
+    scan = make_scan()
+    scan.tod.flags[300:320] = False
+    patched = scan.patch(where="flag", seed=None)
+    (seed,) = patched.tod.patch_seeds
+    inv_noise = estimate_inverse_noise(patched, nperseg=NPERSEG, seed=8)
+
+    gls = gls_map(patched, GEOMETRY, inv_noise)
+    binned = binned_map(patched, GEOMETRY)
+
+    assert gls.fill_seeds == FillSeeds(patch=(seed,), source=8)
+    assert binned.fill_seeds == FillSeeds(patch=(seed,))
+    assert binned_map(scan, GEOMETRY).fill_seeds == FillSeeds()
+    assert make_scan().patch(where="flag").tod.patch_seeds == ()  # nothing to fill
+    again = scan.patch(where="flag", seed=seed)
+    np.testing.assert_array_equal(again.tod.signal, patched.tod.signal)
 
 
 def test_gls_map_does_not_depend_on_workers():

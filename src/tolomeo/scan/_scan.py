@@ -15,6 +15,7 @@ from scipy.stats import median_abs_deviation
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
+from .._lib.seeds import _resolve_seed
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
 from .._signal.realization import fill_column
 from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
@@ -316,7 +317,8 @@ class Scan(BaseModel):
         seed : int or None, optional
             Seed of the noise of the fill; every detector gets its own generator
             from it. With the same seed the patch is the same, with any ``workers``.
-            Defaults to ``0``; None gives a different noise at every call.
+            Defaults to ``0``; None draws a new one at every call. The one used is added
+            to ``tod.patch_seeds``.
         background : :class:`~numpy.ndarray` of bool, optional
             With ``mode="constrained"``, True for the samples that the spectrum of the
             fill can use: False on the source (a mask of :mod:`~tolomeo.masks`),
@@ -385,11 +387,17 @@ class Scan(BaseModel):
                 )
 
         # one generator per detector: a Generator must not be shared between threads
+        seed = _resolve_seed(seed)
         rngs = np.random.default_rng(seed).spawn(self.tod.n_det)
 
-        return self._patch_tod(
+        patched = self._patch_tod(
             mode, where, side, rngs, background, empty_spectrum, workers
         )
+        if patched.tod is self.tod:  # no hole to fill: the seed was not used
+            return patched
+        seeds = (*self.tod.patch_seeds, seed)
+        tod = patched.tod.model_copy(update={"patch_seeds": seeds})
+        return patched.model_copy(update={"tod": tod})
 
     def make_comoving(
         self,

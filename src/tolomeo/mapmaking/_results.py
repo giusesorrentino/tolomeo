@@ -13,7 +13,7 @@ from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 from ..map import MapGeometry
 
-__all__ = ["MapResult", "NoiseSims", "Observation", "SolverInfo"]
+__all__ = ["FillSeeds", "MapResult", "NoiseSims", "Observation", "SolverInfo"]
 
 
 class SolverInfo(BaseModel):
@@ -46,8 +46,8 @@ class SolverInfo(BaseModel):
 
 class NoiseSims(BaseModel):
     """
-    The simulations of the noise behind the ``error`` of a map: ``NSIMS`` and ``NFAILED``
-    in the ``"ERROR"`` extension of its FITS file.
+    The simulations of the noise behind the ``error`` of a map: ``NSIMS``, ``NFAILED`` and
+    ``SIMSEED`` in the ``"ERROR"`` extension of its FITS file.
 
     Attributes
     ----------
@@ -57,12 +57,41 @@ class NoiseSims(BaseModel):
     n_failed : int
         How many of them did not converge: with more than 0 the error map can be
         wrong. Defaults to ``0``.
+    seed : int, optional
+        Seed of their random numbers: with the same data, settings and version of numpy
+        it gives the same ``error`` again. Defaults to ``None``: not known, as in the
+        FITS files written before it was saved.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     n_sims: int
     n_failed: int = 0
+    seed: int | None = None
+
+
+class FillSeeds(BaseModel):
+    """
+    The seeds of the noise written in the data before the map: ``PATCHSD`` and
+    ``FILLSD`` in the ``"MAPMAKING"`` extension of its FITS file.
+
+    The one of the simulations of the error map is in :class:`NoiseSims`.
+
+    Attributes
+    ----------
+    patch : tuple of int
+        Those of :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, one per patch. Defaults to
+        an empty one: the scan was not patched, or the seed is not known.
+    source : int, optional
+        The one of ``source_fill``, the noise in place of the source in the spectra of
+        :func:`~tolomeo.mapmaking.estimate_inverse_noise`. Defaults to ``None``: a map
+        without a noise model, or the seed is not known.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    patch: tuple[int, ...] = ()
+    source: int | None = None
 
 
 class Observation(BaseModel):
@@ -159,6 +188,9 @@ class MapResult(BaseModel):
     noise_sims : NoiseSims, optional
         The simulations of the noise ``error`` comes from. Defaults to ``None``: no
         ``error``, or one that does not come from simulations (a binned map).
+    fill_seeds : FillSeeds
+        The seeds of the noise that fills the holes of the TOD and the source in the
+        spectra. Defaults to an empty one.
     observation : Observation
         What was observed, when and at which elevation. Defaults to an empty one: not
         known.
@@ -183,6 +215,7 @@ class MapResult(BaseModel):
     # where they come from
     solver: SolverInfo
     noise_sims: NoiseSims | None = None
+    fill_seeds: FillSeeds = FillSeeds()
     observation: Observation = Observation()
 
     def model_post_init(self, context: Any, /) -> None:

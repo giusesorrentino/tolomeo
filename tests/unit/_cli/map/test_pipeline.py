@@ -315,6 +315,28 @@ def test_calibration_keywords_opacity_of_the_correction(tmp_path, kwargs, expect
     assert taus == {"TAUATM": 0.1} | expected
 
 
+def test_run_writes_the_seeds(tmp_path):
+    # Null seeds too: the ones drawn are in the FITS file, so the map can be made again.
+    scan = make_scan()
+    scan.tod.flags[300:320] = False  # a hole to fill
+    config = _config(
+        tmp_path,
+        scan=scan,
+        patch=PatchConfig(where="both", seed=None),
+        noise=NoiseConfig(nperseg=128, leave_one_out=False, seed=None),
+        mapmaking=MapMakingConfig(tol=5e-2, workers=1, error_sims=2, seed=None),
+    )
+
+    result = MapPipeline(config).run()
+
+    header = fits.getheader(config.output.path, "MAPMAKING")
+    assert (header["PATCHSD"],) == result.fill_seeds.patch
+    assert header["FILLSD"] == result.fill_seeds.source
+    seed = fits.getval(config.output.path, "SIMSEED", extname="ERROR")
+    assert seed == result.noise_sims.seed
+    assert len({header["PATCHSD"], header["FILLSD"], seed}) == 3
+
+
 def test_patch_without_patch_returns_the_scan(tmp_path):
     config = _config(tmp_path)
 

@@ -54,7 +54,7 @@ from ..scan import Scan, TimeOrderedData
 from ._maps import _bin
 from ._noise import InverseNoise
 from ._pointing import _pointing_matrix
-from ._results import MapResult, Observation, SolverInfo
+from ._results import FillSeeds, MapResult, Observation, SolverInfo
 from ._solver import _conjugate_gradient
 
 __all__ = ["Baselines", "destripe", "destriped_map", "remove_baselines"]
@@ -1169,6 +1169,7 @@ def destriped_map(
             residual=baselines.residual,
             converged=baselines.converged,
         ),
+        fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

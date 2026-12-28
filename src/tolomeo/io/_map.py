@@ -17,7 +17,7 @@ from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry
-from ..mapmaking import MapResult, NoiseSims, Observation, SolverInfo
+from ..mapmaking import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 from ._output import output_path
 
 __all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]
@@ -56,7 +56,9 @@ def write_map(
       ``CONFIG`` HDU for where it comes from), ``BMAJ``, ``BMIN`` and ``BPA`` (the
       core of the beam of ``result.gain``, in degrees as in AIPS: other programs
       look here for the resolution of a map in ``Jy/beam``) and, with a halo,
-      ``HALOAMP`` and ``HALOFWHM``, ``TOLOMEO`` (version of the package), those of
+      ``HALOAMP`` and ``HALOFWHM``, ``TOLOMEO`` and ``NUMPY`` (versions of
+      the package and of numpy: with another numpy a seed can give other numbers),
+      those of
       ``extra_header``, and ``FRAME``, ``OBSRA``, ``OBSDEC`` and
       ``PROJ`` (frame, centre in degrees and projection of the geometry, which
       :func:`read_map` needs for an ``"azel"`` map, whose WCS has neither the centre
@@ -66,8 +68,8 @@ def write_map(
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
     * ``"ERROR"``: ``result.error``, with the WCS and the keywords of the unit and of
       the beam of ``"SCI"``, since it is in the same unit; only if it is not None.
-      ``NSIMS`` and ``NFAILED`` are ``result.noise_sims``: the noise simulations it
-      comes from, and how many did not converge.
+      ``NSIMS``, ``NFAILED`` and ``SIMSEED`` are ``result.noise_sims``: the noise
+      simulations it comes from, how many did not converge, and their seed (if known).
     * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
       not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
       and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
@@ -81,7 +83,8 @@ def write_map(
     * ``"MAPMAKING"``: only a header, with ``NITER``, ``RESID``, ``CONVERGD`` and
       ``SOLVER`` (iterations, final relative residual, whether the solver reached
       the tolerance, and the solver: ``"cg"``, ``"minres"`` or, for a binned
-      map, ``"binned"``), then the keywords
+      map, ``"binned"``), ``PATCHSD`` (``PATCHSD1``, ``PATCHSD2``, ... for more than one
+      patch) and ``FILLSD`` (``result.fill_seeds``, those known), then the keywords
       of ``mapmaking``.
     * ``"CONFIG"``: a table with one column, ``LINE``, that holds the lines of
       ``config``; only if it is given.
@@ -195,6 +198,8 @@ def write_map(
         base["TOLOMEO"] = (version("tolomeo"), "Version of tolomeo")
     except PackageNotFoundError:
         pass
+    # the numbers of a seed can change with the version of numpy
+    base["NUMPY"] = (np.__version__, "Version of numpy")
 
     # the keywords of the unit and of the beam describe the map, not the hits or the
     # weights
@@ -225,6 +230,8 @@ def write_map(
                 result.noise_sims.n_failed,
                 "Simulations that did not converge",
             )
+            if result.noise_sims.seed is not None:
+                error_hdr["SIMSEED"] = (result.noise_sims.seed, "Simulations seed")
         error_hdr["COMMENT"] = f"{comment}."
         hdus.append(fits.ImageHDU(result.error, header=error_hdr, name="ERROR"))
 
@@ -239,7 +246,15 @@ def write_map(
         "CONVERGD": (result.solver.converged, "The solver reached the tolerance"),
         "SOLVER": (result.solver.name, "Solver of the map: cg, minres or binned"),
     }
-    hdus.append(_header_only_hdu("MAPMAKING", solver | (mapmaking or {})))
+    # one patch, PATCHSD; more than one, PATCHSD1, PATCHSD2, ...
+    seeds = {}
+    patches = result.fill_seeds.patch
+    for n, seed in enumerate(patches, start=1):
+        name = "PATCHSD" if len(patches) == 1 else f"PATCHSD{n}"
+        seeds[name] = (seed, "Seed of the fill of the holes")
+    if result.fill_seeds.source is not None:
+        seeds["FILLSD"] = (result.fill_seeds.source, "Seed of the source fill")
+    hdus.append(_header_only_hdu("MAPMAKING", solver | seeds | (mapmaking or {})))
 
     if config is not None:
         # FITS strings are ASCII: anything else becomes an escape sequence
@@ -268,14 +283,14 @@ def read_map(path: str | Path) -> MapResult:
     :class:`~tolomeo.mapmaking.MapResult`
         ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``solver`` from
         ``SOLVER``, ``NITER``, ``RESID`` and ``CONVERGD`` of the ``"MAPMAKING"``
-        extension; the geometry
+        extension, ``fill_seeds`` from its ``PATCHSD`` and ``FILLSD``; the geometry
         rebuilt from the header of the map: the
         pixel size from ``CDELT2``, the frame from ``FRAME``, and the centre and the
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
         written before it existed, is read as ``"radec"``. ``weights`` and ``error`` come
-        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``noise_sims`` from ``NSIMS``
-        and ``NFAILED`` of the latter, ``unit`` from the keyword ``BUNIT`` and
+        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``noise_sims`` from
+        ``NSIMS``, ``NFAILED`` and ``SIMSEED`` of the latter, ``unit`` from the keyword ``BUNIT`` and
         ``observation`` from ``OBJECT``, ``MJD-OBS`` and ``MEANEL``; a file without them
         gives None. ``gain`` comes from the
         ``"GAIN"`` extension and the beam in the header of the map
@@ -315,6 +330,10 @@ def read_map(path: str | Path) -> MapResult:
                 residual=solver_header["RESID"],
                 converged=bool(solver_header["CONVERGD"]),
             )
+            fill_seeds = FillSeeds(
+                patch=_patch_seeds(solver_header),
+                source=solver_header.get("FILLSD"),
+            )
 
             frame = header.get("FRAME", "radec")  # files written before: radec
             if frame == "azel":
@@ -348,6 +367,7 @@ def read_map(path: str | Path) -> MapResult:
                 noise_sims = NoiseSims(
                     n_sims=error_header["NSIMS"],
                     n_failed=error_header.get("NFAILED", 0),
+                    seed=error_header.get("SIMSEED"),
                 )
 
         gain = None
@@ -371,12 +391,23 @@ def read_map(path: str | Path) -> MapResult:
             gain=gain,
             solver=solver,
             noise_sims=noise_sims,
+            fill_seeds=fill_seeds,
             observation=Observation(
                 source_name=header.get("OBJECT"),
                 mjd=header.get("MJD-OBS"),
                 mean_elevation=header.get("MEANEL"),
             ),
         )
+
+
+def _patch_seeds(header: fits.Header) -> tuple[int, ...]:
+    """The seeds of the patches: ``PATCHSD``, or ``PATCHSD1``, ``PATCHSD2``, ..."""
+    if "PATCHSD" in header:
+        return (header["PATCHSD"],)
+    seeds = []
+    while (name := f"PATCHSD{len(seeds) + 1}") in header:
+        seeds.append(header[name])
+    return tuple(seeds)
 
 
 def convert_map(

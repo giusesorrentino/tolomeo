@@ -24,7 +24,7 @@ src/tolomeo/
   calibration/     skydip_responsivity (from the skydips), antenna_temperature (after the cleaning),
                    planet_gain and antenna_gain (on a map), fit_source (on the TOD)
   mapmaking/       public: gls_map, binned_map, estimate_inverse_noise, InverseNoise, MapResult and its
-                   parts SolverInfo, NoiseSims, Observation
+                   parts SolverInfo, NoiseSims, FillSeeds, Observation
                    private: _pointing (pixel of every sample), _noise (inverse spectra),
                    _operators (P, A, b, preconditioner), _solver (CG), _maps (the two maps)
   plotting/        plot_map, plot_psd, and the matplotlib style in resources/

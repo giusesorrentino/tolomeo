@@ -14,7 +14,13 @@ from tolomeo.instrument import Bandpass
 from tolomeo.io import convert_map, header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult, NoiseSims, Observation, SolverInfo
+from tolomeo.mapmaking import (
+    FillSeeds,
+    MapResult,
+    NoiseSims,
+    Observation,
+    SolverInfo,
+)
 
 rng = np.random.default_rng(3)
 
@@ -55,7 +61,7 @@ def _map_result(
         temperature_type=temperature_type,
         frequency=frequency,
         solver=SolverInfo(name="minres", n_iter=17, residual=3.5e-7, converged=False),
-        noise_sims=NoiseSims(n_sims=30, n_failed=2) if error else None,
+        noise_sims=NoiseSims(n_sims=30, n_failed=2, seed=7) if error else None,
         observation=Observation(
             source_name=source_name, mjd=mjd, mean_elevation=mean_elevation
         ),
@@ -74,6 +80,7 @@ def _assert_same_map(read, result):
     else:
         np.testing.assert_array_equal(read.error, result.error)
     assert read.noise_sims == result.noise_sims
+    assert read.fill_seeds == result.fill_seeds
     assert read.solver == result.solver
     assert read.unit == result.unit
     assert read.temperature_type == result.temperature_type
@@ -196,6 +203,37 @@ def test_map_round_trip_with_the_error(tmp_path):
         assert hdul["ERROR"].header["TEMPTYPE"] == "antenna"
         assert hdul["ERROR"].header["NSIMS"] == 30
         assert hdul["ERROR"].header["NFAILED"] == 2
+        assert hdul["ERROR"].header["SIMSEED"] == 7
+
+
+@pytest.mark.parametrize(
+    "seeds, names",
+    [
+        (FillSeeds(), []),
+        (FillSeeds(patch=(0,), source=1), ["PATCHSD", "FILLSD"]),
+        (FillSeeds(patch=(4, 0)), ["PATCHSD1", "PATCHSD2"]),
+    ],
+    ids=["none", "both", "two_patches"],
+)
+def test_map_round_trip_of_the_fill_seeds(tmp_path, seeds, names):
+    path = tmp_path / "map.fits"
+    result = _map_result().model_copy(update={"fill_seeds": seeds})
+
+    write_map(result, path)
+
+    assert read_map(path).fill_seeds == seeds
+    header = fits.getheader(path, "MAPMAKING")
+    assert [name for name in header if name.startswith(("PATCHSD", "FILLSD"))] == names
+    assert fits.getval(path, "NUMPY") == np.__version__
+
+
+def test_read_map_without_the_seed_of_the_simulations(tmp_path):
+    # A file written before SIMSEED: the seed is not known.
+    path = tmp_path / "map.fits"
+    write_map(_map_result(error=True), path)
+    fits.delval(path, "SIMSEED", extname="ERROR")
+
+    assert read_map(path).noise_sims == NoiseSims(n_sims=30, n_failed=2, seed=None)
 
 
 def test_map_round_trip_of_a_binned_map(tmp_path):

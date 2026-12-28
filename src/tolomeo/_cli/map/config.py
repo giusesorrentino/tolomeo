@@ -79,7 +79,8 @@ Example::
       mode: constrained              #   alone uses the defaults. constrained | spline
       where: both                    # gap | flag | both; default gap
       side: previous                 # previous | next: the subscan the new samples join
-      seed: 0                        # seed of the noise of the fill
+      seed: 0                        # seed of the noise of the fill; null draws a new
+                                     #   one. The one used is in the FITS file (PATCHSD)
       mask:                          # optional, out of the spectrum of the fill (not
                                      #   used by spline); default: none
         type: radius
@@ -95,7 +96,7 @@ Example::
         radius: 3.5                  # arcmin
       source_fill: constrained       # constrained | linear: what replaces the masked
                                      #   samples in the spectra
-      seed: 1                        # seed of the noise of source_fill
+      seed: 1                        # seed of the noise of source_fill, as above (FILLSD)
       filters:                       # optional: filters of the inverse spectra, not of the TOD
         - type: bandpass             # lowpass | highpass | bandpass, as in `filtering`
           f_lower: 0.1               # Hz
@@ -111,7 +112,7 @@ Example::
       error_sims: 30                 # optional: error of every pixel (ERROR) from 30
                                      #   simulations of the noise, each one as long as
                                      #   the map
-      seed: 1                        # seed of the simulations
+      seed: 1                        # seed of the simulations, as above (SIMSEED)
       workers: -1                    # -1 = all the cores
 
     output:

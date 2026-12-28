@@ -42,6 +42,7 @@ from scipy.signal import welch
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
+from .._lib.seeds import _resolve_seed
 from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
 from .._lib.units import _is_temperature
 from .._signal.filters import gain
@@ -112,6 +113,9 @@ class InverseNoise(BaseModel):
         zero. None means no marginalization.
     filters : tuple of :data:`~tolomeo.processing.FrequencyFilter`
         Filters applied to the inverse spectra (not to the TOD).
+    seed : int, optional
+        Seed of the noise of ``source_fill``. Defaults to ``None``: not known (a noise
+        model built by hand).
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
@@ -124,6 +128,7 @@ class InverseNoise(BaseModel):
     channel_ids: list[int]
     passband: tuple[float, float] | None = None  # [Hz]
     filters: tuple[FrequencyFilter, ...] = ()
+    seed: int | None = None
 
     @property
     def nperseg(self) -> int:
@@ -250,8 +255,8 @@ def estimate_inverse_noise(
         Seed of the noise of ``source_fill``; every detector gets its own generator
         from it, so the result is the same with any ``workers``. Defaults to ``1``,
         not the default of :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, so that the
-        two fills do not start from the same random numbers; None gives a different
-        noise at every call.
+        two fills do not start from the same random numbers; None draws a new one at
+        every call. The one used is in the ``seed`` of the result.
     cross_spectra : bool
         Also estimate the cross spectra of the detector pairs. Not implemented yet:
         True raises ``NotImplementedError``. Defaults to ``False``.
@@ -288,6 +293,7 @@ def estimate_inverse_noise(
     sample_rate = scan.tod.sample_rate
     n_det = scan.tod.n_det
     workers = _resolve_workers(workers)
+    seed = _resolve_seed(seed)
 
     # the arguments are checked here, before the slow estimate
     if cross_spectra:
@@ -389,6 +395,7 @@ def estimate_inverse_noise(
         channel_ids=scan.channel_ids,
         passband=passband,
         filters=tuple(filters),
+        seed=seed,
     )
 
 

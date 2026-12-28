@@ -49,6 +49,9 @@ class TimeOrderedData(BaseModel):
         A patched sample is flagged, so that the map leaves it out, but the noise
         spectra use it (see :attr:`spectrum_flags`). Shape ``(n_samples,)``.
         Defaults to ``None``: no sample is patched.
+    patch_seeds : tuple of int
+        Seed of the noise of every :meth:`Scan.patch <tolomeo.scan.Scan.patch>` done, in
+        order: with it the same samples can be written again. Defaults to an empty one.
     passband : 2-tuple of float, optional
         Band, in Hz, left by the frequency filters already applied to ``signal`` by
         :func:`~tolomeo.processing.process_tod`: the intersection of their bands.
@@ -85,6 +88,7 @@ class TimeOrderedData(BaseModel):
     segments: NDArray[np.int64]
     chunks: NDArray[np.int64] | None = None  # None: one chunk, see _one_chunk
     patched: NDArray[np.bool_] | None = None  # shape (n_samples,)
+    patch_seeds: tuple[int, ...] = ()
     passband: tuple[float, float] | None = None
     unit: str | None = "rad"
     temperature_type: TemperatureType | None = None

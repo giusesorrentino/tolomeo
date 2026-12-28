@@ -6,6 +6,7 @@ from numpy.typing import NDArray
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
+from .._lib.seeds import _resolve_seed
 from .._typing import ResidualNorm, Solver
 from ..map import MapGeometry
 from ..scan import Scan
@@ -13,7 +14,7 @@ from ._error import _error_map
 from ._noise import InverseNoise
 from ._operators import _normal_equations
 from ._pointing import _pointing_matrix
-from ._results import MapResult, NoiseSims, Observation, SolverInfo
+from ._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 from ._solver import _conjugate_gradient, _minimal_residual
 
 __all__ = ["binned_map", "gls_map"]
@@ -99,6 +100,7 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
         frequency=scan.tod.frequency,
         gain=scan.tod.gain,
         solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
+        fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),
@@ -170,8 +172,8 @@ def gls_map(
         noise of ``inv_noise``: not what is correlated between the detectors, like the
         residual atmosphere. Defaults to ``None``: no error map.
     seed : int or None, optional
-        Seed of the simulations. None gives different ones at every call. Defaults to
-        ``1``.
+        Seed of the simulations. None draws a new one at every call. The one used is in
+        ``noise_sims.seed`` of the result. Defaults to ``1``.
     workers : int or None, optional
         Threads of the pointing and the solver, with SciPy's convention:
         None is one thread, a positive number that many, ``-1`` all the cores, ``-2``
@@ -355,6 +357,7 @@ def gls_map(
     if error_sims is not None:
         logger.info(f"[MAPMAKER] Error map from {error_sims} simulations of the noise")
         t0 = time.perf_counter()
+        seed = _resolve_seed(seed)
         error, n_failed = _error_map(
             operator,
             inv_noise.sample_rate,
@@ -364,7 +367,7 @@ def gls_map(
             seed=seed,
         )
         error = np.where(hits > 0, error[:n_pixels].reshape(shape), np.nan)
-        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed)
+        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
         logger.info(f"[MAPMAKER] Error map done in {time.perf_counter() - t0:.2f}s")
 
     el = np.rad2deg(scan.pointing.el)
@@ -384,6 +387,7 @@ def gls_map(
             name=solver, n_iter=n_iter, residual=residual, converged=converged
         ),
         noise_sims=noise_sims,
+        fill_seeds=FillSeeds(patch=scan.tod.patch_seeds, source=inv_noise.seed),
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

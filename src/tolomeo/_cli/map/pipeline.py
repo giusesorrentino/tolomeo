@@ -142,8 +142,8 @@ class MapPipeline:
         FITS keywords of the run, in the ``"MAPMAKING"`` extension of the map.
 
         ``write_map`` writes those of the solver first (``NITER``, ``RESID``,
-        ``CONVERGD``, ``SOLVER``); these follow: ``NDET`` (detectors read),
-        ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
+        ``CONVERGD``, ``SOLVER``) and the seeds of the fills; these follow: ``NDET``
+        (detectors read), ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
         ``NPERSEG`` (from ``inv_noise``: the value used, also when
         ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and, if set,
         ``MINHITS``.
