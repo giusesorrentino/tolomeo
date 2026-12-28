@@ -54,7 +54,7 @@ from ..scan import Scan, TimeOrderedData
 from ._maps import _bin
 from ._noise import InverseNoise
 from ._pointing import _pointing_matrix
-from ._results import MapResult
+from ._results import MapResult, Observation, SolverInfo
 from ._solver import _conjugate_gradient
 
 __all__ = ["Baselines", "destripe", "destriped_map", "remove_baselines"]
@@ -1157,17 +1157,21 @@ def destriped_map(
     return MapResult(
         image=image,
         hits=hits.reshape(image.shape),
-        n_iter=baselines.n_iter,
-        residual=baselines.residual,
-        geometry=geometry,
         weights=den,
-        converged=baselines.converged,
+        geometry=geometry,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
-        solver="cg",
-        source_name=scan.pointing.source_name,
-        mjd=float(np.nanmin(scan.tod.time)),
-        mean_elevation=float(mean_el),
         gain=scan.tod.gain,
+        solver=SolverInfo(
+            name="cg",
+            n_iter=baselines.n_iter,
+            residual=baselines.residual,
+            converged=baselines.converged,
+        ),
+        observation=Observation(
+            source_name=scan.pointing.source_name,
+            mjd=float(np.nanmin(scan.tod.time)),
+            mean_elevation=float(mean_el),
+        ),
     )

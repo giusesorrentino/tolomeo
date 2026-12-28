@@ -18,12 +18,13 @@ src/tolomeo/
   coordinates/     Pointing; _ephemeris (body_ephemeris) and _transforms, private (rot,
                    shift_boresight, radec2xy, xy2latlon,
                    radec2latlon)
-  map/             MapGeometry (to_wcs, from_scan), MapResult, BinnedMapResult
+  map/             MapGeometry (to_wcs, from_scan)
   io/              read_scan, read_skydip, write_map, read_map
   processing/      process_tod, clean_subscans, FilteringConfig and its steps, masks
   calibration/     skydip_responsivity (from the skydips), antenna_temperature (after the cleaning),
                    planet_gain and antenna_gain (on a map), fit_source (on the TOD)
-  mapmaking/       public: gls_map, binned_map, estimate_inverse_noise, InverseNoise
+  mapmaking/       public: gls_map, binned_map, estimate_inverse_noise, InverseNoise, MapResult and its
+                   parts SolverInfo, NoiseSims, Observation
                    private: _pointing (pixel of every sample), _noise (inverse spectra),
                    _operators (P, A, b, preconditioner), _solver (CG), _maps (the two maps)
   plotting/        plot_map, plot_psd, and the matplotlib style in resources/
@@ -76,8 +77,8 @@ pixel, for checks. The command line runs the same chain in `_cli/map_pipeline.py
   `n_cols = n_det`, and `cross_spectra=True` raises `NotImplementedError`. `nperseg` is even, and the same length is
   used by the Welch blocks of the estimate and by the filter blocks of `gls_map`.
 - Overlap-save blocks (`_signal/blocks.py`): `block_len = nperseg`, `core_len = nperseg // 2`, `context_len = core_len // 2`.
-- Maps have shape `(ny, nx)`: the first index is y, the flat pixel is `iy * nx + ix`. `MapResult` and
-  `BinnedMapResult` check the shapes in `model_post_init`.
+- Maps have shape `(ny, nx)`: the first index is y, the flat pixel is `iy * nx + ix`. `MapResult` checks the
+  shapes in `model_post_init`.
 - Angles are radians inside the package; `MapGeometry.pixel_size` is in arcsec. FITS headers use degrees, and `CRPIX`
   is 1-based. A configuration value with a physical dimension has an implicit unit and also accepts a string with a
   unit (`"4 arcsec"`, `"50 mHz"`), through the aliases of `_lib/units.py`.

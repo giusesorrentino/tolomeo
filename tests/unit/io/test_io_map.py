@@ -14,7 +14,7 @@ from tolomeo.instrument import Bandpass
 from tolomeo.io import convert_map, header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, NoiseSims, Observation, SolverInfo
 
 rng = np.random.default_rng(3)
 
@@ -48,21 +48,17 @@ def _map_result(
     return MapResult(
         image=rng.standard_normal((NY, NX)),
         hits=rng.integers(0, 100, (NY, NX)),
-        n_iter=17,
-        residual=3.5e-7,
         geometry=geometry,
-        solver="minres",
         weights=rng.random((NY, NX)) if weights else None,
         error=rng.random((NY, NX)) if error else None,
-        error_sims=30 if error else None,
-        error_failed=2 if error else None,
-        converged=False,
         unit=unit,
         temperature_type=temperature_type,
         frequency=frequency,
-        source_name=source_name,
-        mjd=mjd,
-        mean_elevation=mean_elevation,
+        solver=SolverInfo(name="minres", n_iter=17, residual=3.5e-7, converged=False),
+        noise_sims=NoiseSims(n_sims=30, n_failed=2) if error else None,
+        observation=Observation(
+            source_name=source_name, mjd=mjd, mean_elevation=mean_elevation
+        ),
     )
 
 
@@ -77,18 +73,12 @@ def _assert_same_map(read, result):
         assert read.error is None
     else:
         np.testing.assert_array_equal(read.error, result.error)
-    assert read.error_sims == result.error_sims
-    assert read.error_failed == result.error_failed
-    assert read.n_iter == result.n_iter
-    assert read.residual == result.residual
-    assert read.converged == result.converged
+    assert read.noise_sims == result.noise_sims
     assert read.solver == result.solver
     assert read.unit == result.unit
     assert read.temperature_type == result.temperature_type
     assert read.frequency == result.frequency
-    assert read.source_name == result.source_name
-    assert read.mjd == result.mjd
-    assert read.mean_elevation == result.mean_elevation
+    assert read.observation == result.observation
     assert read.gain == result.gain
 
     geometry, expected = read.geometry, result.geometry
@@ -213,12 +203,8 @@ def test_map_round_trip_of_a_binned_map(tmp_path):
     path = tmp_path / "map.fits"
     result = _map_result(weights=False, error=True).model_copy(
         update={
-            "solver": "binned",
-            "n_iter": 0,
-            "residual": 0.0,
-            "converged": True,
-            "error_sims": None,
-            "error_failed": None,
+            "solver": SolverInfo(name="binned", n_iter=0, residual=0.0),
+            "noise_sims": None,
         }
     )
 
@@ -567,7 +553,7 @@ def test_write_map_without_mean_elevation(tmp_path):
     write_map(_map_result(), path)
 
     assert "MEANEL" not in fits.getheader(path, 0)
-    assert read_map(path).mean_elevation is None
+    assert read_map(path).observation.mean_elevation is None
 
 
 def test_map_round_trip_gain_elevation(tmp_path):
@@ -588,7 +574,7 @@ def test_map_round_trip_gain_elevation(tmp_path):
     assert fits.getheader(path, 0)["MEANEL"] == 60.0
     read = read_map(path)
     assert read.gain == gain
-    assert read.mean_elevation == 60.0
+    assert read.observation.mean_elevation == 60.0
 
 
 def test_map_round_trip_temperature_type(tmp_path):

@@ -13,7 +13,7 @@ from ._error import _error_map
 from ._noise import InverseNoise
 from ._operators import _normal_equations
 from ._pointing import _pointing_matrix
-from ._results import MapResult
+from ._results import MapResult, NoiseSims, Observation, SolverInfo
 from ._solver import _conjugate_gradient, _minimal_residual
 
 __all__ = ["binned_map", "gls_map"]
@@ -92,18 +92,18 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
     return MapResult(
         image=mean,
         hits=hits,
-        n_iter=0,
-        residual=0.0,
-        geometry=geometry,
-        solver="binned",
         error=error,
+        geometry=geometry,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
-        source_name=scan.pointing.source_name,
-        mjd=float(np.nanmin(scan.tod.time)),
-        mean_elevation=mean_el,
         gain=scan.tod.gain,
+        solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
+        observation=Observation(
+            source_name=scan.pointing.source_name,
+            mjd=float(np.nanmin(scan.tod.time)),
+            mean_elevation=mean_el,
+        ),
     )
 
 
@@ -351,11 +351,11 @@ def gls_map(
     hits = hits.reshape(shape)
     image = np.where(hits > 0, x[:n_pixels].reshape(shape), np.nan)
 
-    error, error_failed = None, None
+    error, noise_sims = None, None
     if error_sims is not None:
         logger.info(f"[MAPMAKER] Error map from {error_sims} simulations of the noise")
         t0 = time.perf_counter()
-        error, error_failed = _error_map(
+        error, n_failed = _error_map(
             operator,
             inv_noise.sample_rate,
             error_sims,
@@ -364,6 +364,7 @@ def gls_map(
             seed=seed,
         )
         error = np.where(hits > 0, error[:n_pixels].reshape(shape), np.nan)
+        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed)
         logger.info(f"[MAPMAKER] Error map done in {time.perf_counter() - t0:.2f}s")
 
     el = np.rad2deg(scan.pointing.el)
@@ -372,22 +373,22 @@ def gls_map(
     return MapResult(
         image=image,
         hits=hits,
-        n_iter=n_iter,
-        residual=residual,
-        geometry=geometry,
         weights=weights.reshape(shape),
         error=error,
-        error_sims=error_sims,
-        error_failed=error_failed,
-        converged=converged,
+        geometry=geometry,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
-        solver=solver,
-        source_name=scan.pointing.source_name,
-        mjd=float(np.nanmin(scan.tod.time)),
-        mean_elevation=float(mean_el),
         gain=scan.tod.gain,
+        solver=SolverInfo(
+            name=solver, n_iter=n_iter, residual=residual, converged=converged
+        ),
+        noise_sims=noise_sims,
+        observation=Observation(
+            source_name=scan.pointing.source_name,
+            mjd=float(np.nanmin(scan.tod.time)),
+            mean_elevation=float(mean_el),
+        ),
     )
 
 

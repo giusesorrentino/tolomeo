@@ -9,7 +9,7 @@ from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2latlon
 from tolomeo.io import write_map
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, Observation, SolverInfo
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.scan import Scan, TimeOrderedData
 
@@ -371,10 +371,8 @@ def binned_map(image, pixel, noise):
     return MapResult(
         image=image,
         hits=hits,
-        n_iter=0,
-        residual=0.0,
         geometry=square_geometry(image.shape[0], pixel),
-        solver="binned",
+        solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
         error=np.full(image.shape, noise),
     )
 
@@ -416,14 +414,11 @@ def write_calibrator_map(
     result = MapResult(
         image=image,
         hits=np.full((n, n), 100, dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=MapGeometry(nx=n, ny=n, pixel_size=pixel, center=(0.0, 0.0)),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         weights=np.full((n, n), noise**-2),
         unit="K",
-        mjd=mjd,
-        mean_elevation=mean_elevation,
+        observation=Observation(mjd=mjd, mean_elevation=mean_elevation),
     )
     write_map(result, path, calibration=calibration)
     return path

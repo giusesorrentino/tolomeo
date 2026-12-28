@@ -78,7 +78,7 @@ class MapPipeline:
         ``TELESCOP`` and ``INSTRUME`` (``scan.telescope`` and ``scan.instrument``, if
         not None), then the keywords of ``config.output.header``, which replace these
         if they have the same name. ``MJD-OBS`` and ``DATE-OBS`` are written by
-        ``write_map`` from ``MapResult.mjd``. The calibration and the run have their
+        ``write_map`` from ``MapResult.observation``. The calibration and the run have their
         own extensions (:meth:`_calibration_keywords`, :meth:`_mapmaking_keywords`).
         """
         header = {}

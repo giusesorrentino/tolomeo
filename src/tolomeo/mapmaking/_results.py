@@ -13,13 +13,96 @@ from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 from ..map import MapGeometry
 
-__all__ = ["MapResult"]
+__all__ = ["MapResult", "NoiseSims", "Observation", "SolverInfo"]
+
+
+class SolverInfo(BaseModel):
+    """
+    The solver that made a map, and how it ended: the ``"MAPMAKING"`` extension of its
+    FITS file.
+
+    Attributes
+    ----------
+    name : :class:`~tolomeo._typing.Solver`
+        Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``;
+        ``"binned"`` for a binned map, which needs no solver.
+    n_iter : int
+        Iterations done by the solver; 0 for a binned map.
+    residual : float
+        Final relative residual of the solver, in the norm ``residual_norm`` of
+        :func:`~tolomeo.mapmaking.gls_map`.
+    converged : bool
+        True if the solver reached ``tol``; False if it stopped before, at ``maxiter``
+        or for numerical reasons. Defaults to ``True``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: Solver | Literal["binned"]
+    n_iter: int
+    residual: float
+    converged: bool = True
+
+
+class NoiseSims(BaseModel):
+    """
+    The simulations of the noise behind the ``error`` of a map: ``NSIMS`` and ``NFAILED``
+    in the ``"ERROR"`` extension of its FITS file.
+
+    Attributes
+    ----------
+    n_sims : int
+        Number of simulations: the relative error of the error map is
+        ``1 / sqrt(2 * n_sims)``.
+    n_failed : int
+        How many of them did not converge: with more than 0 the error map can be
+        wrong. Defaults to ``0``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    n_sims: int
+    n_failed: int = 0
+
+
+class Observation(BaseModel):
+    """
+    What a map observed, when and at which elevation: keywords of the header of its FITS
+    file.
+
+    Attributes
+    ----------
+    source_name : str, optional
+        Name of the observed source, ``scan.pointing.source_name``: the ``SOURCE``
+        keyword of the FITS files without the direction of the scan.
+        :func:`~tolomeo.io.write_map` writes it as ``OBJECT``. None if it is not
+        known. Defaults to ``None``.
+    mjd : float, optional
+        Modified Julian date of the first sample of the TOD the map was made from:
+        the date of the observation, for example for the ephemeris of a planet.
+        :func:`~tolomeo.io.write_map` writes it as ``MJD-OBS`` and ``DATE-OBS``.
+        None if it is not known. Defaults to ``None``.
+    mean_elevation : float, optional
+        Mean elevation of the boresight over the samples that enter the map, in
+        degrees: the elevation of the observation, for example for a gain that
+        depends on it. :func:`~tolomeo.io.write_map` writes it as ``MEANEL``. None if
+        it is not known. Defaults to ``None``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_name: str | None = None
+    mjd: float | None = None
+    mean_elevation: float | None = None
 
 
 class MapResult(BaseModel):
     r"""
     A map: the output of :func:`~tolomeo.mapmaking.gls_map` and of
     :func:`~tolomeo.mapmaking.binned_map`.
+
+    The images are arrays of the same shape, one per extension of the FITS file; then come
+    what their values are, and where they come from.
 
     Attributes
     ----------
@@ -29,16 +112,6 @@ class MapResult(BaseModel):
         ``hits == 0`` are NaN. Shape ``(ny, nx)``.
     hits : :class:`~numpy.ndarray` of int64
         Number of valid samples that fell in every pixel. Shape ``(ny, nx)``.
-    n_iter : int
-        Iterations done by the solver; 0 for a binned map.
-    residual : float
-        Final relative residual of the solver, in the norm ``residual_norm`` of
-        :func:`~tolomeo.mapmaking.gls_map`.
-    geometry : :class:`~tolomeo.map.MapGeometry`
-        Geometry the map was made with: the FITS writer needs it for the WCS.
-    solver : :class:`~tolomeo._typing.Solver`
-        Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``;
-        ``"binned"`` for a binned map, which needs no solver.
     weights : :class:`~numpy.ndarray` of float64, optional
         Noise weight of every pixel, :math:`A_{pp} = \sum_j \ell_j N_{pj}`: the sum,
         over the samples used in the pixel, of the zero-lag weight :math:`\ell_j` of
@@ -58,15 +131,8 @@ class MapResult(BaseModel):
         deviation of the samples over ``sqrt(hits)``, right only for white noise, and it
         is NaN also where ``hits == 1``. Defaults to ``None``: not computed. Shape
         ``(ny, nx)``.
-    error_sims : int, optional
-        Number of simulations ``error`` comes from: its relative error is
-        ``1 / sqrt(2 * error_sims)``. Defaults to ``None``: no ``error``.
-    error_failed : int, optional
-        How many of them did not converge: with more than 0 ``error`` can be wrong.
-        Defaults to ``None``: no ``error``.
-    converged : bool
-        True if the solver reached ``tol``; False if it stopped before, at ``maxiter``
-        or for numerical reasons. Defaults to ``True``.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Geometry the map was made with: the FITS writer needs it for the WCS.
     unit : str, optional
         Unit of ``image``, as a FITS unit string (``"K"`` for a calibrated scan). None
         means not known: the raw units of the instrument.
@@ -83,49 +149,41 @@ class MapResult(BaseModel):
         brightness temperature needs it. :func:`~tolomeo.io.write_map` writes it as
         ``FREQ`` (the centre of a band) and a band also as the table ``BANDPASS``.
         Defaults to ``None``: not known.
-    source_name : str, optional
-        Name of the observed source, ``scan.pointing.source_name``: the ``SOURCE``
-        keyword of the FITS files without the direction of the scan.
-        :func:`~tolomeo.io.write_map` writes it as ``OBJECT``. None if it is not
-        known. Defaults to ``None``.
-    mjd : float, optional
-        Modified Julian date of the first sample of the TOD the map was made from:
-        the date of the observation, for example for the ephemeris of a planet.
-        :func:`~tolomeo.io.write_map` writes it as ``MJD-OBS`` and ``DATE-OBS``.
-        None if it is not known. Defaults to ``None``.
-    mean_elevation : float, optional
-        Mean elevation of the boresight over the samples that enter the map, in
-        degrees: the elevation of the observation, for example for a gain that
-        depends on it. :func:`~tolomeo.io.write_map` writes it as ``MEANEL``. None if
-        it is not known. Defaults to ``None``.
     gain : :class:`~tolomeo.calibration.AntennaGain`, optional
         Antenna gain of the last conversion between a temperature and ``Jy/beam``:
         the one of the TOD the map was made from, or the one of :meth:`to`. Written by
         :func:`~tolomeo.io.write_map` as ``GAIN``. Defaults to ``None``: no such
         conversion.
+    solver : SolverInfo
+        The solver that made the map, and how it ended.
+    noise_sims : NoiseSims, optional
+        The simulations of the noise ``error`` comes from. Defaults to ``None``: no
+        ``error``, or one that does not come from simulations (a binned map).
+    observation : Observation
+        What was observed, when and at which elevation. Defaults to an empty one: not
+        known.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
 
+    # the images, all of shape (ny, nx)
     image: NDArray[np.float64]
     hits: NDArray[np.int64]
-    n_iter: int
-    residual: float
-    geometry: MapGeometry
-    solver: Solver | Literal["binned"]
     weights: NDArray[np.float64] | None = None
     error: NDArray[np.float64] | None = None
-    error_sims: int | None = None
-    error_failed: int | None = None
-    converged: bool = True
+
+    # what the values are
+    geometry: MapGeometry
     unit: str | None = None
     temperature_type: TemperatureType | None = None
     frequency: float | Bandpass | None = None  # in GHz
-    source_name: str | None = None
-    mjd: float | None = None
-    mean_elevation: float | None = None
     gain: AntennaGain | None = None
+
+    # where they come from
+    solver: SolverInfo
+    noise_sims: NoiseSims | None = None
+    observation: Observation = Observation()
 
     def model_post_init(self, context: Any, /) -> None:
         """Raise ``ValueError`` if one of the maps does not have the shape ``(ny, nx)``."""

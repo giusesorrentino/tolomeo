@@ -4,7 +4,14 @@ import pytest
 from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_signal
 from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import InverseNoise, binned_map, estimate_inverse_noise, gls_map
+from tolomeo.mapmaking import (
+    InverseNoise,
+    NoiseSims,
+    SolverInfo,
+    binned_map,
+    estimate_inverse_noise,
+    gls_map,
+)
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
 rng = np.random.default_rng(29)
@@ -90,11 +97,13 @@ def test_binned_map_describes_the_observation():
     binned = binned_map(scan, GEOMETRY)
     gls = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert (binned.solver, binned.n_iter, binned.residual) == ("binned", 0, 0.0)
+    assert binned.solver == SolverInfo(name="binned", n_iter=0, residual=0.0)
     assert binned.weights is None
-    for name in ("unit", "temperature_type", "frequency", "source_name", "mjd", "gain"):
+    for name in ("unit", "temperature_type", "frequency", "gain"):
         assert getattr(binned, name) == getattr(gls, name)
-    assert binned.mean_elevation == pytest.approx(gls.mean_elevation)
+    seen, expected = binned.observation, gls.observation
+    assert (seen.source_name, seen.mjd) == (expected.source_name, expected.mjd)
+    assert seen.mean_elevation == pytest.approx(expected.mean_elevation)
 
 
 def test_binned_map_without_samples_is_empty():
@@ -106,7 +115,7 @@ def test_binned_map_without_samples_is_empty():
     assert np.all(result.hits == 0)
     assert np.isnan(result.image).all()
     assert np.isnan(result.error).all()
-    assert result.mean_elevation is None
+    assert result.observation.mean_elevation is None
 
 
 def test_binned_map_skips_flagged_and_nan_samples():
@@ -158,9 +167,9 @@ def test_gls_map_with_white_weights_is_the_binned_map(solver):
 
     binned = binned_map(scan, GEOMETRY)
     observed = binned.hits > 0
-    assert result.solver == solver
-    assert result.converged
-    assert result.n_iter >= 1
+    assert result.solver.name == solver
+    assert result.solver.converged
+    assert result.solver.n_iter >= 1
     np.testing.assert_array_equal(result.hits, binned.hits)
     np.testing.assert_allclose(
         result.image[observed], binned.image[observed], atol=1e-10
@@ -174,9 +183,9 @@ def test_gls_map_starts_from_the_binned_map():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert result.n_iter == 0
-    assert result.converged
-    assert result.solver == "cg"  # the default
+    assert result.solver.n_iter == 0
+    assert result.solver.converged
+    assert result.solver.name == "cg"  # the default
 
 
 @pytest.mark.parametrize("residual_norm", ["plain", "preconditioned", "m_inverse"])
@@ -202,8 +211,9 @@ def test_gls_map_cg_and_minres_give_the_same_map(residual_norm):
     }
 
     cg, minres = maps["cg"], maps["minres"]
-    assert cg.converged and minres.converged
-    assert cg.residual <= 1e-8 and minres.residual <= 1e-8
+    for result in (cg, minres):
+        assert result.solver.converged
+        assert result.solver.residual <= 1e-8
     observed = cg.hits > 0
     np.testing.assert_allclose(
         minres.image[observed],
@@ -219,7 +229,7 @@ def test_gls_map_source_name():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert result.source_name == scan.pointing.source_name == SOURCE_NAME
+    assert result.observation.source_name == scan.pointing.source_name == SOURCE_NAME
 
 
 def test_gls_map_unit_of_a_raw_scan():
@@ -304,8 +314,8 @@ def test_gls_map_not_converged_warns(solver):
             maxiter=1,
         )
 
-    assert not result.converged
-    assert result.n_iter == 1
+    assert not result.solver.converged
+    assert result.solver.n_iter == 1
 
 
 def test_gls_map_min_hits_frac():
@@ -332,10 +342,8 @@ def test_gls_map_error():
     result = gls_map(scan, GEOMETRY, inv_noise, error_sims=3)
 
     assert plain.error is None
-    assert plain.error_sims is None
-    assert plain.error_failed is None
-    assert result.error_sims == 3
-    assert result.error_failed == 0
+    assert plain.noise_sims is None
+    assert result.noise_sims == NoiseSims(n_sims=3, n_failed=0)
     np.testing.assert_array_equal(result.image, plain.image)
     np.testing.assert_array_equal(np.isfinite(result.error), result.hits > 0)
 
@@ -347,7 +355,7 @@ def test_gls_map_does_not_depend_on_workers():
     one = gls_map(scan, GEOMETRY, inv_noise, workers=1)
     many = gls_map(scan, GEOMETRY, inv_noise, workers=3)
 
-    assert one.n_iter == many.n_iter
+    assert one.solver.n_iter == many.solver.n_iter
     np.testing.assert_allclose(one.image, many.image, atol=1e-10, equal_nan=True)
 
 
@@ -399,7 +407,7 @@ def test_gls_map_mjd_of_the_first_sample():
 
     result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
 
-    assert result.mjd == float(np.nanmin(scan.tod.time))
+    assert result.observation.mjd == float(np.nanmin(scan.tod.time))
 
 
 def test_gls_map_mean_elevation_of_the_samples_in_the_map():
@@ -417,5 +425,6 @@ def test_gls_map_mean_elevation_of_the_samples_in_the_map():
     result = gls_map(scan, narrow, _white_inverse_noise(scan))
 
     expected = np.rad2deg(scan.pointing.el[used].mean())
-    assert result.mean_elevation == pytest.approx(expected, rel=1e-12)
-    assert isinstance(result.mean_elevation, float)
+    mean_elevation = result.observation.mean_elevation
+    assert mean_elevation == pytest.approx(expected, rel=1e-12)
+    assert isinstance(mean_elevation, float)

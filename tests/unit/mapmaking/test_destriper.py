@@ -15,7 +15,12 @@ from tests.common import (
     with_signal,
 )
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
+from tolomeo.mapmaking import (
+    SolverInfo,
+    binned_map,
+    estimate_inverse_noise,
+    gls_map,
+)
 from tolomeo.mapmaking._destriper import (
     _BLOCK,
     Baselines,
@@ -365,12 +370,12 @@ def test_destriped_map_fields():
     assert result.hits.dtype == np.int64
     assert result.hits.sum() == scan.tod.n_samples * scan.tod.n_det  # all inside
     np.testing.assert_allclose(result.weights, result.hits)
-    assert (result.n_iter, result.residual) == (baselines.n_iter, baselines.residual)
-    assert result.converged
-    assert result.solver == "cg"
+    assert result.solver == SolverInfo(
+        name="cg", n_iter=baselines.n_iter, residual=baselines.residual
+    )
     assert result.unit == scan.tod.unit
-    assert result.source_name == scan.pointing.source_name
-    assert result.mjd == pytest.approx(scan.tod.time.min())
+    assert result.observation.source_name == scan.pointing.source_name
+    assert result.observation.mjd == pytest.approx(scan.tod.time.min())
 
 
 @pytest.mark.parametrize(

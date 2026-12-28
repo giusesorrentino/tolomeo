@@ -129,7 +129,7 @@ def test_run_uses_the_solver_of_the_config(tmp_path):
 
     result = MapPipeline(config).run()
 
-    assert result.solver == "minres"
+    assert result.solver.name == "minres"
     with fits.open(config.output.path) as hdul:
         assert hdul["MAPMAKING"].header["SOLVER"] == "minres"
 
@@ -636,7 +636,7 @@ def test_run_map_read_back_converts_to_brightness_temperature(tmp_path):
 
 
 def test_run_writes_the_time_of_the_first_sample(tmp_path):
-    # MJD-OBS and DATE-OBS come from MapResult.mjd, through write_map.
+    # MJD-OBS and DATE-OBS come from MapResult.observation, through write_map.
     _, header = _run_in(tmp_path)
 
     assert header["MJD-OBS"] == MJD_START

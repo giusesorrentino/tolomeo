@@ -17,7 +17,7 @@ from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry
-from ..mapmaking import MapResult
+from ..mapmaking import MapResult, NoiseSims, Observation, SolverInfo
 from ._output import output_path
 
 __all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]
@@ -47,9 +47,9 @@ def write_map(
 
     * Primary HDU (``EXTNAME = "SCI"``): ``result.image`` with the WCS of
       ``result.geometry`` and the keywords that describe the image: ``OBJECT``
-      (``result.source_name``, if known), ``MJD-OBS`` and ``DATE-OBS``
-      (``result.mjd`` and the same time as UTC, if known), ``MEANEL``
-      (``result.mean_elevation``, if known), these four also in the other image
+      (``source_name`` of ``result.observation``, if known), ``MJD-OBS`` and
+      ``DATE-OBS`` (its ``mjd`` and the same time as UTC, if known), ``MEANEL``
+      (its ``mean_elevation``, if known), these four also in the other image
       HDUs, ``BUNIT`` (if ``result.unit`` is known), ``TEMPTYPE``
       (``result.temperature_type``, if known), ``FREQ`` (``result.frequency``, in
       GHz, if known: the center of a band, which is not written, see the
@@ -66,8 +66,8 @@ def write_map(
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
     * ``"ERROR"``: ``result.error``, with the WCS and the keywords of the unit and of
       the beam of ``"SCI"``, since it is in the same unit; only if it is not None.
-      ``NSIMS`` and ``NFAILED`` are ``result.error_sims`` and ``result.error_failed``:
-      the noise simulations it comes from, and how many did not converge.
+      ``NSIMS`` and ``NFAILED`` are ``result.noise_sims``: the noise simulations it
+      comes from, and how many did not converge.
     * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
       not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
       and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
@@ -149,15 +149,16 @@ def write_map(
     # header shared by the image HDUs: the WCS, the source, the time and the keywords
     # of the caller, which can replace OBJECT, MJD-OBS and DATE-OBS
     base = geometry.to_wcs().to_header()
-    if result.source_name is not None:
-        base["OBJECT"] = (result.source_name, "Observed source")
-    if result.mjd is not None:
-        mjd = result.mjd
+    observation = result.observation
+    if observation.source_name is not None:
+        base["OBJECT"] = (observation.source_name, "Observed source")
+    if observation.mjd is not None:
+        mjd = observation.mjd
         base["MJD-OBS"] = (mjd, "MJD of the first sample")
         base["DATE-OBS"] = (Time(mjd, format="mjd").isot, "UTC of the first sample")
-    if result.mean_elevation is not None:
+    if observation.mean_elevation is not None:
         base["MEANEL"] = (
-            result.mean_elevation,
+            observation.mean_elevation,
             "[deg] mean elevation of the boresight",
         )
     base.update(extra_header or {})
@@ -217,12 +218,11 @@ def write_map(
         # in the unit of the map
         error_hdr.update(_image_keywords(result))
         comment = "Error of the pixel (1 sigma)"
-        if result.error_sims is not None:
+        if result.noise_sims is not None:
             comment += " from noise simulations"
-            error_hdr["NSIMS"] = (result.error_sims, "Noise simulations")
-        if result.error_failed is not None:
+            error_hdr["NSIMS"] = (result.noise_sims.n_sims, "Noise simulations")
             error_hdr["NFAILED"] = (
-                result.error_failed,
+                result.noise_sims.n_failed,
                 "Simulations that did not converge",
             )
         error_hdr["COMMENT"] = f"{comment}."
@@ -234,10 +234,10 @@ def write_map(
     if calibration is not None:
         hdus.append(_header_only_hdu("CALIB", calibration))
     solver = {
-        "NITER": (result.n_iter, "Iterations of the solver"),
-        "RESID": (result.residual, "Final relative residual"),
-        "CONVERGD": (result.converged, "The solver reached the tolerance"),
-        "SOLVER": (result.solver, "Solver of the map: cg, minres or binned"),
+        "NITER": (result.solver.n_iter, "Iterations of the solver"),
+        "RESID": (result.solver.residual, "Final relative residual"),
+        "CONVERGD": (result.solver.converged, "The solver reached the tolerance"),
+        "SOLVER": (result.solver.name, "Solver of the map: cg, minres or binned"),
     }
     hdus.append(_header_only_hdu("MAPMAKING", solver | (mapmaking or {})))
 
@@ -266,18 +266,18 @@ def read_map(path: str | Path) -> MapResult:
     Returns
     -------
     :class:`~tolomeo.mapmaking.MapResult`
-        ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``n_iter``,
-        ``residual``, ``converged`` and ``solver`` from ``NITER``, ``RESID``,
-        ``CONVERGD`` and ``SOLVER`` of the ``"MAPMAKING"`` extension; the geometry
+        ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``solver`` from
+        ``SOLVER``, ``NITER``, ``RESID`` and ``CONVERGD`` of the ``"MAPMAKING"``
+        extension; the geometry
         rebuilt from the header of the map: the
         pixel size from ``CDELT2``, the frame from ``FRAME``, and the centre and the
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
         written before it existed, is read as ``"radec"``. ``weights`` and ``error`` come
-        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``error_sims`` and
-        ``error_failed`` from ``NSIMS`` and ``NFAILED`` of the latter, ``unit`` and
-        ``source_name`` from the keywords ``BUNIT`` and ``OBJECT``, ``mjd`` and ``mean_elevation`` from ``MJD-OBS`` and
-        ``MEANEL``; a file without them gives None. ``gain`` comes from the
+        from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``noise_sims`` from ``NSIMS``
+        and ``NFAILED`` of the latter, ``unit`` from the keyword ``BUNIT`` and
+        ``observation`` from ``OBJECT``, ``MJD-OBS`` and ``MEANEL``; a file without them
+        gives None. ``gain`` comes from the
         ``"GAIN"`` extension and the beam in the header of the map
         (:func:`_read_gain`), None without that extension.
         ``frequency`` comes from ``FREQ``, None without it. ``temperature_type``
@@ -308,11 +308,13 @@ def read_map(path: str | Path) -> MapResult:
             image = data.astype(np.float64)
             hits = hdul["HITS"].data.astype(np.int64)
             header = hdul[0].header
-            solver = hdul["MAPMAKING"].header
-            n_iter = solver["NITER"]
-            residual = solver["RESID"]
-            converged = bool(solver["CONVERGD"])
-            solver_name = solver["SOLVER"]
+            solver_header = hdul["MAPMAKING"].header
+            solver = SolverInfo(
+                name=solver_header["SOLVER"],
+                n_iter=solver_header["NITER"],
+                residual=solver_header["RESID"],
+                converged=bool(solver_header["CONVERGD"]),
+            )
 
             frame = header.get("FRAME", "radec")  # files written before: radec
             if frame == "azel":
@@ -338,11 +340,15 @@ def read_map(path: str | Path) -> MapResult:
         if "WEIGHTS" in hdul:
             weights = hdul["WEIGHTS"].data.astype(np.float64)
 
-        error, error_sims, error_failed = None, None, None
+        error, noise_sims = None, None
         if "ERROR" in hdul:
             error = hdul["ERROR"].data.astype(np.float64)
-            error_sims = hdul["ERROR"].header.get("NSIMS")
-            error_failed = hdul["ERROR"].header.get("NFAILED")
+            error_header = hdul["ERROR"].header
+            if "NSIMS" in error_header:  # not in a binned map
+                noise_sims = NoiseSims(
+                    n_sims=error_header["NSIMS"],
+                    n_failed=error_header.get("NFAILED", 0),
+                )
 
         gain = None
         if "GAIN" in hdul:
@@ -356,22 +362,20 @@ def read_map(path: str | Path) -> MapResult:
         return MapResult(
             image=image,
             hits=hits,
-            n_iter=n_iter,
-            residual=residual,
-            geometry=geometry,
             weights=weights,
             error=error,
-            error_sims=error_sims,
-            error_failed=error_failed,
-            converged=converged,
-            solver=solver_name,
+            geometry=geometry,
             unit=unit,
             temperature_type=temperature_type,
             frequency=header.get("FREQ"),
-            source_name=header.get("OBJECT"),
-            mjd=header.get("MJD-OBS"),
-            mean_elevation=header.get("MEANEL"),
             gain=gain,
+            solver=solver,
+            noise_sims=noise_sims,
+            observation=Observation(
+                source_name=header.get("OBJECT"),
+                mjd=header.get("MJD-OBS"),
+                mean_elevation=header.get("MEANEL"),
+            ),
         )
 
 

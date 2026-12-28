@@ -6,7 +6,7 @@ from tests.common import DEC0, RA0, round_beam
 from tolomeo._lib.units import _ARCSEC_PER_RAD
 from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, Observation, SolverInfo
 
 GEOMETRY = MapGeometry(nx=4, ny=3, pixel_size=10.0, center=(RA0, DEC0))
 SHAPE = (3, 4)  # (ny, nx)
@@ -17,10 +17,8 @@ def _map_result(**kwargs):
     fields = {
         "image": np.zeros(SHAPE),
         "hits": np.ones(SHAPE, dtype=np.int64),
-        "n_iter": 3,
-        "residual": 1e-4,
         "geometry": GEOMETRY,
-        "solver": "cg",
+        "solver": SolverInfo(name="cg", n_iter=3, residual=1e-4),
         "weights": np.ones(SHAPE),
     }
     return MapResult(**(fields | kwargs))
@@ -36,9 +34,10 @@ def test_map_result_defaults():
 
     assert result.weights is None
     assert result.error is None
-    assert result.converged
+    assert result.noise_sims is None
+    assert result.solver.converged
     assert result.unit is None
-    assert result.source_name is None
+    assert result.observation == Observation()
 
 
 @pytest.mark.parametrize("name", ["image", "hits", "weights", "error"])
@@ -56,21 +55,27 @@ def test_map_result_without_solver_raises():
         MapResult(
             image=np.zeros(SHAPE),
             hits=np.ones(SHAPE, dtype=np.int64),
-            n_iter=3,
-            residual=1e-4,
             geometry=GEOMETRY,
         )
 
 
-@pytest.mark.parametrize("solver", ["CG", "gc"])
-def test_map_result_invalid_solver_raises(solver):
-    with pytest.raises(ValidationError, match=r"solver"):
-        _map_result(solver=solver)
+@pytest.mark.parametrize("name", ["CG", "gc"])
+def test_solver_info_invalid_name_raises(name):
+    with pytest.raises(ValidationError, match=r"name"):
+        SolverInfo(name=name, n_iter=3, residual=1e-4)
+
+
+@pytest.mark.parametrize("name", ["n_iter", "mjd", "error_sims"])
+def test_map_result_refuses_the_fields_of_its_parts(name):
+    # Ignored without a word, a map would lose the value: they belong to the solver, the
+    # observation and the simulations.
+    with pytest.raises(ValidationError, match=name):
+        _map_result(**{name: 3})
 
 
 def test_map_result_is_frozen():
     with pytest.raises(ValidationError):
-        _map_result().n_iter = 5
+        _map_result().unit = "K"
 
 
 # -----------------------------------------------------------------------------
@@ -174,10 +179,8 @@ def test_map_result_to_jy_per_pixel_sums_to_the_flux_density():
     result = MapResult(
         image=image,
         hits=np.ones((64, 64), dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=geometry,
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         unit="Jy/beam",
         gain=gain,
     )
@@ -289,6 +292,7 @@ def test_map_result_to_the_effective_gain_of_a_smoothed_map():
 
 
 def test_map_result_to_keeps_the_mjd():
-    result = _map_result(unit="K", mjd=60765.9201)
+    observation = Observation(mjd=60765.9201)
+    result = _map_result(unit="K", observation=observation)
 
-    assert result.to("mK").mjd == 60765.9201
+    assert result.to("mK").observation == observation

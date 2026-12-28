@@ -18,7 +18,7 @@ from tolomeo.calibration._planetary import (
 )
 from tolomeo.coordinates._ephemeris import body_ephemeris
 from tolomeo.instrument import Bandpass
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, Observation, SolverInfo
 
 MJD = 60600.9
 
@@ -211,14 +211,11 @@ def test_antenna_gain_takes_the_time_and_the_elevation_of_the_map():
     sky_map = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=square_geometry(64, 2.0),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         weights=np.ones(image.shape),
         unit="K",
-        mjd=MJD - 0.01,
-        mean_elevation=52.5,
+        observation=Observation(mjd=MJD - 0.01, mean_elevation=52.5),
     )
 
     result = antenna_gain(sky_map, 20.0)

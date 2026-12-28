@@ -9,7 +9,7 @@ from matplotlib.patches import Ellipse
 from tests.common import DEC0, RA0
 from tolomeo.calibration import Beam
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, SolverInfo
 from tolomeo.plotting import plot_map
 
 rng = np.random.default_rng(31)
@@ -29,10 +29,8 @@ def _map_result(
     return MapResult(
         image=image,
         hits=np.full((NY, NX), 10) if hits is None else hits,
-        n_iter=5,
-        residual=1e-4,
         geometry=GEOMETRY,
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=5, residual=1e-4),
         unit=unit,
         temperature_type=temperature_type,
         error=error,

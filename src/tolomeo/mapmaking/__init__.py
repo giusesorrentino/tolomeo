@@ -1,12 +1,15 @@
 from ._destriper import Baselines, destripe, destriped_map, remove_baselines
 from ._maps import binned_map, gls_map
 from ._noise import InverseNoise, estimate_inverse_noise
-from ._results import MapResult
+from ._results import MapResult, NoiseSims, Observation, SolverInfo
 
 __all__ = [
     "Baselines",
     "InverseNoise",
     "MapResult",
+    "NoiseSims",
+    "Observation",
+    "SolverInfo",
     "binned_map",
     "destripe",
     "destriped_map",

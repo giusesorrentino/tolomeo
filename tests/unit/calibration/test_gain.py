@@ -28,7 +28,7 @@ from tolomeo.calibration._gain import (
     _resolve_gain,
 )
 from tolomeo.instrument import Bandpass
-from tolomeo.mapmaking import MapResult
+from tolomeo.mapmaking import MapResult, SolverInfo
 
 # made-up results of a fit
 BEAM = Beam(
@@ -816,10 +816,8 @@ def test_antenna_gain_of_a_map_in_mk_is_in_k_per_jy():
     sky_map = MapResult(
         image=image,
         hits=hits,
-        n_iter=1,
-        residual=0.0,
         geometry=square_geometry(64, 2.0),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         weights=np.ones(image.shape),
         unit="mK",
     )
@@ -837,10 +835,8 @@ def test_antenna_gain_uses_the_error_of_the_map():
     sky_map = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=square_geometry(64, 2.0),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         weights=np.full(image.shape, (5 * noise) ** -2),
         error=np.full(image.shape, noise),
         unit="K",
@@ -863,10 +859,8 @@ def test_antenna_gain_error_of_the_map_is_never_made_smaller(factor, expected):
     from_weights = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=square_geometry(64, 2.0),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         weights=np.ones(image.shape),
         unit="K",
     )
@@ -898,10 +892,8 @@ def test_antenna_gain_of_a_map_not_in_temperature_raises():
     sky_map = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
-        n_iter=1,
-        residual=0.0,
         geometry=square_geometry(64, 2.0),
-        solver="cg",
+        solver=SolverInfo(name="cg", n_iter=1, residual=0.0),
         unit="rad",
     )
 

@@ -70,7 +70,7 @@ def _assert_sky(result):
     observed = result.hits >= 5
     error = result.image[observed] - SKY[observed]
 
-    assert result.converged
+    assert result.solver.converged
     assert np.abs(error).max() < 0.02 * AMPLITUDE
     assert np.max(result.image[observed]) == np.max(result.image[CENTRAL])
 

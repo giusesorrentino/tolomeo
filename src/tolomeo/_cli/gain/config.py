@@ -237,7 +237,7 @@ class GainConfig(BaseModel):
         center of the band of MISTRAL.
     mjd : float, optional
         Modified Julian date of the observation, for the ephemeris of a planet.
-        Defaults to ``None``: the one of the map (``MapResult.mjd``, ``MJD-OBS`` in its
+        Defaults to ``None``: the one of the map (``observation.mjd``, ``MJD-OBS`` in its
         header), the MJD of its first sample.
     fit : FitConfig
         Options of the fit. Defaults to those of :class:`FitConfig`.

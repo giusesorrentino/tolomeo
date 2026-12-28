@@ -282,7 +282,7 @@ class AntennaGain(BaseModel):
         ``mean_elevation`` (``MEANEL``) of its map: the gain changes with the
         elevation, so it tells how far it is from that of a map it is applied to. Not
         the elevation of the map that carries the gain, which is
-        :attr:`MapResult.mean_elevation <tolomeo.mapmaking.MapResult.mean_elevation>`.
+        in :attr:`MapResult.observation <tolomeo.mapmaking.MapResult.observation>`.
         Defaults to ``None``: not known.
     beam : Beam, optional
         The beam fitted on the map of the calibrator. With the frequency of the map,
@@ -678,7 +678,7 @@ def _cutout(
     data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
     hits = sky_map.hits[rows, cols].astype(np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
-        if sky_map.solver == "binned" and sky_map.error is not None:
+        if sky_map.solver.name == "binned" and sky_map.error is not None:
             # the noise of one sample: the median of the std of the pixels, which near a
             # bright source also holds the change of the signal across the pixel
             std = sky_map.error[rows, cols] * np.sqrt(hits)
@@ -932,7 +932,7 @@ def antenna_gain(
         halo_fwhm=float(rho * np.sqrt(fwhm_x * fwhm_y)),
     )
     source = Calibrator(
-        name=sky_map.source_name,
+        name=sky_map.observation.source_name,
         flux=float(flux),
         flux_error=None if flux_error is None else float(flux_error),
         diameter=float(diameter),
@@ -955,8 +955,8 @@ def antenna_gain(
         stat_error=float(errors[0] * to_kelvin / flux),
         model_error=model_error,
         frequency=frequency,
-        mjd=sky_map.mjd,
-        mean_elevation=sky_map.mean_elevation,
+        mjd=sky_map.observation.mjd,
+        mean_elevation=sky_map.observation.mean_elevation,
         beam=beam,
         source=source,
         fit=quality,

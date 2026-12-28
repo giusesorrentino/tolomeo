@@ -79,13 +79,14 @@ class GainPipeline:
 
         source = config.source
         if source.body is not None:
-            if config.mjd is None and calibrator_map.mjd is None:
+            mjd = config.mjd
+            if mjd is None:
+                mjd = calibrator_map.observation.mjd
+            if mjd is None:
                 raise ValueError(
                     f"The map {config.map} has no MJD-OBS, which the ephemeris of "
                     f"{source.body} needs: give `mjd` in the YAML file."
                 )
-
-            mjd = config.mjd if config.mjd is not None else calibrator_map.mjd
 
             gain = planet_gain(
                 sky_map=calibrator_map,
