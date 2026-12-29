@@ -1,6 +1,8 @@
+import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from astropy.stats import mad_std
 from astropy.visualization.wcsaxes import WCSAxes
 from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
@@ -11,6 +13,7 @@ from tolomeo.calibration import Beam
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import MapResult, SolverInfo
 from tolomeo.plotting import plot_map
+from tolomeo.plotting._map import _smooth
 
 rng = np.random.default_rng(31)
 
@@ -41,6 +44,58 @@ def _map_result(
 def _image_data(fig):
     """The array drawn by ``imshow`` on the main axes."""
     return fig.axes[0].get_images()[0].get_array()
+
+
+# -----------------------------------------------------------------------------
+# _smooth
+# -----------------------------------------------------------------------------
+
+
+def test_smooth_keeps_a_constant_map():
+    # Also next to a hole and at the edges; a NaN of the image does not spread.
+    weights = rng.uniform(1, 5, (NY, NX))
+    weights[5:8, 6:9] = 0
+    image = np.where(weights > 0, 3.0, np.nan)
+
+    smoothed, error = _smooth(image, weights, sigma=2.0)
+
+    np.testing.assert_allclose(smoothed, image, rtol=1e-12)
+    np.testing.assert_array_equal(np.isnan(error), weights == 0)
+
+
+def test_smooth_is_the_weighted_mean():
+    # Against the sums of the docstring, pixel by pixel. The weights change by a factor
+    # of 20 in the middle of the map: with equal ones the sums of g and g**2 would be
+    # proportional, and a wrong width of the second would not be seen.
+    sigma = 1.5
+    weights = rng.uniform(1, 2, (NY, NX))
+    weights[:, NX // 2 :] *= 20
+    image = rng.standard_normal((NY, NX))
+    y, x = np.mgrid[:NY, :NX]
+
+    smoothed, error = _smooth(image, weights, sigma)
+
+    for iy, ix in [(0, 0), (8, 9), (8, 10), (4, 8), (NY - 1, 12)]:
+        r2 = (x - ix) ** 2 + (y - iy) ** 2
+        gw = np.exp(-r2 / (2 * sigma**2)) / (2 * np.pi * sigma**2) * weights
+        assert smoothed[iy, ix] == pytest.approx(
+            np.sum(gw * image) / np.sum(gw), abs=1e-3
+        )
+        assert error[iy, ix] == pytest.approx(
+            np.sqrt(np.sum(gw**2 / weights)) / np.sum(gw), rel=1e-3
+        )
+
+
+def test_smooth_does_not_depend_on_the_unit():
+    # From K to nK the weights become 1e18 times smaller: small is not zero.
+    weights = rng.uniform(1, 5, (NY, NX))
+    image = rng.standard_normal((NY, NX))
+
+    smoothed, error = _smooth(image, weights, sigma=2.0)
+    smoothed_nk, error_nk = _smooth(1e9 * image, weights / 1e18, sigma=2.0)
+
+    np.testing.assert_allclose(smoothed_nk, 1e9 * smoothed, rtol=1e-9)
+    np.testing.assert_allclose(error_nk, 1e9 * error, rtol=1e-9)
 
 
 # -----------------------------------------------------------------------------
@@ -431,3 +486,87 @@ def test_plot_map_beam_with_given_limits():
     assert ellipse.center == pytest.approx((-0.5 + 0.16, -0.4 + 0.16 * 0.8))
 
     plt.close(fig)
+
+
+# FWHM of 0.5 arcmin on pixels of 6 arcsec, as a standard deviation in pixels
+SMOOTH_SIGMA = 30 / np.sqrt(8 * np.log(2)) / 6
+
+
+@pytest.mark.parametrize("smooth", [30, "0.5 arcmin", 0.5 * u.arcmin])
+def test_plot_map_smooth(smooth):
+    # Without an error the weights are the hits, which are integers; the median is the
+    # one of the smoothed map.
+    result = _map_result(hits=rng.integers(5, 50, (NY, NX)))
+
+    fig = plot_map(result, smooth=smooth)
+
+    smoothed, _ = _smooth(result.image, result.hits.astype(float), SMOOTH_SIGMA)
+    expected = smoothed - np.median(smoothed)
+    np.testing.assert_allclose(_image_data(fig), expected, rtol=1e-9, atol=1e-12)
+
+    plt.close(fig)
+
+
+def test_plot_map_smooth_uses_only_the_pixels_shown():
+    # The pixels with few hits, or without an error, do not enter the mean.
+    hits = np.full((NY, NX), 100)
+    hits[:, :3] = 1
+    image = np.where(hits > 1, 2.0, 1e6)
+    error = np.ones((NY, NX))
+    image[8, 10], error[8, 10] = 1e6, 0.0
+    image[4, 12], error[4, 12] = 1e6, np.nan
+    result = _map_result(image=image, hits=hits, error=error)
+
+    fig = plot_map(result, smooth=30, offset=None, crop=False)
+
+    drawn = _image_data(fig).filled(np.nan)
+    expected = np.where(image == 2, 2.0, np.nan)
+    np.testing.assert_allclose(drawn, expected, rtol=1e-12)
+
+    plt.close(fig)
+
+
+def test_plot_map_smooth_snr():
+    # The smoothed image over its own error, with a scatter of 1: the noise of a map is
+    # correlated, and an error that is too low by the same factor everywhere is not seen.
+    error = rng.uniform(1, 2, (NY, NX))
+    image = error * rng.standard_normal((NY, NX))
+
+    fig = plot_map(_map_result(image=image, error=error), "snr", smooth=30)
+    fig_low = plot_map(_map_result(image=image, error=error / 5), "snr", smooth=30)
+
+    smoothed, smoothed_error = _smooth(image, 1 / error**2, SMOOTH_SIGMA)
+    ratio = (smoothed - np.median(smoothed)) / smoothed_error
+    np.testing.assert_allclose(_image_data(fig), ratio / mad_std(ratio), rtol=1e-9)
+    np.testing.assert_allclose(_image_data(fig_low), _image_data(fig), rtol=1e-9)
+
+    plt.close(fig)
+    plt.close(fig_low)
+
+
+@pytest.mark.parametrize("coords, unit", [("offset", 60), ("world", 6)])
+def test_plot_map_smooth_widens_the_beam(coords, unit):
+    # In quadrature, on both axes.
+    fig = plot_map(
+        _map_result(), coords=coords, beam=(40.0, 16.0, -34.0), smooth="0.5 arcmin"
+    )
+
+    (ellipse,) = _beams(fig)
+    assert ellipse.width == pytest.approx(50 / unit)  # 30, 40, 50
+    assert ellipse.height == pytest.approx(34 / unit)  # 16, 30, 34
+    assert ellipse.angle == pytest.approx(-34.0)
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("smooth", [0, -10, "0 arcmin", np.nan, np.inf])
+def test_plot_map_smooth_not_positive_raises(smooth):
+    with pytest.raises(ValueError, match="`smooth` must be positive"):
+        plot_map(_map_result(), smooth=smooth)
+
+
+@pytest.mark.parametrize("field", ["hits", "error", "weights"])
+def test_plot_map_smooth_of_another_field_raises(field):
+    result = _map_result(error=np.ones((NY, NX)), weights=np.ones((NY, NX)))
+    with pytest.raises(ValueError, match="`smooth` is only for"):
+        plot_map(result, field, smooth=30)

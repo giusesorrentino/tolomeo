@@ -6,12 +6,16 @@ from typing import Literal
 import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
+from astropy.stats import mad_std
 from matplotlib.axes import Axes
 from matplotlib.colors import Colormap, ListedColormap
 from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
 from mpl_toolkits.axes_grid1 import make_axes_locatable
+from numpy.typing import NDArray
+from scipy.ndimage import gaussian_filter
 
+from .._lib.units import _FWHM2SIGMA, _to_unit
 from .._typing import PlotCoords, TemperatureType
 from ..calibration._gain import Beam
 from ..mapmaking import MapResult
@@ -102,6 +106,61 @@ def _colorbar_label(
     return rf"Signal [${symbol}$]"
 
 
+def _smooth(
+    image: NDArray[np.float64], weights: NDArray[np.float64], sigma: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""
+    Smooth a map with a round Gaussian, without the pixels that have no weight.
+
+    Every pixel becomes the weighted mean of the ones around it,
+
+    .. math::
+
+        s_p = \frac{\sum_q g_{pq}\, w_q\, m_q}{\sum_q g_{pq}\, w_q},
+        \qquad
+        \sigma_{s,p} = \frac{\sqrt{\sum_q g_{pq}^2\, w_q}}{\sum_q g_{pq}\, w_q},
+
+    with :math:`m` the ``image``, :math:`w` the ``weights`` and :math:`g` the Gaussian.
+    The denominator keeps a constant map constant, also at the edges and around the
+    holes. The square of a Gaussian of unit sum is again a Gaussian, of width
+    :math:`\sigma / \sqrt{2}`, over :math:`4 \pi \sigma^2`.
+
+    Parameters
+    ----------
+    image : :class:`~numpy.ndarray` of float64
+        The map. Its value does not matter where ``weights`` is 0: it can be NaN.
+        Shape ``(ny, nx)``.
+    weights : :class:`~numpy.ndarray` of float64
+        Inverse of the variance of every pixel, 0 for the pixels to leave out. Finite.
+        Shape ``(ny, nx)``.
+    sigma : float
+        Standard deviation of the Gaussian, in pixels.
+
+    Returns
+    -------
+    smoothed : :class:`~numpy.ndarray` of float64
+        :math:`s_p`, NaN where ``weights`` is 0. Shape ``(ny, nx)``.
+    error : :class:`~numpy.ndarray` of float64
+        :math:`\sigma_{s,p}`, the error of ``smoothed`` if the noise of the pixels were
+        independent, NaN where ``weights`` is 0. It has a meaning only if ``weights`` is
+        the inverse of the variance, not just proportional to it. Shape ``(ny, nx)``.
+    """
+    # a NaN would spread to all the pixels around it, even with a weight of 0
+    used = weights > 0
+    image = np.where(used, image, 0.0)
+
+    num = gaussian_filter(weights * image, sigma, mode="constant")
+    den = gaussian_filter(weights, sigma, mode="constant")
+    smoothed = np.divide(num, den, where=used, out=np.full_like(num, np.nan))
+
+    # the sum of g**2 * weights: g**2 is a narrower Gaussian
+    num_var = gaussian_filter(weights, sigma / np.sqrt(2), mode="constant")
+    num_var /= 4 * np.pi * sigma**2
+    error = np.divide(np.sqrt(num_var), den, where=used, out=np.full_like(num, np.nan))
+
+    return smoothed, error
+
+
 def plot_map(
     result: MapResult,
     field: Literal["image", "error", "weights", "hits", "snr"] = "image",
@@ -119,8 +178,9 @@ def plot_map(
     contour: bool = False,
     beam: float | tuple[float, float, float] | Beam | None = None,
     beam_color: str = "yellow",
+    smooth: float | str | u.Quantity | None = None,
 ) -> Figure:
-    """
+    r"""
     Plot a map, with its colorbar.
 
     Only the pixels observed with at least ``min_hits_frac`` of the largest number of
@@ -199,6 +259,14 @@ def plot_map(
         Colour of the beam, any colour of matplotlib: one that stands out on the
         colour of zero in ``cmap``, where the beam is drawn. Defaults to
         ``"yellow"``, for the dark zero of ``"afmhot"``.
+    smooth : float, str or :class:`~astropy.units.Quantity`, optional
+        FWHM of the round Gaussian that smooths the map before ``offset``, to bring out
+        the extended emission. A number is in arcsec; ``"1 arcmin"`` or a quantity is
+        converted to arcsec. It is the width of the Gaussian, not the final resolution,
+        which is ``sqrt(fwhm_beam**2 + smooth**2)``: ``beam`` is the one of the map before
+        the smoothing, and is drawn with the final resolution. Only for the ``"image"``
+        and the ``"snr"`` (see Notes). In a map in ``Jy/beam`` the values stay per beam
+        of the map before the smoothing. Defaults to ``None``: no smoothing.
 
     Returns
     -------
@@ -210,10 +278,29 @@ def plot_map(
     ValueError
         If ``field`` is not valid or ``result`` does not have it (for ``"snr"``, the
         ``error``), if ``coords`` is not valid or is ``"world"`` for a map in the ``"azel"``
-        frame, if ``min_hits_frac`` is not between 0 and 1, or if no pixel shown has a
-        finite value.
+        frame, if ``min_hits_frac`` is not between 0 and 1, if no pixel shown has a
+        finite value, or if ``smooth`` is not positive or is given with a ``field`` that
+        is not the ``"image"`` or the ``"snr"``.
     NotImplementedError
         If ``coords`` is ``"pixel"``.
+
+    Notes
+    -----
+    With ``smooth`` every pixel is the mean of the pixels shown around it, weighted with
+    the Gaussian and with the inverse of their variance (their ``hits``, for a map
+    without an ``error``). The ``"snr"`` is not the smoothed ratio, but the smoothed
+    image :math:`s_p` over its own error:
+
+    .. math::
+
+        \mathrm{SNR}_p = \frac{s_p}{f\,\sigma_{s,p}},
+
+    where :math:`\sigma_{s,p}` is the error for independent pixels (see
+    :func:`~tolomeo.plotting._map._smooth`). The noise of a map is correlated between
+    the pixels, and on the large scales it is higher than that: :math:`f` is the robust
+    standard deviation of :math:`s_p / \sigma_{s,p}` over the pixels shown, so that the
+    SNR of the noise has a standard deviation of 1. Emission that fills a large part of
+    the map raises :math:`f`, and the SNR is then too low.
     """
     if field not in ("image", "error", "weights", "hits", "snr"):
         raise ValueError(
@@ -224,6 +311,15 @@ def plot_map(
         raise ValueError(
             f"`coords` must be 'offset', 'world' or 'pixel', got {coords!r}."
         )
+    if smooth is not None:
+        if field not in ("image", "snr"):
+            raise ValueError(
+                "`smooth` is only for the 'image' and the 'snr': `field` cannot be "
+                f"{field!r}."
+            )
+        smooth = _to_unit(smooth, u.arcsec)
+        if not 0 < smooth < np.inf:
+            raise ValueError(f"`smooth` must be positive, got {smooth} arcsec.")
 
     # the WCS of an azel map has linear axes (azimuth and elevation offsets), not RA
     # and Dec
@@ -268,6 +364,18 @@ def plot_map(
 
     data = np.where(good, data, np.nan)
 
+    if smooth is not None:
+        if result.error is None:
+            weights = np.where(good, result.hits, 0.0)
+        else:
+            used = good & (result.error > 0)
+            weights = np.divide(
+                1, result.error**2, where=used, out=np.zeros_like(result.error)
+            )
+
+        sigma = _FWHM2SIGMA * smooth / result.geometry.pixel_size
+        data, smooth_error = _smooth(result.image, weights, sigma)
+
     # the zero of the map is not fixed by the GLS (a constant added to the whole map does
     # not change the cleaned TOD): set it to the median of the observed pixels, or to a
     # given value
@@ -278,7 +386,16 @@ def plot_map(
             data = data - offset
 
     if field == "snr":
-        data = np.divide(data, result.error, where=good, out=np.full_like(data, np.nan))
+        data = np.divide(
+            data,
+            result.error if smooth is None else smooth_error,
+            where=good,
+            out=np.full_like(data, np.nan),
+        )
+
+        # the noise is correlated between the pixels: its scatter gives the real error
+        if smooth is not None:
+            data /= mad_std(data, ignore_nan=True)
 
     geometry = result.geometry
 
@@ -398,8 +515,10 @@ def plot_map(
 
             factor = 60 if coords == "offset" else geometry.pixel_size
 
-            fwhm_major = beam[0] / factor
-            fwhm_minor = beam[1] / factor
+            # the smoothing widens both axes, in quadrature
+            widening = 0.0 if smooth is None else smooth
+            fwhm_major = np.hypot(beam[0], widening) / factor
+            fwhm_minor = np.hypot(beam[1], widening) / factor
             angle = beam[2]
 
             # in the lower left corner of the final limits
