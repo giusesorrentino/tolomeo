@@ -11,6 +11,10 @@ updates:
       prefix: "chore"
     labels:
       - "maintenance"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
   - package-ecosystem: "uv"
     directory: "/"
     schedule:

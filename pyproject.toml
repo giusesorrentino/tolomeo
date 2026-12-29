@@ -42,6 +42,7 @@ dev = [
     "matplotlib>=3.11.2", # the plot extra, for the tests
     "pre-commit>=4.6.2",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.0",
     "spin>=0.18",
 ]
@@ -77,10 +78,17 @@ filterwarnings = [
     'ignore:The global interpreter lock \(GIL\) has been enabled:RuntimeWarning',
 ]
 
+[tool.coverage.run]
+branch = true
+source = ["tolomeo"]
+# read_scan and read_skydip read the files in other processes: without this their
+# coverage would be missing
+concurrency = ["multiprocessing", "thread"]
+parallel = true
+
 [tool.repo-review]
 ignore = [
     "PY004",  # no docs folder yet
-    "GH100",  # no GitHub Actions yet
     "MY100",  # tolomeo currently does not use a type checker
     "PC140",  # tolomeo currently does not use a type checker
 ]
