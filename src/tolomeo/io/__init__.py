@@ -4,10 +4,9 @@ from ._gain import read_gain, write_gain
 from ._map import convert_map, header_table, read_map, write_map
 from ._output import output_path
 from ._scan import read_scan
-from ._skydip import SkyDip, read_skydip
+from ._skydip import read_skydip
 
 __all__ = [
-    "SkyDip",
     "convert_map",
     "header_table",
     "output_path",

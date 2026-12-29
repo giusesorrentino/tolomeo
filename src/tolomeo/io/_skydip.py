@@ -2,32 +2,18 @@ from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from os import cpu_count
 from pathlib import Path
-from typing import NamedTuple
 
 import numpy as np
 from astropy.io import fits
-from numpy.typing import NDArray
 
 from .._lib.messages import _warn
+from ..calibration import SkyDip
 from ._scan import _read_angle, _read_channel_ids
 
-__all__ = ["SkyDip", "read_skydip"]
+__all__ = ["read_skydip"]
 
 # a file with fewer valid samples is skipped (as in the skydip of mistral2roma)
 _MIN_SAMPLES = 20
-
-
-class SkyDip(NamedTuple):
-    """
-    Valid samples of one skydip FITS file.
-
-    ``el`` and ``signal`` have the same number of rows, and ``signal`` one column per
-    entry of ``channel_ids``.
-    """
-
-    el: NDArray[np.float64]  # (n_samples,), radians
-    signal: NDArray[np.float64]  # (n_samples, n_det), raw units
-    channel_ids: NDArray[np.int64]  # (n_det,), ids of the columns of signal, sorted
 
 
 def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[SkyDip]:
@@ -45,7 +31,7 @@ def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[SkyDip]:
 
     Returns
     -------
-    list of :class:`SkyDip`
+    list of :class:`~tolomeo.calibration.SkyDip`
         One per usable file, in the order of ``skydip`` and, inside a directory, of
         the file names; a file reached twice (a directory and one of its files) is read
         once. Only the samples with
@@ -123,7 +109,7 @@ def _read_skydip_file(file: Path) -> SkyDip | None:
 
     Returns
     -------
-    :class:`SkyDip` or None
+    :class:`~tolomeo.calibration.SkyDip` or None
         None if the file has to be skipped (see :func:`read_skydip`).
     """
     try:

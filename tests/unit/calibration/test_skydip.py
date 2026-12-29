@@ -2,8 +2,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo.calibration import Responsivity, skydip_responsivity
-from tolomeo.io import SkyDip
+from tolomeo.calibration import Responsivity, SkyDip, skydip_responsivity
 
 T_ATM = 267.0
 TAU_ATM = 0.16

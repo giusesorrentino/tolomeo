@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -9,11 +9,20 @@ from pydantic import BaseModel, ConfigDict
 
 from .._lib.messages import _warn
 
-# io imports calibration (the gain): here SkyDip is only an annotation
-if TYPE_CHECKING:
-    from ..io._skydip import SkyDip
+__all__ = ["Responsivity", "SkyDip", "skydip_responsivity"]
 
-__all__ = ["Responsivity", "skydip_responsivity"]
+
+class SkyDip(NamedTuple):
+    """
+    Valid samples of one skydip FITS file.
+
+    ``el`` and ``signal`` have the same number of rows, and ``signal`` one column per
+    entry of ``channel_ids``.
+    """
+
+    el: NDArray[np.float64]  # (n_samples,), radians
+    signal: NDArray[np.float64]  # (n_samples, n_det), raw units
+    channel_ids: NDArray[np.int64]  # (n_det,), ids of the columns of signal, sorted
 
 
 class Responsivity(BaseModel):
@@ -68,7 +77,7 @@ def skydip_responsivity(
 
     Parameters
     ----------
-    skydips : sequence of :class:`~tolomeo.io.SkyDip`
+    skydips : sequence of :class:`~tolomeo.calibration.SkyDip`
         From :func:`~tolomeo.io.read_skydip`. They must have the same
         ``channel_ids``: the median is taken detector by detector.
     T_atm : float or array_like
