@@ -1,4 +1,5 @@
 import re
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -32,6 +33,9 @@ CMB_RGB_FILE = (
 
 # levels of the contours of `plot_map`, as fractions of the peak of the pixels shown
 _CONTOUR_FRACTIONS = (0.1, 0.3, 0.5, 0.7, 0.9)
+
+# levels of the contours of the SNR: 3 sigma, then each one twice the one before
+_SNR_CONTOURS = 3 * 2 ** np.arange(12)
 
 # characters that LaTeX treats as special, escaped in a unit that astropy cannot read
 _LATEX_SPECIAL = re.compile(r"([_%&#$])")
@@ -175,7 +179,7 @@ def plot_map(
     xlim: tuple[float, float] | None = None,
     ylim: tuple[float, float] | None = None,
     crop: bool = True,
-    contour: bool = False,
+    contour: bool | Sequence[float] = False,
     beam: float | tuple[float, float, float] | Beam | None = None,
     beam_color: str = "yellow",
     smooth: float | str | u.Quantity | None = None,
@@ -240,9 +244,12 @@ def plot_map(
         Set the limits not given in ``xlim`` and ``ylim`` to the smallest box that
         holds all the pixels shown, so that no grey border is left on its four sides;
         the rounded corners of the observed area stay grey. Defaults to ``True``.
-    contour : bool, optional
-        Draw contours at 10, 30, 50, 70 and 90 percent of the peak of the pixels
-        shown; none if the peak is not positive. Defaults to ``False``.
+    contour : bool or sequence of float, optional
+        Draw contours. True puts them at 3, 6, 12, 24, ... (each one twice the one
+        before) for the ``"snr"``, and at 10, 30, 50, 70 and 90 percent of the peak of the
+        pixels shown for the other fields. A sequence gives the levels, in any order, in
+        the units of the figure (after ``offset``); the negative ones are dashed. The
+        levels above the peak are not drawn. Defaults to ``False``.
     beam : float, tuple of 3 float, Beam or None, optional
         Beam to draw, as a hatched ellipse at its half maximum, in the lower left
         corner of the limits of the figure (it does not follow limits changed
@@ -446,15 +453,23 @@ def plot_map(
 
         im = ax.imshow(data, cmap=colormap, extent=extent, vmax=hi, vmin=lo)
 
-        # contours at fractions of the peak of the pixels shown (none if the peak is not
-        # positive). Same extent and origin as imshow, so the lines sit on the pixels;
-        # with "world" both are drawn in pixel coordinates
-        if contour:
+        # contours, none if they are all above the peak of the pixels shown. Same extent
+        # and origin as imshow, so the lines sit on the pixels; with "world" both are
+        # drawn in pixel coordinates
+        if contour is not False:
             peak = np.nanmax(data[good])
-            if peak > 0:
+
+            if contour is not True:
+                levels = np.sort(contour)
+            elif field == "snr":
+                levels = _SNR_CONTOURS
+            else:
+                levels = peak * np.asarray(_CONTOUR_FRACTIONS)
+
+            if levels.size > 0 and peak > levels[0]:
                 ax.contour(
                     np.ma.masked_invalid(data),
-                    levels=peak * np.asarray(_CONTOUR_FRACTIONS),
+                    levels=levels,
                     colors="k",
                     linewidths=0.6,
                     extent=extent,

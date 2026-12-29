@@ -360,9 +360,62 @@ def test_plot_map_hides_pixels_with_few_hits():
 
 
 def test_plot_map_contours():
-    fig = plot_map(_map_result(), contour=True, offset=None)
+    # At fractions of the peak.
+    result = _map_result()
 
-    assert len(fig.axes[0].collections) > 0
+    fig = plot_map(result, contour=True, offset=None)
+
+    (contours,) = fig.axes[0].collections
+    expected = np.array([0.1, 0.3, 0.5, 0.7, 0.9]) * result.image.max()
+    np.testing.assert_allclose(contours.levels, expected)
+
+    plt.close(fig)
+
+
+def test_plot_map_contours_of_the_snr():
+    # From 3 sigma, not from a fraction of the peak: a faint source next to a bright one
+    # has its contours too.
+    fig = plot_map(_map_result(error=np.full((NY, NX), 0.1)), "snr", contour=True)
+
+    (contours,) = fig.axes[0].collections
+    np.testing.assert_array_equal(contours.levels[:5], [3, 6, 12, 24, 48])
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("kind", [list, tuple, np.array])
+def test_plot_map_contours_at_the_levels_given(kind):
+    fig = plot_map(_map_result(), contour=kind([2.0, -0.1, 1.0]), offset=None)
+
+    (contours,) = fig.axes[0].collections
+    np.testing.assert_array_equal(contours.levels, [-0.1, 1.0, 2.0])
+    # (offset, dashes) of every level: the negative one is dashed
+    assert [dashes is not None for _, dashes in contours.get_linestyle()] == [
+        True,
+        False,
+        False,
+    ]
+
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "image, field, contour",
+    [
+        (None, "image", False),
+        (None, "image", []),
+        (None, "image", [100.0]),  # above the peak
+        (-np.arange(1.0, NX * NY + 1).reshape(NY, NX), "image", True),
+        (np.linspace(-1, 1, NX * NY).reshape(NY, NX), "snr", True),  # below 3 sigma
+    ],
+    ids=["false", "empty", "above_the_peak", "negative_map", "low_snr"],
+)
+def test_plot_map_without_contours(image, field, contour):
+    result = _map_result(image=image, error=np.ones((NY, NX)))
+
+    fig = plot_map(result, field, contour=contour, offset=None)
+
+    assert len(fig.axes[0].collections) == 0
 
     plt.close(fig)
 
