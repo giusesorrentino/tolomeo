@@ -1,6 +1,11 @@
 # Tolomeo
 
-`tolomeo` is derived from [ROMA](https://github.com/ilcarogna/MapMaker-ROMA) ([de Gasperis et al., 2005](https://doi.org/10.1051/0004-6361:20042512)), released under GPL-3.0-or-later; the derived parts are distributed here under MPL-2.0 with the author's permission.
+[![Linux Tests](https://github.com/giusesorrentino/tolomeo/actions/workflows/linux.yaml/badge.svg?branch=main)](https://github.com/giusesorrentino/tolomeo/actions/workflows/linux.yaml)
+[![codecov](https://codecov.io/gh/giusesorrentino/tolomeo/graph/badge.svg)](https://codecov.io/gh/giusesorrentino/tolomeo)
+![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL--2.0-blue)](LICENSE)
+
+`tolomeo` is derived from ROMA ([de Gasperis et al., 2005](https://doi.org/10.1051/0004-6361:20042512)), released under GPL-3.0-or-later; the derived parts are distributed here under MPL-2.0 with the author's permission.
 
 ## Installation
 
