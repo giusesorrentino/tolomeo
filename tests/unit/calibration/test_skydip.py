@@ -62,6 +62,14 @@ def test_skydip_responsivity_recovers_the_slope():
     np.testing.assert_array_equal(responsivity.channel_ids, CHANNEL_IDS)
 
 
+def test_skydip_responsivity_of_one_skydip():
+    # A skydip alone is a list of one.
+    responsivity = skydip_responsivity(_skydip(), T_atm=T_ATM, tau_atm=TAU_ATM)
+
+    np.testing.assert_allclose(responsivity.values, RESPONSIVITY)
+    np.testing.assert_array_equal(responsivity.channel_ids, CHANNEL_IDS)
+
+
 def test_skydip_responsivity_median_of_the_skydips():
     # Check that one anomalous skydip does not move the result: median, not mean.
     skydips = [_skydip(), _skydip(), _skydip(0.39 * RESPONSIVITY)]

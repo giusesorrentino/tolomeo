@@ -62,7 +62,7 @@ class Responsivity(BaseModel):
 
 
 def skydip_responsivity(
-    skydips: Sequence[SkyDip],
+    skydips: SkyDip | Sequence[SkyDip],
     *,
     T_atm: float | ArrayLike,
     tau_atm: float | ArrayLike,
@@ -77,9 +77,9 @@ def skydip_responsivity(
 
     Parameters
     ----------
-    skydips : sequence of :class:`~tolomeo.calibration.SkyDip`
-        From :func:`~tolomeo.io.read_skydip`. They must have the same
-        ``channel_ids``: the median is taken detector by detector.
+    skydips : :class:`~tolomeo.calibration.SkyDip` or sequence of them
+        From :func:`~tolomeo.io.read_skydip`, or one of them alone. They must have the
+        same ``channel_ids``: the median is taken detector by detector.
     T_atm : float or array_like
         Physical temperature of the atmosphere during the skydips, in kelvin: the
         temperature of the sky at infinite airmass. One value for all the skydips, or
@@ -104,6 +104,9 @@ def skydip_responsivity(
         used. A skydip is skipped, with a warning that gives its
         position in ``skydips``, if its ``T_sky`` does not change.
     """
+    # a SkyDip is a tuple: without this its fields would be taken for skydips
+    if isinstance(skydips, SkyDip):
+        skydips = [skydips]
     if not skydips:
         raise ValueError("No skydip given.")
 
