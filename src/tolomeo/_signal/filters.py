@@ -40,15 +40,13 @@ def gain(
     """
     Gain of the forward-backward filter (as ``sosfiltfilt`` applies it) at ``freqs``.
 
-    TODO: to implement.
-
     Parameters
     ----------
     freqs : :class:`~numpy.ndarray` of float64
         Frequencies in Hz, for example the bins of the inverse noise spectra.
         Shape ``(n_freqs,)``.
     fc, sample_rate, order, btype
-        As in :func:`_design`.
+        As in :func:`_apply`.
 
     Returns
     -------
@@ -57,14 +55,7 @@ def gain(
     """
     sos = butter(order, fc, btype=btype, fs=sample_rate, output="sos")
     _, h = freqz_sos(sos, worN=freqs, fs=sample_rate)
-    # 1. the filter: `_design(fc, sample_rate, order, btype)`.
-    # 2. the complex response of one pass, H(f), at exactly `freqs`:
-    #    `scipy.signal.freqz_sos` with `worN=freqs` and `fs=sample_rate` (with an array as
-    #    `worN` it computes the response at those frequencies, in the units of `fs`). It
-    #    returns the frequencies and H.
-    # 3. return the modulus squared of H: sosfiltfilt applies H forward and H* backward,
-    #    so its gain is H * H* = |H|^2 (the same as the response of sosfiltfilt to an
-    #    impulse).
+    # sosfiltfilt applies H forward and H* backward: its gain is H H* = |H|^2
     return np.abs(h) ** 2
 
 

@@ -30,13 +30,13 @@ from tolomeo.mapmaking._destriper import (
     _expand,
     _fit_plane,
     _plane_as_baselines,
-    _remove_binned_map,
     _sum_baselines,
     baseline_starts,
     destripe,
     destriped_map,
     remove_baselines,
 )
+from tolomeo.mapmaking._maps import _bin
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
 from tolomeo.scan import TimeOrderedData
@@ -166,6 +166,24 @@ PIXELS = np.array([[0, 1], [1, 2], [2, 0], [0, 1], [1, 2], [2, 0]])
 USED = np.ones((6, 2), dtype=bool)
 USED[5, 1] = False
 WEIGHTS = np.array([1.0, 3.0])
+
+
+def _remove_binned_map(values, pixels, used, weights, n_pixels):
+    r"""
+    :math:`Z x`: a TOD without its binned map read back along the pointing.
+
+    The binned map is :math:`(P^T C_n^{-1} P)^{-1} P^T C_n^{-1} x`, the mean of the used
+    samples of every pixel weighted by the detectors (see ``_bin`` in
+    ``mapmaking/_maps.py``); the samples that are not used (flagged, or outside the
+    map) are 0 in the result, as they have no weight.
+
+    It is the definition of Z on the whole TOD, which the operators never build: they
+    are compared with it.
+    """
+    num = _bin(pixels, used, n_pixels, values=values, det_weights=weights)
+    den = _bin(pixels, used, n_pixels, det_weights=weights)
+    binned = np.divide(num, den, out=np.zeros_like(num), where=den > 0)
+    return np.subtract(values, binned[pixels], out=np.zeros_like(values), where=used)
 
 
 def test_remove_binned_map_of_the_sky_is_zero():

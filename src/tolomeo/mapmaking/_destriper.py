@@ -209,45 +209,6 @@ def _sum_baselines(
     return np.add.reduceat(values, starts[:-1], axis=0)
 
 
-def _remove_binned_map(
-    values: NDArray[np.float64],
-    pixels: NDArray[np.integer],
-    used: NDArray[np.bool_],
-    weights: NDArray[np.float64],
-    n_pixels: int,
-) -> NDArray[np.float64]:
-    r"""
-    :math:`Z x`: a TOD without its binned map read back along the pointing.
-
-    The binned map is :math:`(P^T C_n^{-1} P)^{-1} P^T C_n^{-1} x`, the mean of the used
-    samples of every pixel weighted by the detectors (see ``_bin`` in
-    ``mapmaking/_maps.py``); the samples that are not used (flagged, or outside the
-    map) are 0 in the result, as they have no weight.
-
-    Parameters
-    ----------
-    values : :class:`~numpy.ndarray` of float64
-        A TOD. Shape ``(n_samples, n_det)``.
-    pixels, used : :class:`~numpy.ndarray`
-        Pixel of every sample, and whether it is used, as from ``_pointing_matrix``
-        and the flags of the TOD. Shape ``(n_samples, n_det)``.
-    weights : :class:`~numpy.ndarray` of float64
-        :math:`C_n^{-1}` of every detector, :math:`1/\sigma_j^2` up to a factor common
-        to all of them. Shape ``(n_det,)``.
-    n_pixels : int
-        Pixels of the map.
-
-    Returns
-    -------
-    :class:`~numpy.ndarray` of float64
-        Shape ``(n_samples, n_det)``.
-    """
-    num = _bin(pixels, used, n_pixels, values=values, det_weights=weights)
-    den = _bin(pixels, used, n_pixels, det_weights=weights)
-    binned = np.divide(num, den, out=np.zeros_like(num), where=den > 0)
-    return np.subtract(values, binned[pixels], out=np.zeros_like(values), where=used)
-
-
 def _baseline_blocks(starts: NDArray[np.int64]) -> list[tuple[int, int, slice]]:
     """
     The TOD cut into blocks of whole baselines, of at least ``_BLOCK`` samples each.
