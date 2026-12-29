@@ -16,10 +16,9 @@ from scipy.signal import periodogram, welch
 
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
-from .._lib.spectral import _prepare_for_spectrum
 from .._lib.units import _SECONDS_PER_DAY
 from .._signal.realization import fill_source
-from .._signal.spectra import _auto_nperseg
+from .._signal.spectra import _auto_nperseg, _prepare_for_spectrum
 from ..scan import Scan, TimeOrderedData
 from ..scan._tod import _JUMP_FACTOR
 
@@ -93,7 +92,7 @@ def _prepared(
     Columns of one stretch ready for the spectrum, and which columns can be used.
 
     The mean of every column with at least one good sample is removed
-    (:func:`~tolomeo._lib.spectral._prepare_for_spectrum`; the other samples are already
+    (:func:`~tolomeo._signal.spectra._prepare_for_spectrum`; the other samples are already
     replaced, see :func:`_filled`); a column with none is left at zero and marked
     unusable.
     """

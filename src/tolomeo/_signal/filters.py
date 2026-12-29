@@ -219,3 +219,39 @@ def bandpass(
         axis=axis,
         btype="bandpass",
     )
+
+
+def _check_nyquist(sample_rate, *cutoffs):
+    """Raise if a cutoff frequency is not below the Nyquist frequency."""
+    nyquist = sample_rate / 2
+
+    for fc in cutoffs:
+        if fc >= nyquist:
+            raise ValueError(
+                f"A cutoff of {fc} Hz is not below the Nyquist frequency of "
+                f"{nyquist:.2f} Hz (sample rate {sample_rate:.2f} Hz)."
+            )
+
+
+def _narrow_passband(
+    passband: tuple[float, float] | None, f_lower: float = 0.0, f_upper: float = np.inf
+) -> tuple[float, float]:
+    """
+    Band left by one more filter: the intersection of ``passband`` with ``[f_lower, f_upper]``.
+
+    ``passband`` is the band of the filters already applied (None if there is none yet).
+    With more filters in the same config, or ``process_tod`` called more than once, the
+    band is the frequencies that all of them keep.
+
+    Raises
+    ------
+    ValueError
+        If the filters together leave no frequency.
+    """
+    lo, hi = passband if passband is not None else (0.0, np.inf)
+    lo, hi = max(lo, f_lower), min(hi, f_upper)
+    if lo >= hi:
+        raise ValueError(
+            f"The filters leave no frequency band: [{lo}, {hi}] Hz is empty."
+        )
+    return (lo, hi)

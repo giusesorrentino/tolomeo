@@ -1,20 +1,17 @@
-from __future__ import annotations
-
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
-from .parallel import _resolve_workers
-
-if TYPE_CHECKING:
-    from ..coordinates import Pointing
-    from ..map import MapGeometry
-    from ..mapmaking import InverseNoise
-    from ..scan import Scan
+from .._lib.parallel import _resolve_workers
+from ..coordinates import Pointing
+from ..map import MapGeometry
+from ..mapmaking import InverseNoise
+from ..mapmaking._pointing import _pointing_matrix
+from ..scan import Scan
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +95,7 @@ def write_roma_fits(
 
     .. code-block:: python
 
-        from tolomeo._lib.roma import write_roma_fits
+        from tolomeo.io._roma import write_roma_fits
         from tolomeo.io import read_scan, read_skydip
         from tolomeo.map import MapGeometry
         from tolomeo.mapmaking import estimate_inverse_noise
@@ -140,9 +137,6 @@ def write_roma_fits(
 
         write_roma_fits(scan, None, inv_noise, "path/to/roma_input/", pointing="radec")
     """
-    # imported here: the modules of _lib import nothing from tolomeo when they load
-    from ..mapmaking._pointing import _pointing_matrix
-
     # the arguments are checked first, before the slow part
     if pointing not in ("pixels", "radec"):
         raise ValueError(f"`pointing` must be 'pixels' or 'radec', got {pointing!r}.")

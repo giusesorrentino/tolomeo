@@ -3,9 +3,9 @@ import pytest
 from astropy.io import fits
 
 from tests.common import DEC0, DETECTOR_IDS, RA0, make_scan
-from tolomeo._lib.roma import _detector_radec, write_roma_fits
 from tolomeo.coordinates import Pointing
 from tolomeo.coordinates._transforms import radec2xy
+from tolomeo.io._roma import _detector_radec, write_roma_fits
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import estimate_inverse_noise
 from tolomeo.mapmaking._pointing import _pointing_matrix

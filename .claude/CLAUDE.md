@@ -13,27 +13,35 @@ both ignored by git. The rules in `.claude/rules/` load when you touch the Pytho
 ```text
 src/tolomeo/
   __init__.py      the "tolomeo" logger (INFO on stdout), tolomeo.debug() and tolomeo.info()
-  _typing.py       Literal aliases: Projection, Frame, PlotAxes, CommonModeMethod, ResidualNorm
-  tod/             TimeOrderedData, Scan, ScanSpec
-  coordinates/     Pointing; _ephemeris (body_ephemeris) and _transforms, private (rot,
-                   shift_boresight, radec2xy, xy2latlon,
-                   radec2latlon)
+  _typing.py       Literal aliases: Projection, Frame, PlotCoords, CommonModeMethod, Solver, ResidualNorm, IfExists,
+                   SolarSystemBody, EphemeridesType, TemperatureType
+  scan/            Scan, ScanSpec, TimeOrderedData
+  coordinates/     Pointing, radec2xy, xy2radec, xy2latlon, radec2latlon; private: _ephemeris (body_ephemeris)
+  instrument/      Bandpass, the passband of the instrument
+  beammap/         BeamMap, ChannelFlag, reconstruct_focal_plane
   map/             MapGeometry (to_wcs, from_scan)
-  io/              read_scan, read_skydip, write_map, read_map
-  processing/      process_tod, clean_subscans, FilteringConfig and its steps, masks
-  calibration/     skydip_responsivity (from the skydips), antenna_temperature (after the cleaning),
-                   planet_gain and antenna_gain (on a map), fit_source (on the TOD)
-  mapmaking/       public: gls_map, binned_map, estimate_inverse_noise, InverseNoise, MapResult and its
-                   parts SolverInfo, NoiseSims, FillSeeds, Observation
-                   private: _pointing (pixel of every sample), _noise (inverse spectra),
-                   _operators (P, A, b, preconditioner), _solver (CG), _maps (the two maps)
-  plotting/        plot_map, plot_psd, and the matplotlib style in resources/
-  _signal/         private numerics: detrend, filters and their gain, common mode, splines,
-                   blocks (overlap-save geometry) and noise_filter (N^-1 on blocks)
-  _lib/            private helpers: units (pydantic aliases), messages (_warn), parallel, spectral
-  _cli/            the `tolomeo` command: main.py (parser, subcommands); map_config.py (MapConfig) and
-                   map_pipeline.py (MapPipeline) for `tolomeo map`; gain_config.py (GainConfig) and
-                   gain_pipeline.py (GainPipeline) for `tolomeo gain`; _yaml.py (helpers of both)
+  masks/           RadiusMask, SigmaClipMask, EdgeMask
+  io/              read_* and write_* of the scans, the skydips, the beammaps, the passbands, the gains and the maps;
+                   the classes they return are in the other subpackages. Private: _roma (input files of ROMA, a
+                   development tool)
+  processing/      process_tod, clean_subscans, FilteringConfig and its steps
+  calibration/     SkyDip, Responsivity and skydip_responsivity (from the skydips), antenna_temperature (after the
+                   cleaning), AntennaGain and Beam, planet_gain and antenna_gain (on a map), fit_source (on the TOD)
+  mapmaking/       public: gls_map, binned_map, destripe and destriped_map, estimate_inverse_noise, InverseNoise,
+                   MapResult and its parts SolverInfo, NoiseSims, FillSeeds, Observation
+                   private: _pointing (pixel of every sample), _noise (inverse spectra), _operators (P, A, b,
+                   preconditioner), _solver (CG and MINRES), _maps (the two maps), _error (noise simulations),
+                   _two_level (their preconditioner), _destriper
+  transfer/        transfer_function, recovered_fraction, add_sky and the model skies
+  plotting/        plot_map, plot_psd, plot_focal_plane, and the matplotlib style in resources/
+  _signal/         private numerics: detrend, filters and their bands, common mode, splines, spectra (Welch),
+                   realization (constrained noise in the holes), blocks (overlap-save geometry) and noise_filter
+                   (N^-1 on blocks)
+  _lib/            private helpers that import nothing from the rest: units (pydantic aliases), messages (_warn),
+                   parallel, seeds, optional
+  _cli/            the `tolomeo` command: main.py (parser, subcommands); map/ (MapConfig in config.py, MapPipeline in
+                   pipeline.py) for `tolomeo map`; gain/ (GainConfig, GainPipeline) for `tolomeo gain`; _yaml.py
+                   (helpers of both)
 tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers in common.py
 .tolomeo/          git-ignored work area: YAML configs, outputs, scratch scripts, notebooks
 ```
@@ -46,10 +54,10 @@ tests/             unit/<package>/, integration/, e2e/, smoke_test.py; helpers i
 - `spin lint [path] [--fix]` runs `ruff check` and then `ruff format` on the path (default `src/tolomeo`), so it
   rewrites files.
 - `spin smoke` builds a wheel and an sdist and runs `tests/smoke_test.py` against each, in an isolated environment.
-- `tolomeo map map.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/map_config.py`). Exit code
+- `tolomeo map map.yaml [-v | -q]` makes a map from a YAML file (the keys are documented in `_cli/map/config.py`). Exit code
   0 if the map was written, 2 if the configuration cannot be read, 1 if the run fails.
 - `tolomeo gain gain.yaml [-v | -q]` measures the antenna gain on the map of a calibrator (keys in
-  `_cli/gain_config.py`), prints it and, with `output.gain`, writes it with `io.write_gain`. Same exit codes.
+  `_cli/gain/config.py`), prints it and, with `output.gain`, writes it with `io.write_gain`. Same exit codes.
 - pre-commit runs the file hygiene hooks, zizmor, codespell (`--write-changes`), `ruff check --fix`, `ruff format`,
   mdformat and sp-repo-review. Commit messages follow Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`,
   `docs:`, `style:`, `chore:`.
@@ -62,7 +70,7 @@ out of the fits) → `calibration.antenna_temperature` (optional, with the respo
 `mapmaking.estimate_inverse_noise` (Welch inverse spectrum of every detector, then the filters and the
 marginalization) → `mapmaking.gls_map`: `_pointing_matrix`, the flagged and outside samples sent to a virtual pixel,
 `_normal_equations`, `_conjugate_gradient` → `MapResult` → `io.write_map`. `binned_map` averages the samples of every
-pixel, for checks. The command line runs the same chain in `_cli/map_pipeline.py`. Notation: `d = P m + n`,
+pixel, for checks. The command line runs the same chain in `_cli/map/pipeline.py`. Notation: `d = P m + n`,
 `A = Pᵀ N⁻¹ P`, `b = Pᵀ N⁻¹ d`.
 
 ## Conventions that must not drift

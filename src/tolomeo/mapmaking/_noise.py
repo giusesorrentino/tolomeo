@@ -43,11 +43,10 @@ from scipy.signal import welch
 from .._lib.messages import _warn
 from .._lib.parallel import _resolve_workers
 from .._lib.seeds import _resolve_seed
-from .._lib.spectral import _check_nyquist, _narrow_passband, _prepare_for_spectrum
 from .._lib.units import _is_temperature
-from .._signal.filters import gain
+from .._signal.filters import _check_nyquist, _narrow_passband, gain
 from .._signal.realization import fill_source
-from .._signal.spectra import _FLOOR_FACTOR, _auto_nperseg
+from .._signal.spectra import _FLOOR_FACTOR, _auto_nperseg, _prepare_for_spectrum
 from ..map import MapGeometry
 from ..masks._masks import Mask, RadiusMask
 from ..processing._config import Bandpass, FrequencyFilter, Highpass, Lowpass
@@ -415,7 +414,7 @@ def _inverse_spectra(
 
     For every detector, in parallel, and in every chunk by itself: the samples outside
     ``background`` (on the source or flagged) are replaced as ``source_fill`` says, and
-    the mean is removed (:func:`~tolomeo._lib.spectral._prepare_for_spectrum`); then
+    the mean is removed (:func:`~tolomeo._signal.spectra._prepare_for_spectrum`); then
     Welch's method with Hann blocks of ``nperseg`` samples. So no block crosses the boundary of two
     chunks, and every chunk has its own mean. A chunk shorter than ``nperseg``, or
     with no good sample, is left out.

@@ -3,7 +3,12 @@ import pytest
 from scipy.signal import welch
 
 from tests.common import MJD_START, SAMPLE_RATE
-from tolomeo._signal.spectra import _MIN_BLOCKS, _auto_nperseg, _welch_on_runs
+from tolomeo._signal.spectra import (
+    _MIN_BLOCKS,
+    _auto_nperseg,
+    _prepare_for_spectrum,
+    _welch_on_runs,
+)
 
 # -----------------------------------------------------------------------------
 # _auto_nperseg
@@ -133,3 +138,47 @@ def test_welch_on_runs_without_a_whole_block_is_nan():
     _, psd = _welch_on_runs(np.ones(400), good, SAMPLE_RATE, 128)
 
     assert np.isnan(psd).all()
+
+
+# -----------------------------------------------------------------------------
+# _prepare_for_spectrum
+# -----------------------------------------------------------------------------
+
+
+def test_prepare_for_spectrum_removes_the_mean():
+    tod = np.arange(10.0) + 3.0
+
+    out = _prepare_for_spectrum(tod, None)
+
+    assert np.isclose(out.mean(), 0.0)
+
+
+def test_prepare_for_spectrum_interpolates_the_masked_samples():
+    # Check that the masked samples become a straight line through their neighbours,
+    # and that the mean is computed on the good samples only.
+    tod = np.array([0.0, 1.0, 100.0, 100.0, 4.0, 5.0])
+    background = np.array([True, True, False, False, True, True])
+
+    out = _prepare_for_spectrum(tod, background)
+
+    good_mean = tod[background].mean()
+    np.testing.assert_allclose(out, np.arange(6.0) - good_mean)
+
+
+def test_prepare_for_spectrum_does_not_modify_the_input():
+    tod = np.array([0.0, 1.0, 100.0, 3.0])
+    original = tod.copy()
+
+    _prepare_for_spectrum(tod, np.array([True, True, False, True]))
+
+    np.testing.assert_array_equal(tod, original)
+
+
+def test_prepare_for_spectrum_all_masked_raises():
+    with pytest.raises(ValueError, match=r"Every sample is masked"):
+        _prepare_for_spectrum(np.ones(5), np.zeros(5, dtype=bool))
+
+
+def test_prepare_for_spectrum_wrong_shape_raises():
+    with pytest.raises(ValueError, match=r"same shape"):
+        _prepare_for_spectrum(np.ones(5), np.ones(4, dtype=bool))

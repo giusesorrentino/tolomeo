@@ -28,10 +28,15 @@ from numpy.typing import NDArray
 from scipy.signal import windows
 
 from .._lib.messages import _warn
-from .._lib.spectral import _check_nyquist, _narrow_passband
 from .._signal.common_mode import decompose, remove_common_mode
 from .._signal.detrend import remove_baseline, remove_spline
-from .._signal.filters import bandpass, highpass, lowpass
+from .._signal.filters import (
+    _check_nyquist,
+    _narrow_passband,
+    bandpass,
+    highpass,
+    lowpass,
+)
 from .._signal.splines import bspline_knots
 from ..map import MapGeometry
 from ..masks._masks import RadiusMask

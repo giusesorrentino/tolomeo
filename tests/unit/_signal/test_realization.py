@@ -4,7 +4,6 @@ from scipy.linalg import circulant, solve_circulant
 from scipy.signal import welch
 
 from tests.common import MJD_START
-from tolomeo._lib.spectral import _prepare_for_spectrum
 from tolomeo._signal.realization import (
     _apply_precision,
     draw_noise,
@@ -14,6 +13,7 @@ from tolomeo._signal.realization import (
     linear_fill,
     rfft_variances,
 )
+from tolomeo._signal.spectra import _prepare_for_spectrum
 
 SAMPLE_RATE = 244.0
 
