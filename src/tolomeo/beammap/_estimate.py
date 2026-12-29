@@ -1,5 +1,6 @@
 import logging
 import warnings
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import astropy.units as u
@@ -54,6 +55,80 @@ def _count_peaks(snr_map: NDArray[np.float64], min_snr: float) -> int:
     threshold = max(min_snr, 0.5 * snr_map.max())
     _, n_peaks = label(snr_map > threshold)
     return n_peaks
+
+
+def _flag_duplicates(
+    lon: NDArray[np.float64],
+    lat: NDArray[np.float64],
+    snr: NDArray[np.float64],
+    snr_map: Callable[[int], NDArray[np.float64] | None],
+    min_snr: float,
+    k_ref: int | None,
+) -> NDArray[np.int64]:
+    """
+    Flags of the detectors fitted at the same position.
+
+    They are two tones on the same resonance, copies of which one is kept
+    (:attr:`~tolomeo.beammap.ChannelFlag.DUPLICATE` to the others), or on resonances
+    close in frequency, a collision, and none is kept
+    (:attr:`~tolomeo.beammap.ChannelFlag.FREQ_COLLISION` to all).
+
+    Parameters
+    ----------
+    lon, lat : :class:`~numpy.ndarray` of float64
+        Offsets of the detectors, in radians, NaN where the fit failed. They can be
+        relative to any point: only their distances matter. Shape ``(n_det,)``.
+    snr : :class:`~numpy.ndarray` of float64
+        Signal-to-noise ratio of the fitted amplitudes. Shape ``(n_det,)``.
+    snr_map : callable
+        Gives, from the index of a detector, its map of the signal-to-noise ratio, or
+        None if it cannot be made. Called only for the detectors with a neighbour.
+    min_snr : float
+        Smallest signal-to-noise ratio of a peak of a map.
+    k_ref : int or None
+        Index of the reference channel, the copy to keep if it is one.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of int64
+        The flag of every detector, 0 if it has none. Shape ``(n_det,)``.
+    """
+    flags = np.zeros(snr.size, dtype=np.int64)
+
+    # detectors fitted within 1 arcsec of each other. pairwise closeness is not
+    # transitive, so the groups are the connected components of the adjacency graph
+    offsets = np.column_stack((lon, lat))
+    pair_distances = pdist(offsets, metric="euclidean")
+    adjacency = squareform(pair_distances * _ARCSEC_PER_RAD < _DUPLICATE_RADIUS)
+
+    _, group_id = connected_components(adjacency, directed=False)
+    for g in np.flatnonzero(np.bincount(group_id) > 1):
+        members = np.flatnonzero(group_id == g)
+        # member -> its map of the SNR; none if it cannot be made
+        snr_maps = {m: s for m in members if (s := snr_map(m)) is not None}
+
+        # a peak of another resonance must exceed the threshold in EVERY channel of
+        # the group at the same position, filtering out single-channel noise
+        # spikes: then every tone reads more than one resonator, and the whole
+        # group is discarded. a member with no map cannot be checked, and is left out
+        group_snr = np.min(list(snr_maps.values()), axis=0) if snr_maps else None
+        if group_snr is not None and _count_peaks(group_snr, min_snr) > 1:
+            flags[members] = ChannelFlag.FREQ_COLLISION
+            continue
+
+        # a single peak: copies of the same resonance, and one of them is kept. the
+        # reference, whose position is that of the others; otherwise the highest SNR
+        # among the channels whose own map has a single peak, since a second peak in
+        # some of them only does not survive the minimum above
+        if k_ref is not None and k_ref in members:
+            best = k_ref
+        else:
+            single = [m for m, s in snr_maps.items() if _count_peaks(s, min_snr) == 1]
+            candidates = np.array(single) if single else members
+            best = candidates[np.argmax(snr[candidates])]
+        flags[members[members != best]] = ChannelFlag.DUPLICATE
+
+    return flags
 
 
 def reconstruct_focal_plane(
@@ -207,25 +282,31 @@ def reconstruct_focal_plane(
     smooth_noise = np.sqrt(gaussian_filter(inv_hits, smooth_sigma / np.sqrt(2)))
     covered = seen & (smooth_noise > 0)
 
-    def fit_channel(channel_signal: NDArray[np.float64]) -> tuple[float, ...]:
+    def channel_maps(
+        j: int,
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
+        """Map of detector ``j``, the same map smoothed, and the noise of a sample."""
+        d = scan.tod.signal[good, j]
+        channel_map = np.zeros((ny, nx))
+        level = to_map(d)[seen] / hits[seen]
+        # the median of the map is removed: the pixels with no hit stay at zero,
+        # and must not stand out of the rest of the smoothed map
+        channel_map[seen] = level - np.median(level)
+        smooth = gaussian_filter(channel_map, smooth_sigma)
+        return channel_map, smooth, median_abs_deviation(d, scale="normal")
+
+    def fit_channel(j: int) -> tuple[float, ...]:
         """
-        Map, sign and Gaussian fit of one detector, from its column of the TOD.
+        Sign and Gaussian fit of detector ``j``, on its map.
 
         Returns ``(x0, y0, x0_err, y0_err, snr, sign)``: the centre of the fit and
         its errors in arcsec, the signal-to-noise ratio of the amplitude, and the
         sign of the source, 0 if the map is not finite. A failed fit gives NaN for
         all but the sign.
         """
-        channel_map = np.zeros((ny, nx))
-        d = channel_signal[good]
-        level = to_map(d)[seen] / hits[seen]
-        # the median of the map is removed: the pixels with no hit stay at zero,
-        # and must not stand out of the rest of the smoothed map
-        channel_map[seen] = level - np.median(level)
-        noise = median_abs_deviation(d, scale="normal")
+        channel_map, smooth, noise = channel_maps(j)
 
-        # smoothed map, and the same in units of its noise on the observed pixels
-        smooth = gaussian_filter(channel_map, smooth_sigma)
+        # the smoothed map in units of its noise, on the observed pixels
         significance = np.full((ny, nx), -np.inf)
         significance[covered] = smooth[covered] / smooth_noise[covered]
 
@@ -275,11 +356,7 @@ def reconstruct_focal_plane(
         # a covariance that cannot be estimated is a failed fit
         warnings.simplefilter("error", OptimizeWarning)
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = [
-                executor.submit(fit_channel, scan.tod.signal[:, j])
-                for j in range(n_det)
-            ]
-            results = [future.result() for future in futures]
+            results = list(executor.map(fit_channel, range(n_det)))
 
     x0, y0, x0_err, y0_err, snr, signs = np.array(results).T
 
@@ -300,68 +377,39 @@ def reconstruct_focal_plane(
     lat = -y0 / _ARCSEC_PER_RAD
     k_ref = None if ref_channel is None else scan.channel_ids.index(ref_channel)
 
-    # detectors fitted within 1 arcsec of each other are two tones on the same
-    # resonance (copies) or on resonances close in frequency (a collision). the
-    # distances do not depend on the reference, so the groups are found before it
-    # is checked: a reference in a collision is not good. pairwise closeness is not
-    # transitive, so the groups are the connected components of the adjacency graph
-    offsets = np.column_stack((lon, lat))
-    pair_distances = pdist(offsets, metric="euclidean")
-    adjacency = squareform(pair_distances * _ARCSEC_PER_RAD < _DUPLICATE_RADIUS)
+    def snr_map(j: int) -> NDArray[np.float64] | None:
+        """
+        Map of the signal-to-noise ratio of detector ``j``, with the source positive.
 
-    _, group_id = connected_components(adjacency, directed=False)
-    # the SNR is that of the smoothed map, defined wherever the smoothing reaches an
-    # observed pixel: on the observed pixels only, an island would break along the
-    # empty rows between the scan lines and count as more peaks
-    smoothed = smooth_noise > 0
-    # TODO: reuse the maps of fit_channel instead of rebuilding them
-    for g in np.flatnonzero(np.bincount(group_id) > 1):
-        members = np.flatnonzero(group_id == g)
-        snr_maps = {}  # member -> its map of the SNR; none if it cannot be made
+        None if it cannot be made: no sign, or no noise to divide by.
+        """
+        if signs[j] == 0:
+            return None
 
-        for m in members:
-            d = scan.tod.signal[good, m]
-            noise = median_abs_deviation(d, scale="normal")
-            if signs[m] == 0 or not np.isfinite(noise) or noise <= 0:
-                continue
+        # TODO: reuse the maps of fit_channel instead of rebuilding them
+        _, smooth, noise = channel_maps(j)
+        if not np.isfinite(noise) or noise <= 0:
+            return None
 
-            # rebuild the smoothed map as in fit_channel, flipped to positive
-            ch_map = np.zeros((ny, nx))
-            level = to_map(d)[seen] / hits[seen]
-            ch_map[seen] = (level - np.median(level)) * signs[m]
-            smooth = gaussian_filter(ch_map, smooth_sigma)
+        # the SNR is that of the smoothed map, defined wherever the smoothing reaches an
+        # observed pixel: on the observed pixels only, an island would break along the
+        # empty rows between the scan lines and count as more peaks
+        smoothed = smooth_noise > 0
+        # smooth_noise above dropped constant factors because it only ranked
+        # pixels; here we need the actual SNR per pixel. squaring a normalised
+        # 2-D Gaussian of width sigma leaves a prefactor 1 / (4 * pi * sigma^2)
+        # in front of the narrower kernel of width sigma / sqrt(2)
+        snr_of_j = np.zeros((ny, nx))
+        snr_of_j[smoothed] = (
+            signs[j]
+            * smooth[smoothed]
+            / smooth_noise[smoothed]
+            * (np.sqrt(4 * np.pi) * smooth_sigma / noise)
+        )
+        return snr_of_j
 
-            # smooth_noise above dropped constant factors because it only ranked
-            # pixels; here we need the actual SNR per pixel. squaring a normalised
-            # 2-D Gaussian of width sigma leaves a prefactor 1 / (4 * pi * sigma^2)
-            # in front of the narrower kernel of width sigma / sqrt(2)
-            snr_maps[m] = np.zeros((ny, nx))
-            snr_maps[m][smoothed] = (
-                smooth[smoothed]
-                / smooth_noise[smoothed]
-                * (np.sqrt(4 * np.pi) * smooth_sigma / noise)
-            )
-
-        # a peak of another resonance must exceed the threshold in EVERY channel of
-        # the group at the same position, filtering out single-channel noise
-        # spikes: then every tone reads more than one resonator, and the whole
-        # group is discarded. a member with no map cannot be checked, and is left out
-        group_snr = np.min(list(snr_maps.values()), axis=0) if snr_maps else None
-        if group_snr is not None and _count_peaks(group_snr, min_snr) > 1:
-            reasons[members] |= ChannelFlag.FREQ_COLLISION
-            continue
-
-        # a single peak: copies of the same resonance, and one of them is kept. the
-        # reference, whose position is that of the others; otherwise the highest SNR
-        # among the channels whose own map has a single peak, since a second peak in
-        # some of them only does not survive the minimum above
-        if k_ref is not None and k_ref in members:
-            best = k_ref
-        else:
-            single = [m for m, s in snr_maps.items() if _count_peaks(s, min_snr) == 1]
-            candidates = np.array(single) if single else members
-            best = candidates[np.argmax(snr[candidates])]
-        reasons[members[members != best]] |= ChannelFlag.DUPLICATE
+    # found before the reference is checked: a reference in a collision is not good
+    reasons |= _flag_duplicates(lon, lat, snr, snr_map, min_snr, k_ref)
 
     # channels of every reason, for the messages; a channel can have more than one
     counts = ", ".join(
@@ -380,16 +428,16 @@ def reconstruct_focal_plane(
         )
 
     # the copies of a resonance are not failures: they do not count
-    good = np.count_nonzero(reasons == 0)
+    n_good = np.count_nonzero(reasons == 0)
     copies = np.count_nonzero(reasons == ChannelFlag.DUPLICATE)
     bad = np.count_nonzero(reasons != 0) - copies
     flagged = f" (flagged: {counts})" if counts else ""
-    logger.info(f"{good} good channels out of {n_det}{flagged}.")
+    logger.info(f"{n_good} good channels out of {n_det}{flagged}.")
 
-    fraction = good / (good + bad)
+    fraction = n_good / (n_good + bad)
     if fraction < _MIN_GOOD_FRACTION:
         _warn(
-            f"Only {good} of {good + bad} channels ({100 * fraction:.0f}%) are good, "
+            f"Only {n_good} of {n_good + bad} channels ({100 * fraction:.0f}%) are good, "
             f"the {copies} copies of a resonance aside (flagged: {counts}). Check that "
             "the source is in the scan and bright enough, and the values of fwhm, "
             "fit_radius and min_snr.",

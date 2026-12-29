@@ -11,6 +11,7 @@ from tests.common import (
     with_signal,
 )
 from tolomeo.beammap import ChannelFlag, reconstruct_focal_plane
+from tolomeo.beammap._estimate import _flag_duplicates
 from tolomeo.io import read_beammap, write_beammap
 
 REF = 12  # reference channel, the third detector, at the boresight
@@ -35,6 +36,45 @@ def _beammap_scan(lon=OFFSETS_LON, lat=OFFSETS_LAT, gains=(-1.0, -1.0, -1.0, -1.
     n_det = len(scan.channel_ids)
     zero = {"lon": np.zeros(n_det), "lat": np.zeros(n_det)}
     return with_signal(true, signal).model_copy(update={"offsets": zero})
+
+
+# -----------------------------------------------------------------------------
+# _flag_duplicates
+# -----------------------------------------------------------------------------
+
+
+def _snr_map(*peaks):
+    """Map of the SNR, 0 except for a pixel of 50 at every ``(iy, ix)`` of ``peaks``."""
+    snr_map = np.zeros((8, 10))
+    for peak in peaks:
+        snr_map[peak] = 50.0
+    return snr_map
+
+
+# detectors 0, 1 and 2 at the same position, 3 far from them
+LON = np.array([0.0, 0.2, 0.4, 60.0]) * ARCSEC
+SNR = np.array([20.0, 40.0, 30.0, 90.0])
+
+
+def test_flag_duplicates_keeps_the_best_copy_with_a_single_peak():
+    # Detector 1 has the highest SNR of the group but a second peak of its own, and
+    # detector 0 has no map: detector 2 is kept. No map is asked for detector 3.
+    maps = {0: None, 1: _snr_map((2, 2), (6, 8)), 2: _snr_map((2, 2))}
+
+    flags = _flag_duplicates(LON, np.zeros(4), SNR, maps.__getitem__, 10.0, None)
+
+    copy = ChannelFlag.DUPLICATE
+    np.testing.assert_array_equal(flags, [copy, copy, 0, 0])
+
+
+def test_flag_duplicates_two_peaks_in_every_map_is_a_collision():
+    # The reference channel is in the group: it is flagged like the others.
+    maps = dict.fromkeys(range(3), _snr_map((2, 2), (6, 8)))
+
+    flags = _flag_duplicates(LON, np.zeros(4), SNR, maps.__getitem__, 10.0, 1)
+
+    collision = ChannelFlag.FREQ_COLLISION
+    np.testing.assert_array_equal(flags, [collision, collision, collision, 0])
 
 
 # -----------------------------------------------------------------------------
