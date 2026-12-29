@@ -855,7 +855,9 @@ def test_antenna_gain_error_of_the_map_is_never_made_smaller(factor, expected):
     # 0.25) it stays as it is, and the error of the gain is twice the one of the weights,
     # which take the level of the noise from the fit; too small (4) it is scaled to it.
     noise = 0.005
-    image = synthetic_map(model_params(0.6), 0.0, noise=noise)
+    # with a halo: without one its width changes nothing, the fit leaves it anywhere, and
+    # the error of the gain depends on where
+    image = synthetic_map(model_params(0.6, eta=0.13, rho=3.0), 0.0, noise=noise)
     from_weights = MapResult(
         image=image,
         hits=np.full(image.shape, 100, dtype=np.int64),
