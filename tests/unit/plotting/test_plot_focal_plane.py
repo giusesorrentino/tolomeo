@@ -128,6 +128,49 @@ def test_plot_focal_plane_good_only():
     plt.close(fig)
 
 
+@pytest.mark.parametrize(("center", "shift"), [(True, 0.0), (False, 1.0)])
+def test_plot_focal_plane_center(center, shift):
+    # An array displaced by 1 arcmin in azimuth and -1 in elevation: centered on the
+    # median of the good channels (the flagged one does not count), or as it is. The
+    # beammap does not change.
+    lon = np.array([0.5, 1.0, 1.5, 2.0]) * ARCMIN
+    lat = np.array([-1.0, -1.5, -0.5, 0.5]) * ARCMIN
+    beammap = BeamMap(
+        channel_ids=np.arange(4),
+        flags=np.array([0, 0, 0, ChannelFlag.LOW_SNR]),
+        lat=lat.copy(),
+        lon=lon.copy(),
+    )
+
+    fig = plot_focal_plane(beammap, center=center)
+
+    good = np.ma.getdata(fig.axes[0].collections[0].get_offsets())
+    np.testing.assert_allclose(np.median(good, axis=0), [shift, -shift], atol=1e-12)
+    np.testing.assert_array_equal(beammap.lon, lon)
+    np.testing.assert_array_equal(beammap.lat, lat)
+
+    plt.close(fig)
+
+
+def test_plot_focal_plane_center_without_good_channels():
+    # No good channel, no center: the offsets are drawn as they are.
+    beammap = BeamMap(
+        channel_ids=np.arange(1),
+        flags=np.array([ChannelFlag.LOW_SNR]),
+        lat=np.array([0.5]) * ARCMIN,
+        lon=np.array([-0.5]) * ARCMIN,
+    )
+
+    fig = plot_focal_plane(beammap)
+
+    (low_snr,) = [
+        c for c in fig.axes[0].collections if c.get_label().startswith("low S/N")
+    ]
+    np.testing.assert_allclose(low_snr.get_offsets(), [[-0.5, 0.5]], atol=1e-12)
+
+    plt.close(fig)
+
+
 # -----------------------------------------------------------------------------
 # _hex_geometry
 # -----------------------------------------------------------------------------

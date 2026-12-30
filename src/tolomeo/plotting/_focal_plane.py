@@ -104,6 +104,7 @@ def plot_focal_plane(
     fov: float | str = 4,
     loc: LegendLocType | None = "best",
     good_only: bool = False,
+    center: bool = True,
 ) -> Figure:
     """
     Positions of the channels of a beammap on the focal plane.
@@ -137,6 +138,11 @@ def plot_focal_plane(
     good_only : bool, optional
         If ``True``, plot only good channels as tiling hexagons and omit flagged
         channels. Defaults to ``False``.
+    center : bool, optional
+        If ``True``, put the center of the array, the median position of the good
+        channels, in the origin. It only moves what is drawn: the offsets of
+        ``beammap`` do not change. If ``False``, draw the offsets as they are, from
+        the boresight or from the reference channel. Defaults to ``True``.
 
     Returns
     -------
@@ -149,6 +155,11 @@ def plot_focal_plane(
     lat = beammap.lat * _ARCMIN_PER_RAD
     flags = beammap.flags
     good = flags == 0
+
+    # only for the drawing: the beammap keeps its offsets
+    if center and np.isfinite(lon[good]).any():
+        lon = lon - np.nanmedian(lon[good])
+        lat = lat - np.nanmedian(lat[good])
 
     # the axes cover the field of view with a margin
     lim = 0.6 * fov
