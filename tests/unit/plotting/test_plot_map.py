@@ -2,8 +2,10 @@ import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from astropy.io import fits
 from astropy.stats import mad_std
 from astropy.visualization.wcsaxes import WCSAxes
+from astropy.wcs import WCS
 from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 from matplotlib.patches import Ellipse
@@ -12,8 +14,8 @@ from tests.common import DEC0, RA0
 from tolomeo.calibration import Beam
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import MapResult, SolverInfo
-from tolomeo.plotting import plot_map
-from tolomeo.plotting._map import _smooth
+from tolomeo.plotting import plot_map, plot_overlay
+from tolomeo.plotting._map import _contour_levels, _smooth
 
 rng = np.random.default_rng(31)
 
@@ -623,3 +625,184 @@ def test_plot_map_smooth_of_another_field_raises(field):
     result = _map_result(error=np.ones((NY, NX)), weights=np.ones((NY, NX)))
     with pytest.raises(ValueError, match="`smooth` is only for"):
         plot_map(result, field, smooth=30)
+
+
+# -----------------------------------------------------------------------------
+# _contour_levels
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field, contour, expected",
+    [
+        ("snr", True, [3, 6, 12, 24]),
+        ("image", True, [3, 9, 15, 21, 27]),
+        ("image", [40, 5, 20], [5, 20]),
+        ("snr", [30, 40], []),  # not below the peak
+    ],
+    ids=["snr", "fractions", "given", "none"],
+)
+def test_contour_levels(field, contour, expected):
+    # Sorted, and only below the peak, 30; a pixel not shown does not count.
+    data = np.array([[0.0, 30.0], [np.nan, 1.0]])
+
+    np.testing.assert_allclose(_contour_levels(data, field, contour), expected)
+
+
+# -----------------------------------------------------------------------------
+# plot_overlay
+# -----------------------------------------------------------------------------
+
+BG_NX, BG_NY = 110, 90
+
+
+def _write_background(path, ctype=("RA---TAN", "DEC--TAN"), shape=(BG_NY, BG_NX)):
+    """
+    An image of the field of GEOMETRY with another grid: center, pixels, projection.
+
+    Return its path and its WCS.
+    """
+    center = GEOMETRY.to_wcs().pixel_to_world(NX / 2, NY / 2)
+    center = center.galactic if ctype[0].startswith("GLON") else center.icrs
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ctype
+    # 10 and 20 arcsec from the center of the map
+    wcs.wcs.crval = [
+        center.spherical.lon.deg + 10 / 3600,
+        center.spherical.lat.deg - 20 / 3600,
+    ]
+    wcs.wcs.crpix = [BG_NX / 2, BG_NY / 2]
+    wcs.wcs.cdelt = [-2 / 3600, 2 / 3600]
+    data = rng.uniform(0, 1, shape)
+    fits.PrimaryHDU(data, wcs.to_header()).writeto(path)
+    return path, wcs
+
+
+def _contours(fig):
+    (contours,) = fig.axes[0].collections
+    return contours
+
+
+@pytest.mark.parametrize(
+    "ctype",
+    [("RA---TAN", "DEC--TAN"), ("GLON-SIN", "GLAT-SIN")],
+    ids=["equatorial", "galactic"],
+)
+def test_plot_overlay_contours_are_on_the_source(tmp_path, ctype):
+    # A source off the center of the map: its contour, read in the pixels of the image
+    # and brought to the sky with the WCS of the image, is around the same position.
+    ix, iy = 13, 5
+    y, x = np.mgrid[:NY, :NX]
+    image = np.exp(-((x - ix) ** 2 + (y - iy) ** 2) / 8)
+    path, wcs = _write_background(tmp_path / "image.fits", ctype)
+
+    fig = plot_overlay(_map_result(image=image), path, "image", contour=[0.5])
+
+    ax = fig.axes[0]
+    contours = _contours(fig)
+    (contour,) = contours.get_paths()
+    to_pixels = contours.get_transform() - ax.transData
+    pixels = to_pixels.transform(contour.vertices[:-1])  # closed: the first is the last
+    source = GEOMETRY.to_wcs().pixel_to_world(ix, iy)
+    distance = wcs.pixel_to_world(*pixels.T).separation(source).arcsec
+    # radius of the level 0.5 of the Gaussian, 2 pixels of sigma, less its median
+    level = 0.5 + np.median(image)
+    radius = 2 * np.sqrt(-2 * np.log(level)) * GEOMETRY.pixel_size
+    np.testing.assert_allclose(distance, radius, atol=0.1 * GEOMETRY.pixel_size)
+
+    plt.close(fig)
+
+
+def test_plot_overlay_shows_the_whole_image(tmp_path):
+    # Its outer edges, also when the map is larger than the image.
+    path, _ = _write_background(tmp_path / "image.fits", shape=(12, 15))
+
+    fig = plot_overlay(_map_result(), path, "image")
+
+    assert isinstance(fig, Figure)
+    (ax,) = fig.axes
+    assert isinstance(ax, WCSAxes)
+    assert _image_data(fig).shape == (12, 15)
+    assert ax.get_xlim() == (-0.5, 14.5)
+    assert ax.get_ylim() == (-0.5, 11.5)
+
+    plt.close(fig)
+
+
+def test_plot_overlay_colors_of_the_default_levels(tmp_path):
+    # Only the levels below the peak: the last one has the last color.
+    path, _ = _write_background(tmp_path / "image.fits")
+    result = _map_result(error=np.full((NY, NX), 0.15))  # peak of about 30
+
+    fig = plot_overlay(result, path, cmap="viridis")
+
+    contours = _contours(fig)
+    np.testing.assert_allclose(contours.levels, [3, 6, 12, 24])
+    colors = contours.to_rgba(contours.levels)
+    np.testing.assert_allclose(colors[[0, -1]], plt.get_cmap("viridis")([0.0, 1.0]))
+
+    plt.close(fig)
+
+
+def test_plot_overlay_smooth(tmp_path):
+    # The map is smoothed as in plot_map: the same peak, so the same fractions of it.
+    path, _ = _write_background(tmp_path / "image.fits")
+    result = _map_result()
+
+    fig = plot_overlay(result, path, "image", smooth="0.5 arcmin")
+    fig_map = plot_map(result, smooth="0.5 arcmin")
+
+    peak = np.nanmax(_image_data(fig_map))
+    np.testing.assert_allclose(_contours(fig).levels[-1], 0.9 * peak)
+
+    plt.close(fig)
+    plt.close(fig_map)
+
+
+def test_plot_overlay_image_with_axes_of_length_one(tmp_path):
+    # As a radio image, with frequency and polarization.
+    path, wcs = _write_background(tmp_path / "image.fits")
+    data = fits.getdata(path)
+    header = WCS(naxis=4).to_header()
+    header.update(wcs.to_header())
+    header["CTYPE3"] = "FREQ"
+    header["CTYPE4"] = "STOKES"
+    fits.PrimaryHDU(data[None, None], header).writeto(tmp_path / "radio.fits")
+
+    fig = plot_overlay(_map_result(), tmp_path / "radio.fits", "image")
+
+    np.testing.assert_allclose(_image_data(fig), data)
+
+    plt.close(fig)
+
+
+def test_plot_overlay_cube_raises(tmp_path):
+    path, _ = _write_background(tmp_path / "cube.fits", shape=(3, BG_NY, BG_NX))
+    with pytest.raises(ValueError, match="must have two axes"):
+        plot_overlay(_map_result(), path, "image")
+
+
+def test_plot_overlay_no_level_below_the_peak_raises(tmp_path):
+    path, _ = _write_background(tmp_path / "image.fits")
+    with pytest.raises(ValueError, match="No contour to draw"):
+        plot_overlay(_map_result(), path, "image", contour=[100.0])
+
+
+def test_plot_overlay_azel_map_raises(tmp_path):
+    path, _ = _write_background(tmp_path / "image.fits")
+    geometry = GEOMETRY.model_copy(update={"frame": "azel"})
+    result = _map_result().model_copy(update={"geometry": geometry})
+    with pytest.raises(ValueError, match="no RA and Dec"):
+        plot_overlay(result, path, "image")
+
+
+def test_plot_overlay_invalid_field_raises(tmp_path):
+    path, _ = _write_background(tmp_path / "image.fits")
+    with pytest.raises(ValueError, match="`field` must be 'image' or 'snr'"):
+        plot_overlay(_map_result(), path, "hits")
+
+
+def test_plot_overlay_snr_without_error_raises(tmp_path):
+    path, _ = _write_background(tmp_path / "image.fits")
+    with pytest.raises(ValueError, match="The map has no `error`"):
+        plot_overlay(_map_result(), path)

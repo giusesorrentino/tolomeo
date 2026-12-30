@@ -7,7 +7,10 @@ from typing import Literal
 import astropy.units as u
 import matplotlib.pyplot as plt
 import numpy as np
+from astropy.io import fits
 from astropy.stats import mad_std
+from astropy.visualization import simple_norm
+from astropy.wcs import WCS
 from matplotlib.axes import Axes
 from matplotlib.colors import Colormap, ListedColormap
 from matplotlib.figure import Figure
@@ -21,7 +24,7 @@ from .._typing import PlotCoords, TemperatureType
 from ..calibration._gain import Beam
 from ..mapmaking import MapResult
 
-__all__ = ["plot_map"]
+__all__ = ["plot_map", "plot_overlay"]
 
 
 STYLE_FILE = Path(__file__).resolve().parent / "resources" / "default.mplstyle"
@@ -110,6 +113,46 @@ def _colorbar_label(
     return rf"Signal [${symbol}$]"
 
 
+def _contour_levels(
+    data: NDArray[np.float64],
+    field: Literal["image", "error", "weights", "hits", "snr"],
+    contour: Literal[True] | Sequence[float],
+) -> NDArray[np.float64]:
+    """
+    Levels of the contours of ``data``, sorted, only the ones below its peak.
+
+    The colors of the contours go from the first level to the last: with levels above
+    the peak, those that are drawn would all have almost the same color.
+
+    Parameters
+    ----------
+    data : :class:`~numpy.ndarray` of float64
+        The values, as from :func:`_field_data`: NaN in the pixels not shown. Shape
+        ``(ny, nx)``.
+    field : {"image", "error", "weights", "hits", "snr"}
+        What ``data`` is.
+    contour : True or sequence of float
+        True for the levels of ``field``: ``_SNR_CONTOURS`` for the ``"snr"``,
+        ``_CONTOUR_FRACTIONS`` of the peak for the others. A sequence gives the levels,
+        in any order, in the units of ``data``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The levels, in increasing order; empty if none is below the peak.
+    """
+    peak = np.nanmax(data)
+
+    if contour is not True:
+        levels = np.sort(contour)
+    elif field == "snr":
+        levels = _SNR_CONTOURS
+    else:
+        levels = peak * np.asarray(_CONTOUR_FRACTIONS)
+
+    return levels[levels < peak]
+
+
 def _smooth(
     image: NDArray[np.float64], weights: NDArray[np.float64], sigma: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -163,6 +206,120 @@ def _smooth(
     error = np.divide(np.sqrt(num_var), den, where=used, out=np.full_like(num, np.nan))
 
     return smoothed, error
+
+
+def _field_data(
+    result: MapResult,
+    field: Literal["image", "error", "weights", "hits", "snr"],
+    min_hits_frac: float,
+    offset: Literal["median"] | float | None,
+    smooth: float | str | u.Quantity | None,
+) -> NDArray[np.float64]:
+    """
+    Values of ``field`` as :func:`plot_map` and :func:`plot_overlay` draw them.
+
+    In order: only the pixels with enough hits are kept, the map is smoothed, the
+    ``offset`` is subtracted, and for the ``"snr"`` the result is divided by its error
+    (see the Notes of :func:`plot_map`).
+
+    Parameters
+    ----------
+    result : :class:`~tolomeo.mapmaking.MapResult`
+        The map.
+    field : {"image", "error", "weights", "hits", "snr"}
+        One of the maps of ``result``, or ``"snr"``, the ``image`` over the ``error``.
+    min_hits_frac : float
+        Fraction, from 0 to 1, of the largest number of hits that a pixel needs to be
+        shown.
+    offset : "median", float or None
+        Value subtracted from the ``"image"`` and from the one of the ``"snr"``:
+        ``"median"`` for the median of the pixels shown, a number, or None for nothing.
+        Not used for the other fields.
+    smooth : float, str, :class:`~astropy.units.Quantity` or None
+        FWHM of the Gaussian that smooths the map. A number is in arcsec. None for no
+        smoothing.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        The values, in the unit of ``field``, NaN in the pixels not shown. Shape
+        ``(ny, nx)``.
+
+    Raises
+    ------
+    ValueError
+        If ``result`` does not have ``field`` (for ``"snr"``, the ``error``), if
+        ``min_hits_frac`` is not between 0 and 1, if no pixel shown has a finite value,
+        or if ``smooth`` is not positive or is given with a ``field`` that is not the
+        ``"image"`` or the ``"snr"``.
+    """
+    if smooth is not None:
+        if field not in ("image", "snr"):
+            raise ValueError(
+                "`smooth` is only for the 'image' and the 'snr': `field` cannot be "
+                f"{field!r}."
+            )
+        smooth = _to_unit(smooth, u.arcsec)
+        if not 0 < smooth < np.inf:
+            raise ValueError(f"`smooth` must be positive, got {smooth} arcsec.")
+
+    # None if it was not computed
+    needed = "error" if field == "snr" else field
+    if getattr(result, needed) is None:
+        raise ValueError(f"The map has no `{needed}`: `field` cannot be {field!r}.")
+    data = result.image if field == "snr" else getattr(result, field)
+
+    hits = result.hits
+    if not 0.0 <= min_hits_frac <= 1.0:
+        raise ValueError(
+            f"`min_hits_frac` must be between 0 and 1, got {min_hits_frac}."
+        )
+    # pixels shown: observed, with at least `min_hits_frac` of the largest number of hits
+    # (the edges of the scan, with few samples, are very noisy)
+    good = (hits > 0) & (hits >= min_hits_frac * hits.max())
+
+    if not np.isfinite(data[good]).any():
+        raise ValueError(
+            "No pixel to show: none with at least `min_hits_frac` = "
+            f"{min_hits_frac} of the largest number of hits has a finite value."
+        )
+
+    data = np.where(good, data, np.nan)
+
+    if smooth is not None:
+        if result.error is None:
+            weights = np.where(good, result.hits, 0.0)
+        else:
+            used = good & (result.error > 0)
+            weights = np.divide(
+                1, result.error**2, where=used, out=np.zeros_like(result.error)
+            )
+
+        sigma = _FWHM2SIGMA * smooth / result.geometry.pixel_size
+        data, smooth_error = _smooth(result.image, weights, sigma)
+
+    # the zero of the map is not fixed by the GLS (a constant added to the whole map does
+    # not change the cleaned TOD): set it to the median of the observed pixels, or to a
+    # given value
+    if field in ("image", "snr"):
+        if offset == "median":
+            data = data - np.nanmedian(data[good])
+        elif offset is not None:
+            data = data - offset
+
+    if field == "snr":
+        data = np.divide(
+            data,
+            result.error if smooth is None else smooth_error,
+            where=good,
+            out=np.full_like(data, np.nan),
+        )
+
+        # the noise is correlated between the pixels: its scatter gives the real error
+        if smooth is not None:
+            data /= mad_std(data, ignore_nan=True)
+
+    return data
 
 
 def plot_map(
@@ -318,15 +475,6 @@ def plot_map(
         raise ValueError(
             f"`coords` must be 'offset', 'world' or 'pixel', got {coords!r}."
         )
-    if smooth is not None:
-        if field not in ("image", "snr"):
-            raise ValueError(
-                "`smooth` is only for the 'image' and the 'snr': `field` cannot be "
-                f"{field!r}."
-            )
-        smooth = _to_unit(smooth, u.arcsec)
-        if not 0 < smooth < np.inf:
-            raise ValueError(f"`smooth` must be positive, got {smooth} arcsec.")
 
     # the WCS of an azel map has linear axes (azimuth and elevation offsets), not RA
     # and Dec
@@ -348,62 +496,7 @@ def plot_map(
         elif field != "image":
             label = _FIELD_LABELS[field]
 
-    # None if it was not computed
-    needed = "error" if field == "snr" else field
-    if getattr(result, needed) is None:
-        raise ValueError(f"The map has no `{needed}`: `field` cannot be {field!r}.")
-    data = result.image if field == "snr" else getattr(result, field)
-
-    hits = result.hits
-    if not 0.0 <= min_hits_frac <= 1.0:
-        raise ValueError(
-            f"`min_hits_frac` must be between 0 and 1, got {min_hits_frac}."
-        )
-    # pixels shown: observed, with at least `min_hits_frac` of the largest number of hits
-    # (the edges of the scan, with few samples, are very noisy)
-    good = (hits > 0) & (hits >= min_hits_frac * hits.max())
-
-    if not np.isfinite(data[good]).any():
-        raise ValueError(
-            "No pixel to show: none with at least `min_hits_frac` = "
-            f"{min_hits_frac} of the largest number of hits has a finite value."
-        )
-
-    data = np.where(good, data, np.nan)
-
-    if smooth is not None:
-        if result.error is None:
-            weights = np.where(good, result.hits, 0.0)
-        else:
-            used = good & (result.error > 0)
-            weights = np.divide(
-                1, result.error**2, where=used, out=np.zeros_like(result.error)
-            )
-
-        sigma = _FWHM2SIGMA * smooth / result.geometry.pixel_size
-        data, smooth_error = _smooth(result.image, weights, sigma)
-
-    # the zero of the map is not fixed by the GLS (a constant added to the whole map does
-    # not change the cleaned TOD): set it to the median of the observed pixels, or to a
-    # given value
-    if field in ("image", "snr"):
-        if offset == "median":
-            data = data - np.nanmedian(data[good])
-        elif offset is not None:
-            data = data - offset
-
-    if field == "snr":
-        data = np.divide(
-            data,
-            result.error if smooth is None else smooth_error,
-            where=good,
-            out=np.full_like(data, np.nan),
-        )
-
-        # the noise is correlated between the pixels: its scatter gives the real error
-        if smooth is not None:
-            data /= mad_std(data, ignore_nan=True)
-
+    data = _field_data(result, field, min_hits_frac, offset, smooth)
     geometry = result.geometry
 
     # create the figure before the style context: the first pyplot figure of a
@@ -431,7 +524,7 @@ def plot_map(
         # None lets imshow use the minimum and maximum of the observed pixels
         lo = hi = None
         if percentiles is not None and (vmin is None or vmax is None):
-            lo, hi = np.nanpercentile(data[good], percentiles)
+            lo, hi = np.nanpercentile(data, percentiles)
 
         if vmax is not None:
             hi = vmax
@@ -446,8 +539,8 @@ def plot_map(
             elif vmin is not None:
                 half = abs(vmin)
             else:
-                lo = np.nanmin(data[good]) if lo is None else lo
-                hi = np.nanmax(data[good]) if hi is None else hi
+                lo = np.nanmin(data) if lo is None else lo
+                hi = np.nanmax(data) if hi is None else hi
                 half = max(abs(lo), abs(hi))
             lo, hi = -half, half
 
@@ -457,16 +550,9 @@ def plot_map(
         # and origin as imshow, so the lines sit on the pixels; with "world" both are
         # drawn in pixel coordinates
         if contour is not False:
-            peak = np.nanmax(data[good])
+            levels = _contour_levels(data, field, contour)
 
-            if contour is not True:
-                levels = np.sort(contour)
-            elif field == "snr":
-                levels = _SNR_CONTOURS
-            else:
-                levels = peak * np.asarray(_CONTOUR_FRACTIONS)
-
-            if levels.size > 0 and peak > levels[0]:
+            if levels.size > 0:
                 ax.contour(
                     np.ma.masked_invalid(data),
                     levels=levels,
@@ -531,7 +617,7 @@ def plot_map(
             factor = 60 if coords == "offset" else geometry.pixel_size
 
             # the smoothing widens both axes, in quadrature
-            widening = 0.0 if smooth is None else smooth
+            widening = 0.0 if smooth is None else _to_unit(smooth, u.arcsec)
             fwhm_major = np.hypot(beam[0], widening) / factor
             fwhm_minor = np.hypot(beam[1], widening) / factor
             angle = beam[2]
@@ -564,3 +650,126 @@ def plot_map(
         cb.ax.tick_params(direction="out")
 
         return fig
+
+
+def plot_overlay(
+    result: MapResult,
+    background: str | Path,
+    field: Literal["image", "snr"] = "snr",
+    contour: Literal[True] | Sequence[float] = True,
+    smooth: float | str | u.Quantity | None = None,
+    min_hits_frac: float = 0.1,
+    cmap: str = "autumn",
+) -> Figure:
+    """
+    Contours of a map on an image of the same field, for example an optical one.
+
+    The axes are those of the image, and the contours are moved on it with the WCS of
+    the two: the image can have any center, pixel size, projection and celestial
+    coordinates. The figure is drawn with the style of
+    ``resources/default.mplstyle``, which needs LaTeX.
+
+    Parameters
+    ----------
+    result : :class:`~tolomeo.mapmaking.MapResult`
+        The map of the contours, in the ``"radec"`` frame.
+    background : str or :class:`~pathlib.Path`
+        FITS file of the image, with its data and its celestial WCS in the first HDU.
+        Its axes of length 1, as the frequency of a radio image, are left out.
+    field : {"image", "snr"}, optional
+        What the contours show: the ``image`` of ``result``, or the ``"snr"``, the
+        ``image`` over the ``error``. Both without their median, as in
+        :func:`plot_map`. Defaults to ``"snr"``.
+    contour : True or sequence of float, optional
+        Levels of the contours, as in :func:`plot_map`: True puts them at 3, 6, 12, 24,
+        ... for the ``"snr"``, and at 10, 30, 50, 70 and 90 percent of the peak for the
+        ``"image"``. A sequence gives the levels, in any order, in the units of ``field``.
+        The levels above the peak are not drawn. Defaults to ``True``.
+    smooth : float, str or :class:`~astropy.units.Quantity`, optional
+        FWHM of the round Gaussian that smooths the map before the contours, as in
+        :func:`plot_map`. A number is in arcsec. Defaults to ``None``: no smoothing.
+    min_hits_frac : float, optional
+        Fraction, from 0 to 1, of the largest number of hits that a pixel of the map
+        needs to be used. Defaults to ``0.1``.
+    cmap : str, optional
+        Colormap of the contours, from the lowest level to the highest: a name of
+        matplotlib, or ``"cmb"``. The image is always in gray. Defaults to
+        ``"autumn"``.
+
+    Returns
+    -------
+    :class:`~matplotlib.figure.Figure`
+        The figure, with the image and the contours in its only axes.
+
+    Raises
+    ------
+    ValueError
+        If the map is in the ``"azel"`` frame, which has no right ascension and
+        declination, if ``field`` is not valid or ``result`` does not have it (for
+        ``"snr"``, the ``error``), if ``min_hits_frac`` is not between 0 and 1, if no
+        pixel used has a finite value, if ``smooth`` is not positive, if no level of
+        ``contour`` is below the peak, or if the image does not have two axes.
+    """
+    geometry = result.geometry
+    if geometry.frame == "azel":
+        raise ValueError(
+            "An azel map has no RA and Dec: it cannot be drawn on an image of the sky."
+        )
+
+    if field not in ("image", "snr"):
+        raise ValueError(f"`field` must be 'image' or 'snr', got {field!r}.")
+
+    with fits.open(background) as hdul:
+        background_img = hdul[0].data.astype(float)
+        background_wcs = WCS(hdul[0].header).celestial
+
+    background_img = np.squeeze(background_img)
+
+    if background_img.ndim != 2:
+        raise ValueError(
+            f"The image of {background} must have two axes: its shape is "
+            f"{background_img.shape}, without the axes of length 1."
+        )
+
+    data = _field_data(result, field, min_hits_frac, "median", smooth)
+
+    levels = _contour_levels(data, field, contour)
+
+    if levels.size == 0:
+        raise ValueError(
+            f"No contour to draw: the peak of the {field!r} is {np.nanmax(data):.3g}, "
+            "below all the levels of `contour`."
+        )
+
+    fig = plt.figure(figsize=(6.5, 6.5))
+    with plt.style.context(STYLE_FILE):
+        ax = fig.add_subplot(projection=background_wcs)
+        norm = simple_norm(background_img, "asinh", percent=99.5)
+        ax.imshow(background_img, origin="lower", cmap="gray", norm=norm)
+        ax.contour(
+            data,
+            levels=levels,
+            cmap=_get_cmap(cmap),
+            linewidths=1,
+            transform=ax.get_transform(geometry.to_wcs()),
+        )
+
+        # after the contours, which widen the axes: the outer edges of the image
+        ny, nx = background_img.shape
+        ax.set(xlim=(-0.5, nx - 0.5), ylim=(-0.5, ny - 0.5))
+
+        # an image in Galactic coordinates keeps the labels of astropy
+        if background_wcs.wcs.lngtyp == "RA":
+            ax.coords[0].set_axislabel("RA")
+            ax.coords[1].set_axislabel("Dec")
+            # the same separators as in `plot_map`
+            ax.coords[0].set_separator(
+                (r"$^\mathrm{h}$", r"$^\mathrm{m}$", r"$^\mathrm{s}$")
+            )
+            ax.coords[1].set_separator((r"$^\circ$", r"$'$", r"$''$"))
+
+        # white, to be seen on a dark sky
+        for coord in ax.coords:
+            coord.set_ticks(color="white")
+
+    return fig
