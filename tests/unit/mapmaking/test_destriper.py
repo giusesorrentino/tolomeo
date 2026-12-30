@@ -29,6 +29,7 @@ from tolomeo.mapmaking._destriper import (
     _baseline_blocks,
     _expand,
     _fit_plane,
+    _linked_baselines,
     _plane_as_baselines,
     _sum_baselines,
     baseline_starts,
@@ -154,6 +155,50 @@ def test_sum_baselines_is_the_transpose_of_expand():
     right = np.sum(amplitudes * _sum_baselines(values, STARTS))
 
     assert left == pytest.approx(right, rel=1e-12)
+
+
+# -----------------------------------------------------------------------------
+# _linked_baselines
+# -----------------------------------------------------------------------------
+
+
+def test_linked_baselines_keeps_the_largest_group():
+    # 5 baselines of 3 samples. Detector 0 goes from pixel 1 to 5, and every baseline
+    # shares a pixel with the next one only: the first and the last are linked through
+    # all the others. Detector 1 is on the pixels 9 to 12, where detector 0 never goes:
+    # its first two baselines are linked to each other, not to detector 0.
+    first = [1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 5, 5]
+    second = [9, 9, 10, 10, 11, 11, 12, 4, 12, 0, 0, 0, 0, 0, 0]
+    pixels = np.array([first, second], dtype=np.uintp).T
+    used = np.ones(pixels.shape, dtype=bool)
+    used[7, 1] = False  # flagged: its pixel 4 is not a link with detector 0
+    used[9:, 1] = False  # outside the map
+
+    linked = _linked_baselines(pixels, used, np.array([0, 3, 6, 9, 12, 15]), 13)
+
+    assert linked.dtype == bool
+    np.testing.assert_array_equal(linked, [[True, False]] * 5)
+
+
+def test_linked_baselines_link_after_a_flagged_sample():
+    # Pixel 5 links the two baselines only through the third sample, which comes after a
+    # flagged one on the same pixel.
+    pixels = np.array([[1], [5], [5], [5], [2], [2]], dtype=np.uintp)
+    used = np.array([[True], [False], [True], [True], [True], [True]])
+
+    linked = _linked_baselines(pixels, used, np.array([0, 3, 6]), 6)
+
+    np.testing.assert_array_equal(linked, [[True], [True]])
+
+
+def test_linked_baselines_all_linked_by_one_pixel():
+    # Every baseline of the 3 detectors goes through pixel 0.
+    pixels = np.array([[0, 0, 0], [1, 2, 3], [4, 5, 6], [0, 0, 0]], dtype=np.uintp)
+    used = np.ones(pixels.shape, dtype=bool)
+
+    linked = _linked_baselines(pixels, used, np.array([0, 2, 4]), 7)
+
+    np.testing.assert_array_equal(linked, np.ones((2, 3), dtype=bool))
 
 
 # -----------------------------------------------------------------------------
@@ -352,6 +397,60 @@ def test_destripe_finds_the_offsets():
     assert baselines.residual <= 1e-10
     assert baselines.converged
     assert baselines.common_mode is None
+
+
+def _noisy(rms=0.05, seed=21):
+    """The crossed passes with white noise, offsets and a common mode, without sky."""
+    scan = _crossed_passes()
+    rng = np.random.default_rng(seed)
+    segments = scan.tod.segments
+    offsets = rng.normal(0.0, 0.3, (len(segments) - 1, scan.tod.n_det))
+    signal = np.repeat(offsets, np.diff(segments), axis=0)
+    signal += np.cumsum(rng.normal(0.0, 0.1, scan.tod.n_samples))[:, None]
+    signal += rng.normal(0.0, rms, signal.shape)
+    return with_signal(scan, signal)
+
+
+def _with_an_isolated_subscan(level=-20.0):
+    """
+    The crossed passes with the first subscan moved to the edge of the map, where the
+    detectors 1 and 2 are alone; ``level`` is added to these two.
+    """
+    scan = _noisy()
+    dec, signal = scan.pointing.dec.copy(), scan.tod.signal.copy()
+    first = slice(*scan.tod.segments[:2])
+    dec[first] -= 50 * ARCSEC
+    signal[first, 1:3] += level
+    moved = scan.pointing.model_copy(update={"dec": dec})
+    return with_signal(scan.model_copy(update={"pointing": moved}), signal)
+
+
+@pytest.mark.parametrize("common_mode", [True, False])
+def test_destripe_levels_the_offsets_without_comparison(common_mode):
+    # 20 K that nothing in the data tells from the sky: they do not stay in the TOD, and
+    # they do not change the rest of the map.
+    scan = _with_an_isolated_subscan()
+    same = _with_an_isolated_subscan(level=0.0)
+
+    baselines = destripe(scan, GEOMETRY, common_mode=common_mode)
+    cleaned = remove_baselines(scan, baselines).tod.signal
+
+    image = destriped_map(scan, GEOMETRY, baselines).image
+    expected = destriped_map(
+        same, GEOMETRY, destripe(same, GEOMETRY, common_mode=common_mode)
+    ).image
+    shift = 0 if common_mode else np.nanmedian(image - expected)  # mean of the offsets
+    np.testing.assert_allclose(image, expected + shift, atol=1e-6)
+    levels = cleaned[slice(*scan.tod.segments[:2])].mean(axis=0)
+    np.testing.assert_allclose(levels[1:3], np.nanmedian(image), atol=0.02)
+
+
+def test_destripe_tells_the_offsets_without_comparison(capsys):
+    destripe(_with_an_isolated_subscan(), GEOMETRY)
+    assert "2 of 64 offsets have no pixel in common" in capsys.readouterr().out
+
+    destripe(_noisy(), GEOMETRY)
+    assert "no pixel in common" not in capsys.readouterr().out
 
 
 # -----------------------------------------------------------------------------

@@ -41,7 +41,8 @@ from itertools import pairwise
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
-from scipy.sparse import csr_array
+from scipy.sparse import coo_array, csr_array
+from scipy.sparse.csgraph import connected_components
 from scipy.stats import median_abs_deviation
 
 from .._lib.parallel import _resolve_workers
@@ -207,6 +208,69 @@ def _sum_baselines(
         Shape ``(n_baselines, n_det)``.
     """
     return np.add.reduceat(values, starts[:-1], axis=0)
+
+
+def _linked_baselines(
+    pixels: NDArray[np.uintp],
+    used: NDArray[np.bool_],
+    starts: NDArray[np.int64],
+    n_pixels: int,
+) -> NDArray[np.bool_]:
+    """
+    Which offsets the destriper can determine.
+
+    Two offsets are linked if they have a pixel in common: the sky there is the same, so
+    the difference of their samples is the difference of the offsets. The links are
+    followed from one offset to the next, and split the offsets into groups. Between two
+    groups there is no comparison: their relative level is unknown. The largest group is
+    the map; the others are a few baselines at its edge, seen by one or two detectors.
+
+    Parameters
+    ----------
+    pixels : :class:`~numpy.ndarray` of uintp
+        Flat pixel of every sample. Shape ``(n_samples, n_det)``.
+    used : :class:`~numpy.ndarray` of bool
+        True for the samples in the map and not flagged: the others link nothing, and
+        their pixel has no meaning. Shape ``(n_samples, n_det)``.
+    starts : :class:`~numpy.ndarray` of int64
+        Boundaries of the baselines (:func:`baseline_starts`). Shape
+        ``(n_baselines + 1,)``.
+    n_pixels : int
+        Pixels of the map.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of bool
+        True for the offsets of the largest group, False for the others and for the
+        baselines without used samples. Shape ``(n_baselines, n_det)``.
+    """
+    n_baselines, n_det = len(starts) - 1, pixels.shape[1]
+    n_offsets = n_baselines * n_det
+
+    # one link for every run of samples on the same pixel, not for every sample: a
+    # detector stays on a pixel for several samples, and the links would be 10 times more
+    first = used.copy()
+    first[1:] &= (pixels[1:] != pixels[:-1]) | ~used[:-1]
+    first[starts[:-1]] = used[starts[:-1]]
+    rows, dets = np.nonzero(first)
+
+    # the offset of every link: baseline k of detector j is k * n_det + j
+    baseline = np.repeat(np.arange(n_baselines), np.diff(starts))
+    offsets = baseline[rows] * n_det + dets
+
+    # a graph whose nodes are the pixels, then the offsets: a link joins an offset to a
+    # pixel that it observes, and two offsets on the same pixel are in the same group
+    n_nodes = n_pixels + n_offsets
+    links = coo_array(
+        (np.ones(len(rows)), (pixels[rows, dets], n_pixels + offsets)),
+        shape=(n_nodes, n_nodes),
+    )
+    _, groups = connected_components(links, directed=False)
+    groups = groups[n_pixels:].reshape(n_baselines, n_det)
+
+    observed = _sum_baselines(used, starts) > 0
+    largest = np.bincount(groups[observed]).argmax()
+    return observed & (groups == largest)
 
 
 def _baseline_blocks(starts: NDArray[np.int64]) -> list[tuple[int, int, slice]]:
@@ -811,7 +875,13 @@ def destripe(
       map to the offsets and the common mode: every map of the scan without them has
       the background at 0. A real gradient of the sky as large as the field is lost;
     * without subscans in two crossed directions, a sky that changes only across the
-      subscans is the same as an offset per subscan: stripes stay in the map.
+      subscans is the same as an offset per subscan: stripes stay in the map;
+    * a baseline with no pixel in common with the rest of the map, even through other
+      baselines, has no level: a few at the edge, seen by one or two detectors
+      (:func:`_linked_baselines`). The solver leaves them out, and then their samples
+      get the median of the map as their mean, so that the raw level of the detector is
+      neither in the map nor in the noise spectra. In the pixels that only they observe
+      the mean along the baseline is not a measurement.
 
     Parameters
     ----------
@@ -872,9 +942,13 @@ def destripe(
 
     workers = _resolve_workers(workers)
     starts = baseline_starts(scan.tod, baseline_length)
-    pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
-
+    pixels, in_map, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
     n_pixels = geometry.n_pixels
+
+    # the solver works only on the offsets that the data determine
+    linked = _linked_baselines(pixels, in_map, starts, n_pixels)
+    used = in_map & _expand(linked, starts)
+
     if common_mode:
         operator = CommonModeOperator(pixels, used, starts, weights, n_pixels, workers)
     else:
@@ -892,12 +966,10 @@ def destripe(
 
     # what is not determined is fixed here: it changes the map by a plane at most
     if common_mode:
-        # an offset common to all the detectors of a baseline is a common mode too
-        shared = amplitudes.mean(axis=1, keepdims=True)
-        amplitudes -= shared
-        common = x[n_offsets:] + _expand(shared, starts)[:, 0]
+        common = x[n_offsets:]
 
-        # and so is a plane of the sky: the background of the map goes to 0
+        # a plane of the sky is the same as offsets and a common mode: the background of
+        # the map goes to 0
         cleaned = scan.tod.signal - _expand(amplitudes, starts)
         cleaned -= common[:, None]
         image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
@@ -913,10 +985,33 @@ def destripe(
         logger.info(
             "[DESTRIPER] Removed a plane: from one side of the map to the other it "
             f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
-            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})"
+            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})",
         )
-    else:
+
+    # the offsets left out of the solver: the mean of their samples goes to the level of
+    # the map
+    unlinked = (_sum_baselines(in_map, starts) > 0) & ~linked
+    if unlinked.any():
+        cleaned = scan.tod.signal - _expand(amplitudes, starts)
+        if common is not None:
+            cleaned -= common[:, None]
+        image, _ = _weighted_map(cleaned, pixels, used, weights, geometry)
+        level = np.nanmedian(image)
+        for k, j in zip(*np.nonzero(unlinked), strict=True):
+            rows = slice(starts[k], starts[k + 1])
+            amplitudes[k, j] += cleaned[rows, j][in_map[rows, j]].mean() - level
+        logger.info(
+            f"[DESTRIPER] {unlinked.sum()} of {unlinked.size} offsets have no pixel in "
+            "common with the rest of the map: their samples get its median level",
+        )
+
+    if common is None:
         amplitudes -= amplitudes.mean()
+    else:
+        # an offset common to all the detectors of a baseline is a common mode too
+        shared = amplitudes.mean(axis=1, keepdims=True)
+        amplitudes -= shared
+        common += _expand(shared, starts)[:, 0]
 
     return Baselines(
         amplitudes=amplitudes,

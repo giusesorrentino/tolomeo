@@ -183,6 +183,7 @@ def make_two_passes(**kwargs):
             "time": join(first.tod.time, second.tod.time + shift),
             "flags": join(first.tod.flags, second.tod.flags),
             "segments": join(first.tod.segments, second.tod.segments[1:] + n_first),
+            "chunks": join(first.tod.chunks, second.tod.chunks[1:] + n_first),
         }
     )
     names = ["ra", "dec", "par_angle", "az", "el", "source_ra", "source_dec"]
