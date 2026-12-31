@@ -6,6 +6,7 @@ from scipy.stats import median_abs_deviation
 
 from ..._lib.parallel import _resolve_workers
 from ..._lib.units import _ARCSEC_PER_RAD
+from ..._signal.common_mode import decompose
 from ..._typing import ResidualNorm
 from ...coordinates._transforms import radec2xy, rot
 from ...map import MapGeometry
@@ -21,6 +22,7 @@ from ._baselines import (
     _expand,
     _linked_baselines,
     _sum_baselines,
+    remove_baselines,
 )
 from ._operators import CommonModeOperator, DestripingOperator
 
@@ -268,12 +270,166 @@ def _fit_plane(
     return plane
 
 
+def _mode_coefficients(
+    scan: Scan,
+    background: NDArray[np.bool_] | None,
+    n_modes: int,
+) -> NDArray[np.float64]:
+    r"""
+    How much every detector sees the strongest modes left in a destriped scan.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.scan.Scan`
+        The scan without the baselines of :func:`destripe` with one common mode.
+    background : :class:`~numpy.ndarray` of bool, optional
+        True for the samples off the source, as from the ``build`` of a mask: the source
+        is in the detectors one after the other, and would be a mode. Shape
+        ``(n_samples, n_det)``. None for all the samples.
+    n_modes : int
+        Number of modes to find.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        One column per mode, from the strongest. Shape ``(n_det, n_modes)``.
+    """
+    good = scan.tod.flags.copy()
+    if background is not None:
+        good &= background.all(axis=1)
+    return decompose(scan.tod.signal[good], k=n_modes)[1].T
+
+
+def _solve_baselines(
+    scan: Scan,
+    geometry: MapGeometry,
+    inv_noise: InverseNoise | None,
+    coefficients: NDArray[np.float64] | None,
+    *,
+    baseline_length: float | None = None,
+    mask: RadiusMask | None = None,
+    residual_norm: ResidualNorm = "plain",
+    tol: float = 1e-6,
+    maxiter: int = 300,
+    workers: int | None = -1,
+    log_level: int = logging.INFO,
+) -> Baselines:
+    """
+    :func:`destripe` with the coefficients of the common modes already known.
+
+    The simulations of the noise use it with the coefficients of the data.
+
+    Parameters
+    ----------
+    coefficients : :class:`~numpy.ndarray` of float64 or None
+        How much every detector sees every common mode; the first column is 1. None for a
+        model without common mode. Shape ``(n_det, n_modes)``.
+
+    The others are those of :func:`destripe`.
+
+    Returns
+    -------
+    :class:`Baselines`
+    """
+    workers = _resolve_workers(workers)
+    starts = _baseline_starts(scan.tod, baseline_length)
+    pixels, in_map, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
+    n_pixels = geometry.n_pixels
+
+    # the solver works only on the offsets that the data determine
+    linked = _linked_baselines(pixels, in_map, starts, n_pixels)
+    used = in_map & _expand(linked, starts)
+
+    if coefficients is not None:
+        operator = CommonModeOperator(
+            pixels, used, starts, weights, n_pixels, workers, coefficients
+        )
+    else:
+        operator = DestripingOperator(pixels, used, starts, weights, n_pixels)
+
+    # b = F^T C_n^-1 Z y: the data without their binned map, weighted, per baseline
+    b = operator.right_hand_side(scan.tod.signal)
+
+    x = np.zeros_like(b)
+
+    n_iter, residual = _conjugate_gradient(
+        b, x, operator, residual_norm, tol, maxiter, log_level
+    )
+    n_offsets = (len(starts) - 1) * scan.tod.n_det
+    amplitudes = x[:n_offsets].reshape(len(starts) - 1, scan.tod.n_det)
+    common = None
+
+    # what is not determined is fixed here: it changes the map by a plane at most
+    if coefficients is not None:
+        common = x[n_offsets:].reshape(-1, coefficients.shape[1])
+
+        # a plane of the sky is the same as offsets and a common mode: the background of
+        # the map goes to 0
+        cleaned = scan.tod.signal - _expand(amplitudes, starts)
+        cleaned -= common @ coefficients.T
+        image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
+        background = None
+        if mask is not None:
+            # a pixel is of the background if none of its samples is on the source
+            on_source = used & ~mask.build(scan, geometry)
+            background = _bin(pixels, on_source, n_pixels).reshape(image.shape) == 0
+        plane = _fit_plane(image, den, background)
+        plane_offsets, plane_common = _plane_as_baselines(plane, scan, geometry, starts)
+        amplitudes += plane_offsets
+        common[:, 0] += plane_common
+        logger.log(
+            log_level,
+            "[DESTRIPER] Removed a plane: from one side of the map to the other it "
+            f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
+            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})",
+        )
+
+    # the offsets left out of the solver: the mean of their samples goes to the level of
+    # the map
+    unlinked = (_sum_baselines(in_map, starts) > 0) & ~linked
+    if unlinked.any():
+        cleaned = scan.tod.signal - _expand(amplitudes, starts)
+        if common is not None:
+            cleaned -= common @ coefficients.T
+        image, _ = _weighted_map(cleaned, pixels, used, weights, geometry)
+        level = np.nanmedian(image)
+        for k, j in zip(*np.nonzero(unlinked), strict=True):
+            rows = slice(starts[k], starts[k + 1])
+            amplitudes[k, j] += cleaned[rows, j][in_map[rows, j]].mean() - level
+        logger.log(
+            log_level,
+            f"[DESTRIPER] {unlinked.sum()} of {unlinked.size} offsets have no pixel in "
+            "common with the rest of the map: their samples get its median level",
+        )
+
+    if common is None:
+        amplitudes -= amplitudes.mean()
+    else:
+        # an offset common to all the detectors of a baseline is a common mode too
+        shared = amplitudes.mean(axis=1, keepdims=True)
+        amplitudes -= shared
+        common[:, 0] += _expand(shared, starts)[:, 0]
+
+    return Baselines(
+        amplitudes=amplitudes,
+        starts=starts,
+        n_iter=n_iter,
+        residual=residual,
+        converged=bool(residual <= tol),
+        common_mode=common,
+        coefficients=coefficients,
+        baseline_length=baseline_length,
+        mask=mask,
+    )
+
+
 def destripe(
     scan: Scan,
     geometry: MapGeometry,
     inv_noise: InverseNoise | None = None,
     *,
     common_mode: bool = True,
+    n_modes: int = 1,
     baseline_length: float | None = None,
     mask: RadiusMask | None = None,
     residual_norm: ResidualNorm = "plain",
@@ -326,6 +482,12 @@ def destripe(
         the detectors, as the atmosphere. It assumes that the detectors have the same
         response to it, so the scan must be calibrated. Without it the noise that
         changes faster than the baselines stays in the map. Defaults to ``True``.
+    n_modes : int
+        Number of common modes. The first is the same for all the detectors; every other
+        one has a coefficient per detector, for an atmosphere that changes over the
+        array. The coefficients are found by this function: it runs with one mode, takes
+        them from the TOD that is left (:func:`_mode_coefficients`), and runs again with
+        all the modes. Defaults to ``1``.
     baseline_length : float, optional
         Length of a baseline, in seconds (see :func:`_baseline_starts`). Defaults to
         ``None``: one baseline per subscan.
@@ -351,107 +513,66 @@ def destripe(
     Returns
     -------
     :class:`Baselines`
-        The offsets, their boundaries, the common mode and the convergence of the
-        solver.
+        The offsets, their boundaries, the common modes with their coefficients and the
+        convergence of the solver.
 
     Raises
     ------
     ValueError
         If ``inv_noise`` is not of the detectors of ``scan``, if ``baseline_length`` is
         not positive, if ``common_mode`` is True with a single detector, whose common
-        mode would be its whole TOD, sky included, or if ``mask`` leaves fewer than 3
-        pixels to fit the plane.
+        mode would be its whole TOD, sky included, if ``n_modes`` is not between 1 and
+        the number of detectors (excluded), or is more than 1 with ``common_mode`` False,
+        or if ``mask`` leaves fewer than 3 pixels to fit the plane.
     """
     if common_mode and scan.tod.n_det == 1:
         raise ValueError(
             "The common mode needs more than one detector: with one it is the whole "
             "TOD. Use `common_mode=False`."
         )
-
-    workers = _resolve_workers(workers)
-    starts = _baseline_starts(scan.tod, baseline_length)
-    pixels, in_map, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
-    n_pixels = geometry.n_pixels
-
-    # the solver works only on the offsets that the data determine
-    linked = _linked_baselines(pixels, in_map, starts, n_pixels)
-    used = in_map & _expand(linked, starts)
-
-    if common_mode:
-        operator = CommonModeOperator(pixels, used, starts, weights, n_pixels, workers)
-    else:
-        operator = DestripingOperator(pixels, used, starts, weights, n_pixels)
-
-    # b = F^T C_n^-1 Z y: the data without their binned map, weighted, per baseline
-    b = operator.right_hand_side(scan.tod.signal)
-
-    x = np.zeros_like(b)
-
-    n_iter, residual = _conjugate_gradient(
-        b, x, operator, residual_norm, tol, maxiter, log_level
-    )
-    n_offsets = (len(starts) - 1) * scan.tod.n_det
-    amplitudes = x[:n_offsets].reshape(len(starts) - 1, scan.tod.n_det)
-    common = None
-
-    # what is not determined is fixed here: it changes the map by a plane at most
-    if common_mode:
-        common = x[n_offsets:]
-
-        # a plane of the sky is the same as offsets and a common mode: the background of
-        # the map goes to 0
-        cleaned = scan.tod.signal - _expand(amplitudes, starts)
-        cleaned -= common[:, None]
-        image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
-        background = None
-        if mask is not None:
-            # a pixel is of the background if none of its samples is on the source
-            on_source = used & ~mask.build(scan, geometry)
-            background = _bin(pixels, on_source, n_pixels).reshape(image.shape) == 0
-        plane = _fit_plane(image, den, background)
-        plane_offsets, plane_common = _plane_as_baselines(plane, scan, geometry, starts)
-        amplitudes += plane_offsets
-        common += plane_common
-        logger.log(
-            log_level,
-            "[DESTRIPER] Removed a plane: from one side of the map to the other it "
-            f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
-            f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})",
+    if not 1 <= n_modes < scan.tod.n_det:
+        raise ValueError(
+            f"`n_modes` must be at least 1 and less than the {scan.tod.n_det} "
+            f"detectors, got {n_modes}."
         )
+    if n_modes > 1 and not common_mode:
+        raise ValueError("More than one common mode needs `common_mode=True`.")
 
-    # the offsets left out of the solver: the mean of their samples goes to the level of
-    # the map
-    unlinked = (_sum_baselines(in_map, starts) > 0) & ~linked
-    if unlinked.any():
-        cleaned = scan.tod.signal - _expand(amplitudes, starts)
-        if common is not None:
-            cleaned -= common[:, None]
-        image, _ = _weighted_map(cleaned, pixels, used, weights, geometry)
-        level = np.nanmedian(image)
-        for k, j in zip(*np.nonzero(unlinked), strict=True):
-            rows = slice(starts[k], starts[k + 1])
-            amplitudes[k, j] += cleaned[rows, j][in_map[rows, j]].mean() - level
-        logger.log(
-            log_level,
-            f"[DESTRIPER] {unlinked.sum()} of {unlinked.size} offsets have no pixel in "
-            "common with the rest of the map: their samples get its median level",
-        )
+    # the first mode is the same for all the detectors
+    coefficients = np.ones((scan.tod.n_det, 1)) if common_mode else None
 
-    if common is None:
-        amplitudes -= amplitudes.mean()
-    else:
-        # an offset common to all the detectors of a baseline is a common mode too
-        shared = amplitudes.mean(axis=1, keepdims=True)
-        amplitudes -= shared
-        common += _expand(shared, starts)[:, 0]
-
-    return Baselines(
-        amplitudes=amplitudes,
-        starts=starts,
-        n_iter=n_iter,
-        residual=residual,
-        converged=bool(residual <= tol),
-        common_mode=common,
+    baselines = _solve_baselines(
+        scan,
+        geometry,
+        inv_noise,
+        coefficients,
         baseline_length=baseline_length,
         mask=mask,
+        residual_norm=residual_norm,
+        tol=tol,
+        maxiter=maxiter,
+        workers=workers,
+        log_level=log_level,
+    )
+
+    if n_modes == 1:
+        return baselines
+
+    cleaned = remove_baselines(scan, baselines)
+    background = mask.build(scan, geometry) if mask is not None else None
+    weights = _mode_coefficients(cleaned, background, n_modes - 1)
+    coefficients = np.column_stack([coefficients, weights])
+
+    return _solve_baselines(
+        scan,
+        geometry,
+        inv_noise,
+        coefficients,
+        baseline_length=baseline_length,
+        mask=mask,
+        residual_norm=residual_norm,
+        tol=tol,
+        maxiter=maxiter,
+        workers=workers,
+        log_level=log_level,
     )

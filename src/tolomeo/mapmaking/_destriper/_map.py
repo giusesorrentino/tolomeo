@@ -13,7 +13,7 @@ from .._maps import _bin
 from .._noise import InverseNoise, estimate_inverse_noise
 from .._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 from ._baselines import Baselines, remove_baselines
-from ._destripe import _pointing_and_weights, _weighted_map, destripe
+from ._destripe import _pointing_and_weights, _solve_baselines, _weighted_map
 
 logger = logging.getLogger(__name__)
 
@@ -93,12 +93,13 @@ def _destriped_error(
         tod = scan.tod.model_copy(update={"signal": signal})
         simulated = scan.model_copy(update={"tod": tod})
 
-        # as the data: the offsets and the common mode are fitted again
-        found = destripe(
+        # as the data: the offsets and the common modes are fitted again, with the same
+        # coefficients
+        found = _solve_baselines(
             simulated,
             geometry,
             inv_noise,
-            common_mode=baselines.common_mode is not None,
+            baselines.coefficients,
             baseline_length=baselines.baseline_length,
             mask=baselines.mask,
             workers=workers,

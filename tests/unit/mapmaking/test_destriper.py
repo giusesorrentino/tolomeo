@@ -33,6 +33,7 @@ from tolomeo.mapmaking._destriper._baselines import (
 from tolomeo.mapmaking._destriper._destripe import (
     _fit_plane,
     _plane_as_baselines,
+    _solve_baselines,
     destripe,
 )
 from tolomeo.mapmaking._destriper._map import destriped_map
@@ -603,14 +604,13 @@ def test_destriped_map_error_uses_the_settings_of_the_baselines(monkeypatch):
 
     def recorded(*args, **kwargs):
         calls.append(kwargs)
-        return destripe(*args, **kwargs)
+        return _solve_baselines(*args, **kwargs)
 
-    monkeypatch.setattr("tolomeo.mapmaking._destriper._map.destripe", recorded)
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._map._solve_baselines", recorded)
     destriped_map(scan, GEOMETRY, baselines, error_sims=2)
 
     assert len(calls) == 2
     for call in calls:
-        assert call["common_mode"] is True
         assert call["baseline_length"] == 0.5
         assert call["mask"] == mask
 
@@ -645,9 +645,10 @@ def test_destriped_map_error_not_converged_warns(monkeypatch):
     baselines = destripe(scan, GEOMETRY)
 
     def interrupted(*args, **kwargs):
-        return destripe(*args, **kwargs, maxiter=1)
+        return _solve_baselines(*args, **kwargs, maxiter=1)
 
-    monkeypatch.setattr("tolomeo.mapmaking._destriper._map.destripe", interrupted)
+    target = "tolomeo.mapmaking._destriper._map._solve_baselines"
+    monkeypatch.setattr(target, interrupted)
     with pytest.warns(RuntimeWarning) as record:
         result = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
 
@@ -669,7 +670,7 @@ def test_destriped_map_one_simulation_raises():
 
 
 def _baselines(scan, with_common_mode, seed=15):
-    """Random offsets, one per subscan, and common mode, not fitted on ``scan``."""
+    """Random offsets, one per subscan, and common modes, not fitted on ``scan``."""
     rng = np.random.default_rng(seed)
     starts = scan.tod.segments
     return Baselines(
@@ -679,15 +680,16 @@ def _baselines(scan, with_common_mode, seed=15):
         residual=0.0,
         converged=True,
         common_mode=(
-            rng.standard_normal(scan.tod.n_samples) if with_common_mode else None
+            rng.standard_normal((scan.tod.n_samples, 2)) if with_common_mode else None
         ),
+        coefficients=TWO_MODES if with_common_mode else None,
     )
 
 
 @pytest.mark.parametrize("with_common_mode", [True, False])
 def test_remove_baselines_leaves_the_rest_of_the_signal(with_common_mode):
-    # y = sky + a_kj + c_t, written one detector and one subscan at a time: what is
-    # left is the sky.
+    # y = sky + a_kj + sum_q c_tq G_jq, written one detector and one subscan at a time:
+    # what is left is the sky.
     scan = _crossed_passes()
     _, sky = pixelized_source(scan, GEOMETRY, 1.0)
     baselines = _baselines(scan, with_common_mode)
@@ -696,7 +698,8 @@ def test_remove_baselines_leaves_the_rest_of_the_signal(with_common_mode):
         for det in range(scan.tod.n_det):
             signal[i:j, det] += baselines.amplitudes[k, det]
             if with_common_mode:
-                signal[i:j, det] += baselines.common_mode[i:j]
+                modes = baselines.common_mode[i:j] * baselines.coefficients[det]
+                signal[i:j, det] += modes.sum(axis=1)
 
     result = remove_baselines(with_signal(scan, signal), baselines)
 
@@ -837,9 +840,16 @@ def test_baseline_blocks_cover_whole_baselines(starts):
     assert all(rows.stop - rows.start >= _BLOCK for _, _, rows in blocks[:-1])
 
 
-def _common_mode_operator(problem, workers=1):
+# two common modes for the 4 detectors: the same for all, and one that they see with
+# different coefficients
+TWO_MODES = np.column_stack([np.ones(4), [1.0, 0.5, -0.5, -1.0]])
+
+
+def _common_mode_operator(problem, workers=1, coefficients=None):
     _, pixels, used, starts, weights = problem
-    return CommonModeOperator(pixels, used, starts, weights, GEOMETRY.n_pixels, workers)
+    return CommonModeOperator(
+        pixels, used, starts, weights, GEOMETRY.n_pixels, workers, coefficients
+    )
 
 
 def _crossed_problem_with_flags():
@@ -851,55 +861,84 @@ def _crossed_problem_with_flags():
     return scan, pixels, used, starts, weights
 
 
-def _common_mode_definition(values, pixels, used, starts, weights, n_pixels):
+def _common_mode_definition(problem, values, coefficients=None):
     """F^T C_n^-1 Z of a TOD, done on the whole TOD: the reference."""
-    weighted = _remove_binned_map(values, pixels, used, weights, n_pixels) * weights
-    return np.concatenate(
-        [_sum_baselines(weighted, starts).ravel(), weighted.sum(axis=1)]
+    _, pixels, used, starts, weights = problem
+    if coefficients is None:
+        coefficients = np.ones((len(weights), 1))
+    weighted = weights * _remove_binned_map(
+        values, pixels, used, weights, GEOMETRY.n_pixels
     )
+    modes = np.einsum("tj,jq->tq", weighted, coefficients)
+    return np.concatenate([_sum_baselines(weighted, starts).ravel(), modes.ravel()])
 
 
-def _unknowns(problem, seed=8):
-    """Random offsets and common mode, the vector of both and the TOD F x."""
+def _unknowns(problem, seed=8, coefficients=None):
+    """Random offsets and common modes, the vector of both and the TOD F x."""
     scan, _, _, starts, _ = problem
+    if coefficients is None:
+        coefficients = np.ones((scan.tod.n_det, 1))
     rng = np.random.default_rng(seed)
     offsets = rng.standard_normal((len(starts) - 1, scan.tod.n_det))
-    common_mode = rng.standard_normal(scan.tod.n_samples)
-    x = np.concatenate([offsets.ravel(), common_mode])
-    return x, _expand(offsets, starts) + common_mode[:, None]
+    common_mode = rng.standard_normal((scan.tod.n_samples, coefficients.shape[1]))
+    x = np.concatenate([offsets.ravel(), common_mode.ravel()])
+    modes = np.einsum("tq,jq->tj", common_mode, coefficients)
+    return x, _expand(offsets, starts) + modes
 
 
+COEFFICIENTS = pytest.mark.parametrize(
+    "coefficients", [None, TWO_MODES], ids=["one_mode", "two_modes"]
+)
+
+
+@COEFFICIENTS
 @pytest.mark.parametrize("workers", [1, 3])
-def test_common_mode_operator_project_is_its_definition(monkeypatch, workers):
+def test_common_mode_operator_project_is_its_definition(
+    monkeypatch, workers, coefficients
+):
     # A x = F^T C_n^-1 Z F x, with F x the offsets plus the common mode, also when the
     # TOD is cut into many blocks and shared among the threads.
     monkeypatch.setattr("tolomeo.mapmaking._destriper._operators._BLOCK", 100)
     problem = _crossed_problem_with_flags()
-    x, model = _unknowns(problem)
+    x, model = _unknowns(problem, coefficients=coefficients)
 
-    result = _common_mode_operator(problem, workers).project(x)
+    result = _common_mode_operator(problem, workers, coefficients).project(x)
 
-    expected = _common_mode_definition(model, *problem[1:], GEOMETRY.n_pixels)
+    expected = _common_mode_definition(problem, model, coefficients)
     np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
 
 
-def test_common_mode_operator_right_hand_side_is_its_definition():
+def test_common_mode_operator_coefficients_of_1_are_the_default():
+    problem = _crossed_problem_with_flags()
+    x, _ = _unknowns(problem)
+
+    default = _common_mode_operator(problem)
+    result = _common_mode_operator(problem, coefficients=np.ones((4, 1)))
+
+    np.testing.assert_allclose(result.project(x), default.project(x), rtol=1e-12)
+    np.testing.assert_allclose(result.precondition(x), default.precondition(x))
+
+
+@COEFFICIENTS
+def test_common_mode_operator_right_hand_side_is_its_definition(coefficients):
     # b = F^T C_n^-1 Z y. The samples that are not used do not matter, NaN included.
     problem = _crossed_problem_with_flags()
     signal = problem[0].tod.signal
-    expected = _common_mode_definition(signal, *problem[1:], GEOMETRY.n_pixels)
+    expected = _common_mode_definition(problem, signal, coefficients)
     signal = np.where(problem[2], signal, np.nan)
+    operator = _common_mode_operator(problem, coefficients=coefficients)
 
-    result = _common_mode_operator(problem).right_hand_side(signal)
+    result = operator.right_hand_side(signal)
 
     np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
 
 
-def test_common_mode_operator_is_symmetric_and_positive_semidefinite():
+@COEFFICIENTS
+def test_common_mode_operator_is_symmetric_and_positive_semidefinite(coefficients):
     problem = _crossed_problem_with_flags()
-    operator = _common_mode_operator(problem)
-    x, _ = _unknowns(problem, seed=9)
-    y, _ = _unknowns(problem, seed=10)
+    operator = _common_mode_operator(problem, coefficients=coefficients)
+    x, _ = _unknowns(problem, seed=9, coefficients=coefficients)
+    y, _ = _unknowns(problem, seed=10, coefficients=coefficients)
 
     assert operator.project(x) @ y == pytest.approx(x @ operator.project(y), rel=1e-10)
     assert x @ operator.project(x) > 0
@@ -954,6 +993,23 @@ def test_common_mode_operator_precondition():
     common_mode = [1 / 4, 1 / 4, 0.0, 1 / 4, 1 / 4, 1 / 1]
     np.testing.assert_allclose(result, np.concatenate([offsets, common_mode]))
 
+    # with a second mode, seen with coefficients 2 and -1: the sum of w_j G_j^2 is
+    # 1 * 4 + 3 * 1 = 7, and 4 for sample 5. The two modes of a sample are next to
+    # each other in the unknowns
+    operator = CommonModeOperator(
+        PIXELS,
+        used,
+        np.array([0, 2, 4, 6]),
+        WEIGHTS,
+        3,
+        coefficients=np.array([[1.0, 2.0], [1.0, -1.0]]),
+    )
+    second = [1 / 7, 1 / 7, 0.0, 1 / 7, 1 / 7, 1 / 4]
+    modes = np.column_stack([common_mode, second])
+    np.testing.assert_allclose(
+        operator.precondition(np.ones(18)), np.concatenate([offsets, modes.ravel()])
+    )
+
 
 # -----------------------------------------------------------------------------
 # destripe and destriped_map with the common mode
@@ -998,14 +1054,121 @@ def test_destripe_common_mode_is_what_the_detectors_share():
 
     baselines = destripe(scan, GEOMETRY, tol=1e-11)
 
-    assert baselines.common_mode.shape == (scan.tod.n_samples,)
+    assert baselines.common_mode.shape == (scan.tod.n_samples, 1)
+    np.testing.assert_array_equal(baselines.coefficients, np.ones((4, 1)))
     np.testing.assert_allclose(baselines.amplitudes.mean(axis=1), 0.0, atol=1e-12)
     noise = _expand(offsets, scan.tod.segments) + atmosphere[:, None]
     found = (
         _expand(baselines.amplitudes, baselines.starts)
-        + (baselines.common_mode[:, None])
+        + baselines.common_mode @ baselines.coefficients.T
     )
     np.testing.assert_allclose(found - found.mean(), noise - noise.mean(), atol=1e-7)
+
+
+def _with_two_modes(scan):
+    """``scan`` with the two common modes of TWO_MODES, two independent random walks."""
+    scan, _ = _with_atmosphere(scan)
+    second, _ = _with_atmosphere(with_signal(scan, 0 * scan.tod.signal), seed=12)
+    return with_signal(scan, scan.tod.signal + second.tod.signal * TWO_MODES[:, 1])
+
+
+def test_solve_baselines_with_two_modes_gives_the_sky_back():
+    # Two common modes, the second seen by every detector with its own coefficient, and
+    # no white noise: the model holds exactly and the map is the sky up to its mean. With
+    # one mode only, the second stays in the map. The pixels with one sample are left out:
+    # 4 detectors are few for two modes there, and their level is not determined.
+    striped, _ = _striped(_crossed_passes())
+    sky, _ = pixelized_source(striped, GEOMETRY, 1.0)
+    scan = _with_two_modes(striped)
+
+    baselines = _solve_baselines(scan, GEOMETRY, None, TWO_MODES, tol=1e-11)
+    one_mode = destripe(scan, GEOMETRY, tol=1e-11)
+
+    assert baselines.converged
+    assert baselines.common_mode.shape == (scan.tod.n_samples, 2)
+    np.testing.assert_array_equal(baselines.coefficients, TWO_MODES)
+    np.testing.assert_allclose(baselines.amplitudes.mean(axis=1), 0.0, atol=1e-12)
+    result = destriped_map(scan, GEOMETRY, baselines, min_hits_frac=0.1)
+    np.testing.assert_allclose(_error(result, sky), 0.0, atol=1e-6)
+    result = destriped_map(scan, GEOMETRY, one_mode, min_hits_frac=0.1)
+    assert _error(result, sky).std() > 0.1
+
+
+def test_solve_baselines_with_two_modes_levels_the_isolated_offsets():
+    # As with one mode: the 20 K of the detectors 1 and 2 in the first subscan, alone at
+    # the edge of the map, do not stay in the TOD.
+    scan = _with_two_modes(_with_an_isolated_subscan())
+
+    baselines = _solve_baselines(scan, GEOMETRY, None, TWO_MODES)
+
+    cleaned = remove_baselines(scan, baselines).tod.signal
+    levels = cleaned[slice(*scan.tod.segments[:2])].mean(axis=0)
+    np.testing.assert_allclose(levels[1:3], 0.0, atol=0.1)
+
+
+def test_destriped_map_error_with_two_modes(monkeypatch):
+    # The simulations have the same modes as the data.
+    scan = _with_two_modes(_noisy())
+    baselines = _solve_baselines(scan, GEOMETRY, None, TWO_MODES)
+    calls = []
+
+    def recorded(*args, **kwargs):
+        calls.append(_solve_baselines(*args, **kwargs))
+        return calls[-1]
+
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._map._solve_baselines", recorded)
+    destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    assert len(calls) == 2
+    for found in calls:
+        np.testing.assert_array_equal(found.coefficients, TWO_MODES)
+
+
+def test_destripe_finds_the_mode_coefficients():
+    # Two common modes, offsets and noise. With n_modes = 2 the coefficients come from
+    # the TOD, up to a constant and a factor, which the first mode and the second mode
+    # take, and the map has less noise than with one mode.
+    scan = _with_two_modes(_noisy())
+
+    baselines = destripe(scan, GEOMETRY, n_modes=2)
+    one_mode = destripe(scan, GEOMETRY)
+
+    assert baselines.common_mode.shape == (scan.tod.n_samples, 2)
+    np.testing.assert_array_equal(baselines.coefficients[:, 0], 1.0)
+    found = baselines.coefficients[:, 1]
+    assert abs(np.corrcoef(found, TWO_MODES[:, 1])[0, 1]) > 0.99
+    noise = [
+        np.nanstd(destriped_map(scan, GEOMETRY, b, min_hits_frac=0.1).image)
+        for b in (baselines, one_mode)
+    ]
+    assert noise[0] < 0.3 * noise[1]
+
+
+def test_destripe_finds_the_mode_coefficients_off_the_source():
+    # A bright source, seen by one detector after the other: with the mask it does not
+    # enter the coefficients.
+    scan = _with_two_modes(_noisy())
+    _, source = pixelized_source(scan, GEOMETRY, 1.0)
+    bright = with_signal(scan, scan.tod.signal + 20 * source)
+    mask = RadiusMask(radius="60 arcsec")
+
+    found = destripe(bright, GEOMETRY, n_modes=2, mask=mask).coefficients[:, 1]
+
+    assert abs(np.corrcoef(found, TWO_MODES[:, 1])[0, 1]) > 0.9
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"n_modes": 0}, "at least 1 and less than the 4 detectors"),
+        ({"n_modes": 4}, "at least 1 and less than the 4 detectors"),
+        ({"n_modes": 2, "common_mode": False}, "needs `common_mode"),
+    ],
+    ids=["no_mode", "too_many", "without_common_mode"],
+)
+def test_destripe_invalid_n_modes_raises(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        destripe(_noisy(), GEOMETRY, **kwargs)
 
 
 def test_destripe_undoes_a_cleaning_that_is_in_the_model():

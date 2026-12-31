@@ -13,9 +13,9 @@ __all__ = ["Baselines", "remove_baselines"]
 
 
 class Baselines(BaseModel):
-    """
+    r"""
     Correlated noise found by the destriper: the offsets, one per baseline and per
-    detector, and the common mode, one value per sample.
+    detector, and the common modes, one value per sample and per mode.
 
     Attributes
     ----------
@@ -35,9 +35,15 @@ class Baselines(BaseModel):
         Whether the solver reached its tolerance, as the ``converged`` of
         :class:`~tolomeo.mapmaking.MapResult`.
     common_mode : :class:`~numpy.ndarray` of float64, optional
-        Common mode of all the detectors at every sample, in the unit of the TOD; the
-        offsets of every baseline then have zero mean over the detectors. Shape
-        ``(n_samples,)``. Defaults to ``None``: a model without common mode.
+        Common modes :math:`c_{tq}` at every sample, in the unit of the TOD: detector
+        :math:`j` sees :math:`\sum_q c_{tq} G_{jq}`, with :math:`G` the
+        ``coefficients``. The first one is the same for all the detectors; the offsets
+        of every baseline then have zero mean over the detectors. Shape
+        ``(n_samples, n_modes)``. Defaults to ``None``: a model without common mode.
+    coefficients : :class:`~numpy.ndarray` of float64, optional
+        :math:`G_{jq}`, how much every detector sees every common mode. The first column
+        is 1. Shape ``(n_det, n_modes)``. Defaults to ``None``: a model without common
+        mode.
     baseline_length : float, optional
         The ``baseline_length`` given to :func:`destripe`, in seconds. Defaults to
         ``None``: one baseline per subscan.
@@ -52,7 +58,8 @@ class Baselines(BaseModel):
     n_iter: int
     residual: float
     converged: bool
-    common_mode: NDArray[np.float64] | None = None  # shape (n_samples,)
+    common_mode: NDArray[np.float64] | None = None  # shape (n_samples, n_modes)
+    coefficients: NDArray[np.float64] | None = None  # shape (n_det, n_modes)
     baseline_length: float | None = None  # s
     mask: RadiusMask | None = None
 
@@ -222,13 +229,15 @@ def _linked_baselines(
 def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
     r"""
     The scan without the correlated noise found by the destriper: :math:`y - F a`, the
-    signal minus the offset of every baseline and, if any, the common mode.
+    signal minus the offset of every baseline and, if any, the common modes.
 
     For the sample :math:`t` of detector :math:`j`, in the baseline :math:`k`,
 
     .. math::
 
-        y'_{tj} = y_{tj} - a_{kj} - c_t.
+        y'_{tj} = y_{tj} - a_{kj} - \sum_q c_{tq}\, G_{jq},
+
+    with :math:`G` the ``coefficients`` of ``baselines``.
 
     What is left is the sky plus the noise that is not in the model, as the :math:`1/f`
     of the single detector inside a baseline: the input of
@@ -270,7 +279,7 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
 
     cleaned = scan.tod.signal - _expand(baselines.amplitudes, baselines.starts)
     if baselines.common_mode is not None:
-        cleaned -= baselines.common_mode[:, None]
+        cleaned -= baselines.common_mode @ baselines.coefficients.T
 
     tod = scan.tod.model_copy(update={"signal": cleaned})
     new_scan = scan.model_copy(update={"tod": tod})

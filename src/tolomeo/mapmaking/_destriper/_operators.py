@@ -198,11 +198,21 @@ class DestripingOperator:
 
 class CommonModeOperator:
     r"""
-    The matrix of the offsets and of the common mode, :math:`A = F^T C_n^{-1} Z F`, for
+    The matrix of the offsets and of the common modes, :math:`A = F^T C_n^{-1} Z F`, for
     the solvers of ``mapmaking/_solver.py`` (a ``CGOperator``).
 
+    A common mode is a noise that the detectors share: one unknown per sample,
+    :math:`c_{tq}`, that detector :math:`j` sees with the coefficient :math:`G_{jq}`,
+
+    .. math::
+
+        (F x)_{tj} = a_{kj} + \sum_q c_{tq}\, G_{jq}.
+
+    With one mode and :math:`G = 1` it is the same for all the detectors.
+
     The unknowns are the offsets flattened, ``amplitudes.ravel()``, followed by the
-    common mode: shape ``(n_baselines * n_det + n_samples,)``.
+    common modes flattened, ``common_mode.ravel()`` with ``common_mode`` of shape
+    ``(n_samples, n_modes)``: shape ``(n_baselines * n_det + n_samples * n_modes,)``.
 
     :class:`DestripingOperator` never goes back to the TOD, but here that does not pay:
     an unknown per sample makes :math:`P^T C_n^{-1} F` as large as the TOD, and
@@ -213,7 +223,8 @@ class CommonModeOperator:
     1. the binned map of :math:`x`, with all the detectors;
     2. :math:`x` without that map read back along the pointing, weighted, and summed
        twice: over the samples of every baseline of every detector, :math:`F^T` of the
-       offsets, and over the detectors at every sample, :math:`F^T` of the common mode.
+       offsets, and over the detectors at every sample, times their coefficients,
+       :math:`F^T` of the common modes.
 
     With :math:`x = y` it is the right-hand side, with :math:`x = F a` the matrix
     applied to the unknowns. The passes go through blocks of whole baselines, shared
@@ -245,6 +256,10 @@ class CommonModeOperator:
         Pixels of the map.
     workers : int
         Threads, already resolved by ``_resolve_workers``. Defaults to ``1``.
+    coefficients : :class:`~numpy.ndarray` of float64, optional
+        :math:`G`, how much every detector sees every common mode, without unit. No
+        column can be a combination of the others: the modes would be the same unknown.
+        Shape ``(n_det, n_modes)``. Defaults to ``None``: one mode, 1 for all of them.
     """
 
     def __init__(
@@ -255,11 +270,17 @@ class CommonModeOperator:
         weights: NDArray[np.float64],
         n_pixels: int,
         workers: int = 1,
+        coefficients: NDArray[np.float64] | None = None,
     ) -> None:
         self.used = used
         self.starts = starts
         self.weights = weights
         self.n_pixels = n_pixels
+        self.coefficients = (
+            np.ones((pixels.shape[1], 1)) if coefficients is None else coefficients
+        )
+
+        self._n_modes = self.coefficients.shape[1]
 
         # the samples that are not used go to a virtual pixel after the last one, as in
         # gls_map: the binning needs no mask. int32 is half the memory of the pixels
@@ -277,7 +298,7 @@ class CommonModeOperator:
         # M = P^T C_n^-1 P, and the diagonal of F^T C_n^-1 F: the weights of the used
         # samples summed over every pixel, every baseline and every sample
         pixel_weights = np.zeros(n_pixels + 1)
-        diagonal = np.empty(self._n_offsets + len(used))
+        diagonal = np.empty(self._n_offsets + len(used) * self._n_modes)
         offsets, common_mode = self._split(diagonal)
         for first, last, rows in blocks:
             block = np.where(used[rows], weights, 0.0)
@@ -285,7 +306,7 @@ class CommonModeOperator:
             offsets[first:last] = _sum_baselines(
                 block, starts[first : last + 1] - rows.start
             )
-            common_mode[rows] = block.sum(axis=1)
+            common_mode[rows] = block @ self.coefficients**2
 
         pixel_weights[n_pixels] = 0.0  # the map read back in the virtual pixel is 0
         self._inverse_pixel_weights = _inverse_or_zero(pixel_weights)
@@ -295,10 +316,13 @@ class CommonModeOperator:
         self, x: NDArray[np.float64]
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
-        The offsets ``(n_baselines, n_det)`` and the common mode ``(n_samples,)`` of a
-        vector of the unknowns. They are views: writing in them writes in ``x``.
+        The offsets ``(n_baselines, n_det)`` and the common modes
+        ``(n_samples, n_modes)`` of a vector of the unknowns. They are views: writing in
+        them writes in ``x``.
         """
-        return x[: self._n_offsets].reshape(self._shape), x[self._n_offsets :]
+        offsets = x[: self._n_offsets].reshape(self._shape)
+        common_mode = x[self._n_offsets :].reshape(-1, self._n_modes)
+        return offsets, common_mode
 
     def _bin_block(
         self, values: NDArray[np.float64], rows: slice
@@ -328,9 +352,10 @@ class CommonModeOperator:
         -------
         :class:`~numpy.ndarray` of float64
             The sums over the baselines, flattened as the offsets, followed by the sums
-            over the detectors. Shape ``(n_baselines * n_det + n_samples,)``.
+            over the detectors of every mode. Shape
+            ``(n_baselines * n_det + n_samples * n_modes,)``.
         """
-        out = np.empty(self._n_offsets + len(self.used))
+        out = np.empty(self._n_offsets + len(self.used) * self._n_modes)
         offsets, common_mode = self._split(out)
 
         def bin_blocks(blocks: list) -> NDArray[np.float64]:
@@ -350,7 +375,7 @@ class CommonModeOperator:
                 offsets[first:last] = _sum_baselines(
                     rest, self.starts[first : last + 1] - rows.start
                 )
-                common_mode[rows] = rest.sum(axis=1)
+                common_mode[rows] = rest @ self.coefficients
 
         with ThreadPoolExecutor(max_workers=len(self._ranges)) as executor:
             binned = sum(executor.map(bin_blocks, self._ranges))
@@ -369,20 +394,20 @@ class CommonModeOperator:
         Parameters
         ----------
         x : :class:`~numpy.ndarray` of float64
-            Offsets, flattened, and common mode. Shape
-            ``(n_baselines * n_det + n_samples,)``.
+            Offsets and common modes, flattened. Shape
+            ``(n_baselines * n_det + n_samples * n_modes,)``.
 
         Returns
         -------
         :class:`~numpy.ndarray` of float64
-            Shape ``(n_baselines * n_det + n_samples,)``.
+            Shape ``(n_baselines * n_det + n_samples * n_modes,)``.
         """
         offsets, common_mode = self._split(x)
 
         def model(first: int, last: int, rows: slice) -> NDArray[np.float64]:
             """``F x`` of a block: the offset of every sample plus its common mode."""
             block = _expand(offsets[first:last], self.starts[first : last + 1])
-            block += common_mode[rows, None]
+            block += common_mode[rows] @ self.coefficients.T
             return block
 
         return self._template_sums(model)
@@ -399,7 +424,7 @@ class CommonModeOperator:
         Returns
         -------
         :class:`~numpy.ndarray` of float64
-            As the unknowns. Shape ``(n_baselines * n_det + n_samples,)``.
+            As the unknowns. Shape ``(n_baselines * n_det + n_samples * n_modes,)``.
         """
         return self._template_sums(lambda first, last, rows: signal[rows])
 
@@ -412,12 +437,12 @@ class CommonModeOperator:
         Parameters
         ----------
         r : :class:`~numpy.ndarray` of float64
-            Shape ``(n_baselines * n_det + n_samples,)``.
+            Shape ``(n_baselines * n_det + n_samples * n_modes,)``.
 
         Returns
         -------
         :class:`~numpy.ndarray` of float64
-            Shape ``(n_baselines * n_det + n_samples,)``; 0 for an unknown without used
-            samples, which therefore stays 0 in the solver.
+            Shape ``(n_baselines * n_det + n_samples * n_modes,)``; 0 for an unknown
+            without used samples, which therefore stays 0 in the solver.
         """
         return r * self._inverse_diagonal
