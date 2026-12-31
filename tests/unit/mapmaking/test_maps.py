@@ -373,7 +373,9 @@ def test_maps_keep_the_seeds_of_the_fills():
     (seed,) = patched.tod.patch_seeds
     inv_noise = estimate_inverse_noise(patched, nperseg=NPERSEG, seed=8)
 
-    gls = gls_map(patched, GEOMETRY, inv_noise)
+    # the fill changes at every run, and with some of them the solver is slow: the map
+    # does not matter here
+    gls = gls_map(patched, GEOMETRY, inv_noise, tol=0.1)
     binned = binned_map(patched, GEOMETRY)
 
     assert gls.fill_seeds == FillSeeds(patch=(seed,), source=8)
