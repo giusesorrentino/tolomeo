@@ -1,4 +1,5 @@
 import logging
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -8,11 +9,10 @@ from ..._lib.parallel import _resolve_workers
 from ..._lib.seeds import _resolve_seed
 from ...map import MapGeometry
 from ...scan import Scan
-from .._error import _noise_tod
 from .._maps import _bin
-from .._noise import InverseNoise, estimate_inverse_noise
+from .._noise import InverseNoise
 from .._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
-from ._baselines import Baselines, remove_baselines
+from ._baselines import Baselines, _expand, remove_baselines
 from ._destripe import _pointing_and_weights, _solve_baselines, _weighted_map
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ def _destriped_error(
     geometry: MapGeometry,
     baselines: Baselines,
     inv_noise: InverseNoise | None,
-    noise: InverseNoise,
+    residual: NDArray[np.float64],
     n_sims: int,
     *,
     seed: int | None,
@@ -35,19 +35,29 @@ def _destriped_error(
     Error of every pixel of a destriped map, from ``n_sims`` maps of noise only.
 
     The destriper is linear: on :math:`P m + F a + n` the error of the map is what it
-    makes of the noise :math:`n` alone. For every simulation :math:`i` a TOD of noise is
-    drawn (:func:`~tolomeo.mapmaking._error._noise_tod`), destriped and mapped as the
-    data. Then
+    makes of the noise :math:`n` alone. The noise of the simulations is the one of the
+    data, ``residual``: :math:`r = y - F a - P m`. In every simulation each subscan
+    :math:`k` takes a random sign :math:`s_k = \pm 1`, the same for all the detectors,
+
+    .. math::
+
+        n_{tj} = s_{k(t)}\, r_{tj},
+
+    and this TOD is destriped and mapped as the data. Then
 
     .. math::
 
         \sigma_p = \sqrt{\frac{1}{n_\mathrm{sims}} \sum_i x_{i,p}^2},
 
-    with :math:`x_i` the map of the simulation. The mean is not subtracted: the maps of
-    noise have mean zero. For the GLS map, :func:`~tolomeo.mapmaking._error._error_map`
-    draws the right-hand side of the map instead of a TOD: here it cannot be done, because
-    the weights of the destriper are those of white noise, and not the inverse of the
-    spectra.
+    with :math:`x_i` the map of the simulation :math:`i`. The mean is not subtracted: the
+    maps of noise have mean zero.
+
+    The noise is independent only between the subscans: its correlation in time and
+    between the detectors is the one of the data. What is left of the offsets and of the
+    common modes in :math:`r` does not matter: with other signs it is still of the form
+    :math:`F a`, and the destriper removes it. For the GLS map,
+    :func:`~tolomeo.mapmaking._error._error_map` draws the noise from the spectra of the
+    detectors instead, independent of each other.
 
     Parameters
     ----------
@@ -61,8 +71,9 @@ def _destriped_error(
         length of the baselines and mask).
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise` or None
         The weights of the detectors, as for the data.
-    noise : :class:`~tolomeo.mapmaking.InverseNoise`
-        Noise model of the simulations, estimated on the destriped scan.
+    residual : :class:`~numpy.ndarray` of float64
+        The scan without ``baselines`` and without its map, 0 in the samples that are not
+        used. It is not modified. Shape ``(n_samples, n_det)``.
     n_sims : int
         Number of simulations.
     seed : int or None
@@ -73,7 +84,8 @@ def _destriped_error(
     Returns
     -------
     error : :class:`~numpy.ndarray` of float64
-        :math:`\sigma_p`, in the unit of the map, NaN in the pixels never observed.
+        :math:`\sigma_p`, in the unit of the map, NaN in the pixels never observed. It is
+        too small where few subscans see the pixel: :func:`destriped_map` corrects it.
         Shape ``(ny, nx)``.
     n_failed : int
         Number of simulations that did not converge.
@@ -86,10 +98,14 @@ def _destriped_error(
     rng = np.random.default_rng(seed)
     squares = []
     n_failed = 0  # simulations that did not converge
+    n_subscan = len(scan.tod.segments) - 1
 
     for i in range(n_sims):
         _log_progress(logger, "Simulation", i, n_sims)
-        signal = _noise_tod(noise, scan.tod.chunks, rng, workers)
+        # one sign per subscan, the same for all the detectors
+        sign = rng.choice([-1, 1], size=(n_subscan, 1))
+        signal = _expand(sign, scan.tod.segments) * residual
+
         tod = scan.tod.model_copy(update={"signal": signal})
         simulated = scan.model_copy(update={"tod": tod})
 
@@ -161,12 +177,18 @@ def destriped_map(
     error_sims : int, optional
         Number of simulations of the noise, at least 2, for the ``error`` of every pixel:
         each one costs as much as another :func:`destripe`. The noise is the one of the
-        detectors, with the spectra of the scan without ``baselines``. The offsets and
-        the common mode are fitted again in every simulation, on ``geometry``, so their
-        error is in the map too. The noise is independent between the detectors: the
-        atmosphere that is not a common mode and the errors of the gains are not in it,
-        and the error is a lower limit when they matter, most on the large scales.
-        Compare it with half the difference of the maps of two halves of the detectors.
+        data, the scan without ``baselines`` and without its map, with a random sign for
+        every subscan: it keeps the correlation between the detectors. The offsets and
+        the common modes are fitted again in every simulation, on ``geometry``, so their
+        error is in the map too.
+
+        The map comes from the same subscans, so the error of pixel :math:`p` is divided
+        by :math:`\sqrt{1 - \sum_k h_{kp}^2}`, with :math:`h_{kp}` the fraction of its
+        weight that comes from subscan :math:`k`: it is the :math:`n - 1` of a variance,
+        and with one subscan the error is not known (NaN). For the same reason more
+        simulations than subscans in a pixel add little. What repeats in all the subscans,
+        as the errors of the gains, is not noise and is not in the error: half the
+        difference of the maps of two halves of the detectors shows it.
         Defaults to ``None``: no error map.
     seed : int or None, optional
         Seed of the simulations. None draws a new one at every call. The one used is in
@@ -181,7 +203,7 @@ def destriped_map(
         The map, with the hits, the weight map, ``n_iter`` and ``residual`` of
         ``baselines`` and the metadata of the scan (unit, frequency, gain, source,
         MJD), as from :func:`~tolomeo.mapmaking.gls_map`. With ``error_sims``, also
-        ``error``.
+        ``error``, NaN in the pixels seen by fewer than two subscans.
 
     Raises
     ------
@@ -224,21 +246,43 @@ def destriped_map(
     if error_sims is not None:
         logger.info(f"[DESTRIPER] Error map from {error_sims} simulations of the noise")
         seed = _resolve_seed(seed)
-        # the spectra of the detectors, now without the atmosphere
-        noise = estimate_inverse_noise(
-            destriped, mask=baselines.mask, geometry=geometry, workers=workers
-        )
+
+        # the residual: the TOD without its map read back along the pointing
+        flat_img = image.ravel()
+        cleaned -= flat_img[pixels]
+        cleaned[~used] = 0.0
+
         error, n_failed = _destriped_error(
             scan,
             geometry,
             baselines,
             inv_noise,
-            noise,
+            cleaned,
             error_sims,
             seed=seed,
             workers=workers,
         )
+
         error[den == 0] = np.nan  # the simulations have all the pixels
+
+        # the map is made from the same subscans: the n - 1 of a variance
+        sum_w2 = np.zeros(geometry.n_pixels)
+        for start, stop in pairwise(scan.tod.segments):
+            rows = slice(start, stop)
+            w = _bin(pixels[rows], used[rows], geometry.n_pixels, det_weights=weights)
+            sum_w2 += w**2
+
+        tot = np.where(den > 0, den, 1)
+        left = 1 - sum_w2.reshape(den.shape) / tot**2
+
+        # with one subscan `left` is 0 up to rounding, also below 0
+        error = np.divide(
+            error,
+            np.sqrt(np.maximum(left, 0)),
+            where=left > 1e-6,
+            out=np.full_like(error, np.nan),
+        )
+
         noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
 
     el = np.rad2deg(scan.pointing.el)

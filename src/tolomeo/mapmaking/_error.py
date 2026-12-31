@@ -1,6 +1,5 @@
 r"""
-Error of every pixel of the GLS map, from simulations of the noise, and the noise of the
-simulations of the destriped map (:func:`~tolomeo.mapmaking.destriped_map`).
+Error of every pixel of the GLS map, from simulations of the noise.
 
 The covariance of the GLS map is :math:`C = (P^T N^{-1} P)^{-1}` (Tegmark 1997) and the
 error of pixel :math:`p` is :math:`\sqrt{C_{pp}}`. The matrix is too large to invert, so
@@ -14,16 +13,12 @@ Wandelt, B. D., Larson, D. L. & Lakshminarayanan, A. 2004, Phys. Rev. D, 70, 083
 """
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
 
 from .._lib.messages import _log_progress, _warn
 from .._signal.noise_filter import InverseNoiseFilter
-from .._signal.realization import draw_noise, rfft_variances
-from ._noise import InverseNoise
 from ._operators import NormalOperator, _build_rhs
 from ._solver import _conjugate_gradient
 from ._two_level import TwoLevelOperator, _slowest_maps
@@ -162,64 +157,3 @@ def _error_map(
 
     sigma_pixel = np.sqrt(sample_rate / (2 * n_sims) * np.sum(squares, axis=0))
     return sigma_pixel, n_failed
-
-
-def _noise_tod(
-    noise: InverseNoise,
-    chunks: NDArray[np.int64],
-    rng: np.random.Generator,
-    workers: int,
-) -> NDArray[np.float64]:
-    r"""
-    A TOD of noise only, with the spectra of ``noise``.
-
-    Every detector and every chunk is a free realization
-    (:func:`~tolomeo._signal.realization.draw_noise`) of the one-sided PSD
-    :math:`P_j(f) = 1 / N_j^{-1}(f)`, independent of the others.
-
-    Parameters
-    ----------
-    noise : :class:`~tolomeo.mapmaking.InverseNoise`
-        The noise model: its ``inv_noiseps`` is :math:`N_j^{-1}(f)`, shape
-        ``(n_freqs, n_det)``, at the frequencies ``freqs``.
-    chunks : :class:`~numpy.ndarray` of int64
-        Boundaries of the chunks, as in ``scan.tod.chunks``: a realization does not go
-        from a chunk to the next. Shape ``(n_chunks + 1,)``.
-    rng : :class:`~numpy.random.Generator`
-        Source of the random numbers. Every detector has a generator of its own, spawned
-        from it: the noise does not depend on ``workers``.
-    workers : int
-        Number of threads, one detector each at a time.
-
-    Returns
-    -------
-    :class:`~numpy.ndarray` of float64
-        The noise, in the unit of the scan of ``noise``. Shape ``(n_samples, n_det)``.
-    """
-    n_det = len(noise.channel_ids)
-    sample_rate = noise.sample_rate
-
-    rngs = rng.spawn(n_det)
-
-    # bin 0 has no weight: infinite variance, which rfft_variances does not use
-    psd = np.divide(
-        1,
-        noise.inv_noiseps,
-        where=noise.inv_noiseps > 0,
-        out=np.full_like(noise.inv_noiseps, np.inf),
-    )
-
-    tod = np.zeros((chunks[-1], n_det))
-
-    def draw_detector(idet: int) -> None:
-        """Fill the column of detector ``idet``."""
-        for start, stop in pairwise(chunks):
-            n = stop - start
-            variances = rfft_variances(noise.freqs, psd[:, idet], n, sample_rate)
-            tod[start:stop, idet] = draw_noise(variances, n, rngs[idet])
-
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        # list: the exception of a thread is raised only when its result is read
-        list(executor.map(draw_detector, range(n_det)))
-
-    return tod

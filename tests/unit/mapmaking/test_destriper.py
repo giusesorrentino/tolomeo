@@ -405,9 +405,34 @@ def test_destripe_finds_the_offsets():
     assert baselines.common_mode is None
 
 
-def _noisy(rms=0.05, seed=21):
-    """The crossed passes with white noise, offsets and a common mode, without sky."""
-    scan = _crossed_passes()
+def _repeated(scan, times):
+    """``scan`` observed ``times`` times, one after the other: more subscans per pixel."""
+    n_samples, n_subscans = scan.tod.n_samples, len(scan.tod.segments) - 1
+    rows = np.tile(np.arange(n_samples), times)
+    starts = np.arange(times)[:, None] * n_samples + scan.tod.segments[:-1]
+    assert starts.shape == (times, n_subscans)
+    tod = scan.tod.model_copy(
+        update={
+            "signal": scan.tod.signal[rows],
+            "flags": scan.tod.flags[rows],
+            "time": MJD_START + np.arange(len(rows)) / SAMPLE_RATE / 86400,
+            "segments": np.append(starts.ravel(), len(rows)),
+            "chunks": np.array([0, len(rows)]),
+        }
+    )
+    names = ["ra", "dec", "par_angle", "az", "el", "source_ra", "source_dec"]
+    coords = scan.pointing.model_copy(
+        update={name: getattr(scan.pointing, name)[rows] for name in names}
+    )
+    return scan.model_copy(update={"tod": tod, "pointing": coords})
+
+
+def _noisy(rms=0.05, seed=21, times=1):
+    """
+    The crossed passes, observed ``times`` times, with white noise, offsets and a common
+    mode, without sky.
+    """
+    scan = _repeated(_crossed_passes(), times)
     rng = np.random.default_rng(seed)
     segments = scan.tod.segments
     offsets = rng.normal(0.0, 0.3, (len(segments) - 1, scan.tod.n_det))
@@ -518,7 +543,8 @@ def test_destriped_map_baselines_of_another_scan_raise(field, value, match):
 
 def test_destriped_map_min_hits_frac():
     # As in gls_map: the pixels with fewer hits than the fraction of the maximum are left
-    # empty, also in the error, and the others do not change.
+    # empty, also in the error, and the others do not change. The errors do, by little:
+    # the samples of the empty pixels have no noise in the simulations.
     scan = _noisy()
     baselines = destripe(scan, GEOMETRY)
     whole = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
@@ -528,9 +554,10 @@ def test_destriped_map_min_hits_frac():
     keep = whole.hits >= 0.5 * whole.hits.max()
     assert 0 < keep.sum() < np.sum(whole.hits > 0)
     np.testing.assert_array_equal(result.hits, np.where(keep, whole.hits, 0))
-    for name in ("image", "error"):
-        expected = np.where(keep, getattr(whole, name), np.nan)
-        np.testing.assert_array_equal(getattr(result, name), expected)
+    np.testing.assert_array_equal(result.image, np.where(keep, whole.image, np.nan))
+    np.testing.assert_array_equal(
+        np.isfinite(result.error), keep & np.isfinite(whole.error)
+    )
 
 
 @pytest.mark.parametrize("frac", [-0.1, 1.0])
@@ -541,30 +568,77 @@ def test_destriped_map_invalid_min_hits_frac_raises(frac):
         destriped_map(scan, GEOMETRY, baselines, min_hits_frac=frac)
 
 
+def _rms(values):
+    return np.sqrt(np.mean(np.square(values)))
+
+
 @pytest.mark.parametrize("common_mode", [True, False])
 def test_destriped_map_error(common_mode):
-    # The map has no sky: it is noise, and its scatter is the error. The error is larger
-    # than the one of the mean of the samples: the offsets and the common mode have
-    # errors too.
-    rms = 0.05
-    scan = _noisy(rms)
+    # The map has no sky: it is noise, and its rms is the one of the errors. Not the
+    # scatter of image / error: with few subscans the error of a pixel has a large error.
+    scan = _noisy(times=4)
     if not common_mode:  # leave the offsets only
         true = scan.tod.signal
         scan = with_signal(scan, true - true.mean(axis=1, keepdims=True))
     before = scan.tod.signal.copy()
     baselines = destripe(scan, GEOMETRY, common_mode=common_mode)
 
-    result = destriped_map(scan, GEOMETRY, baselines, error_sims=40)
+    result = destriped_map(scan, GEOMETRY, baselines, error_sims=10)
+
+    observed = result.hits > 0  # by 4 subscans at least
+    np.testing.assert_array_equal(np.isfinite(result.error), observed)
+    assert result.noise_sims == NoiseSims(n_sims=10, n_failed=0, seed=1)
+    ratio = _rms(result.error[observed]) / _rms(result.image[observed])
+    assert ratio == pytest.approx(1, abs=0.15)
+    np.testing.assert_array_equal(scan.tod.signal, before)
+
+
+def test_destriped_map_error_of_noise_correlated_between_the_detectors():
+    # In every subscan the detectors drift together, each one with its own coefficient:
+    # the destriper with one common mode leaves it in the map, and the error has it. The
+    # error of independent samples does not.
+    rms = 0.05
+    scan = _noisy(rms, times=4)
+    segments = scan.tod.segments
+    slopes = np.random.default_rng(3).normal(0.0, 0.3, len(segments) - 1)
+    drift = np.concatenate(
+        [
+            slope * np.linspace(-1, 1, stop - start)
+            for slope, (start, stop) in zip(slopes, pairwise(segments), strict=True)
+        ]
+    )
+    scan = with_signal(scan, scan.tod.signal + drift[:, None] * TWO_MODES[:, 1])
+    baselines = destripe(scan, GEOMETRY)
+
+    result = destriped_map(scan, GEOMETRY, baselines, error_sims=10)
 
     observed = result.hits > 0
-    np.testing.assert_array_equal(np.isfinite(result.error), observed)
-    assert result.noise_sims == NoiseSims(n_sims=40, n_failed=0, seed=1)
-    ratio = result.image[observed] / result.error[observed]
-    assert np.std(ratio) == pytest.approx(1, abs=0.15)
-    if common_mode:
-        mean_error = rms / np.sqrt(result.hits[observed])
-        assert np.median(result.error[observed] / mean_error) > 1.05
-    np.testing.assert_array_equal(scan.tod.signal, before)
+    image = result.image[observed]
+    assert _rms(result.error[observed]) / _rms(image) == pytest.approx(1, abs=0.2)
+    assert _rms(rms / np.sqrt(result.hits[observed])) / _rms(image) < 0.5
+
+
+def test_destriped_map_error_with_few_subscans():
+    # The map is made from the same subscans as its error, which would be too small: with
+    # n of them by sqrt(1 - 1 / n). It is corrected, and with one subscan it is not known.
+    geometry = GEOMETRY
+    images, errors = [], []
+    for seed in range(20):
+        scan = _noisy(seed=seed)
+        result = destriped_map(scan, geometry, destripe(scan, geometry), error_sims=5)
+        images.append(result.image)
+        errors.append(result.error)
+
+    pixels, used = _pointing_matrix(scan.pointing, scan.offsets, geometry)
+    n_subscans = sum(
+        _bin(pixels[start:stop], used[start:stop], geometry.n_pixels) > 0
+        for start, stop in pairwise(scan.tod.segments)
+    ).reshape(result.image.shape)
+    np.testing.assert_array_equal(np.isfinite(result.error), n_subscans > 1)
+    for n in (2, 3):
+        same = n_subscans == n
+        ratio = _rms([x[same] for x in errors]) / _rms([x[same] for x in images])
+        assert ratio == pytest.approx(1, abs=0.15)
 
 
 def test_destriped_map_error_is_added_to_the_same_map():
@@ -629,7 +703,7 @@ def test_destriped_map_error_hides_the_messages_of_the_solver(capsys):
 
 
 def test_destriped_map_error_without_comparison():
-    # The level of the two detectors does not enter the spectra of the simulations.
+    # The level of the two detectors does not enter the noise of the simulations.
     scans = _with_an_isolated_subscan(), _with_an_isolated_subscan(level=0.0)
 
     errors = [
