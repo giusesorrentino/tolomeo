@@ -8,7 +8,7 @@ version = "0.2.0.dev0"
 description = "A maximum-likelihood mapmaker for MISTRAL based on ROMA."
 readme = "README.md"
 license = "MPL-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "licenses/*"]
 authors = [
     { name = "Giuseppe Sorrentino", email = "166509923+giusesorrentino@users.noreply.github.com" },
 ]
