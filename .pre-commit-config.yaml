@@ -22,7 +22,7 @@ repos:
         # Checks for the existence of private keys.
       - id: end-of-file-fixer
         # Makes sure files end in a newline and only a newline.
-        exclude: ".*(|icenses.*|LICENSE|_static.*|(^|/)meson\\.build)$"
+        exclude: ".*(licenses.*|LICENSE|_static.*|(^|/)meson\\.build)$"
       - id: mixed-line-ending
         args: ["--fix=lf"]
         # Forces all text files to use LF line endings.
