@@ -35,15 +35,16 @@ class Baselines(BaseModel):
         Whether the solver reached its tolerance, as the ``converged`` of
         :class:`~tolomeo.mapmaking.MapResult`.
     common_mode : :class:`~numpy.ndarray` of float64, optional
-        Common modes :math:`c_{tq}` at every sample, in the unit of the TOD: detector
-        :math:`j` sees :math:`\sum_q c_{tq} G_{jq}`, with :math:`G` the
-        ``coefficients``. The first one is the same for all the detectors; the offsets
-        of every baseline then have zero mean over the detectors. Shape
+        Common modes :math:`c_{tq}` at every sample: detector :math:`j` sees
+        :math:`\sum_q c_{tq} G_{jq}`, in the unit of the TOD, with :math:`G` the
+        ``coefficients``. The first one is the same for all the detectors, in the unit
+        of the TOD; the offsets of every baseline then have zero mean over the
+        detectors. The others have no unit: it is in their coefficients. Shape
         ``(n_samples, n_modes)``. Defaults to ``None``: a model without common mode.
     coefficients : :class:`~numpy.ndarray` of float64, optional
         :math:`G_{jq}`, how much every detector sees every common mode. The first column
-        is 1. Shape ``(n_det, n_modes)``. Defaults to ``None``: a model without common
-        mode.
+        is 1, without unit; the others are in the unit of the TOD. Shape
+        ``(n_det, n_modes)``. Defaults to ``None``: a model without common mode.
     baseline_length : float, optional
         The ``baseline_length`` given to :func:`destripe`, in seconds. Defaults to
         ``None``: one baseline per subscan.

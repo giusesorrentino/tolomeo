@@ -257,9 +257,10 @@ class CommonModeOperator:
     workers : int
         Threads, already resolved by ``_resolve_workers``. Defaults to ``1``.
     coefficients : :class:`~numpy.ndarray` of float64, optional
-        :math:`G`, how much every detector sees every common mode, without unit. No
-        column can be a combination of the others: the modes would be the same unknown.
-        Shape ``(n_det, n_modes)``. Defaults to ``None``: one mode, 1 for all of them.
+        :math:`G`, how much every detector sees every common mode. Any unit: only
+        :math:`c_{tq} G_{jq}` has to be in the unit of the TOD. No column can be a
+        combination of the others: the modes would be the same unknown. Shape
+        ``(n_det, n_modes)``. Defaults to ``None``: one mode, 1 for all of them.
     """
 
     def __init__(
