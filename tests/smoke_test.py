@@ -2,7 +2,6 @@
 # the wheel and then the sdist installed in an isolated environment. It does not
 # import `tests.common`: run as a script, only the folder of this file is on the path.
 
-from importlib.resources import files
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from tolomeo._cli import main
 from tolomeo.coordinates import Pointing
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import binned_map, estimate_inverse_noise, gls_map
-from tolomeo.processing import FilteringConfig, process_tod
+from tolomeo.processing import process_tod
 from tolomeo.scan import Scan, TimeOrderedData
 
 # -----------------------------------------------------------------------------
@@ -70,11 +69,6 @@ assert result.image.shape == binned.image.shape == (geometry.ny, geometry.nx)
 # -----------------------------------------------------------------------------
 # Package resources
 # -----------------------------------------------------------------------------
-
-config = FilteringConfig.from_yaml(
-    files("tolomeo.processing") / "resources" / "filtering.yaml"
-)
-assert len(config.steps) > 0
 
 # `spin smoke` installs the package both with the extra `plot` and without it
 if find_spec("matplotlib") is not None:

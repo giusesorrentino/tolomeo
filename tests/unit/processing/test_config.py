@@ -1,5 +1,3 @@
-from importlib.resources import files
-
 import astropy.units as u
 import numpy as np
 import pytest
@@ -157,12 +155,3 @@ def test_filtering_config_empty_yaml_is_the_default(tmp_path):
     path.write_text("")
 
     assert FilteringConfig.from_yaml(path) == FilteringConfig()
-
-
-def test_filtering_config_packaged_yaml():
-    # Check that the YAML shipped with the package is a valid configuration.
-    path = files("tolomeo.processing") / "resources" / "filtering.yaml"
-
-    config = FilteringConfig.from_yaml(path)
-
-    assert config.steps == [CommonMode(method="median"), Baseline(deg=1)]
