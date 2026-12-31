@@ -511,6 +511,31 @@ def test_destriped_map_baselines_of_another_scan_raise(field, value, match):
         destriped_map(scan, GEOMETRY, baselines)
 
 
+def test_destriped_map_min_hits_frac():
+    # As in gls_map: the pixels with fewer hits than the fraction of the maximum are left
+    # empty, also in the error, and the others do not change.
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+    whole = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    result = destriped_map(scan, GEOMETRY, baselines, min_hits_frac=0.5, error_sims=2)
+
+    keep = whole.hits >= 0.5 * whole.hits.max()
+    assert 0 < keep.sum() < np.sum(whole.hits > 0)
+    np.testing.assert_array_equal(result.hits, np.where(keep, whole.hits, 0))
+    for name in ("image", "error"):
+        expected = np.where(keep, getattr(whole, name), np.nan)
+        np.testing.assert_array_equal(getattr(result, name), expected)
+
+
+@pytest.mark.parametrize("frac", [-0.1, 1.0])
+def test_destriped_map_invalid_min_hits_frac_raises(frac):
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+    with pytest.raises(ValueError, match=r"`min_hits_frac` must be in \[0, 1\)"):
+        destriped_map(scan, GEOMETRY, baselines, min_hits_frac=frac)
+
+
 @pytest.mark.parametrize("common_mode", [True, False])
 def test_destriped_map_error(common_mode):
     # The map has no sky: it is noise, and its scatter is the error. The error is larger

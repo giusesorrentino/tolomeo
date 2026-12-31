@@ -1280,6 +1280,7 @@ def destriped_map(
     baselines: Baselines,
     inv_noise: InverseNoise | None = None,
     *,
+    min_hits_frac: float | None = None,
     error_sims: int | None = None,
     seed: int | None = 1,
     workers: int | None = -1,
@@ -1303,6 +1304,12 @@ def destriped_map(
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
         The noise model given to :func:`destripe`, for the weights of the detectors.
         Defaults to ``None``: the same weight for every detector.
+    min_hits_frac : float, optional
+        Use only the samples that fall in the pixels with at least ``min_hits_frac`` times
+        the hits of the most observed pixel, as in :func:`~tolomeo.mapmaking.gls_map`: the
+        others stay empty (hits 0). At the edge of the map few detectors, in one subscan,
+        see a pixel: what an offset does not remove from their TOD stays in it. Between 0
+        (included) and 1 (excluded). None means every pixel. Defaults to ``None``.
     error_sims : int, optional
         Number of simulations of the noise, at least 2, for the ``error`` of every pixel:
         each one costs as much as another :func:`destripe`. The noise is the one of the
@@ -1332,8 +1339,11 @@ def destriped_map(
     ------
     ValueError
         If ``baselines`` is not of ``scan`` (another number of samples or of
-        detectors), or if ``error_sims`` is less than 2.
+        detectors), if ``min_hits_frac`` is not in [0, 1), or if ``error_sims`` is less
+        than 2.
     """
+    if min_hits_frac is not None and not 0.0 <= min_hits_frac < 1.0:
+        raise ValueError(f"`min_hits_frac` must be in [0, 1), got {min_hits_frac}.")
     if error_sims is not None and error_sims < 2:
         raise ValueError(f"`error_sims` must be at least 2, got {error_sims}.")
 
@@ -1344,8 +1354,23 @@ def destriped_map(
 
     pixels, used, weights = _pointing_and_weights(scan, geometry, inv_noise, workers)
 
-    image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
     hits = _bin(pixels, used, geometry.n_pixels).astype(np.int64)
+
+    # pixels with too few hits: their samples are not used, and the pixels stay empty
+    if min_hits_frac is not None:
+        keep = hits >= min_hits_frac * hits.max()
+        n_pix_drop = int(((hits > 0) & ~keep).sum())
+        n_samp_drop = int(hits[~keep].sum())
+        # pixels is 0 where used is False, so keep[pixels] is always a valid index
+        used &= keep[pixels]
+        logger.info(
+            f"[POINTING] min_hits_frac = {min_hits_frac}: {n_samp_drop} samples in "
+            f"{n_pix_drop} pixels with fewer than {min_hits_frac * hits.max():.0f} hits "
+            "are not used"
+        )
+        hits[~keep] = 0
+
+    image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
 
     error, noise_sims = None, None
     if error_sims is not None:
@@ -1365,6 +1390,7 @@ def destriped_map(
             seed=seed,
             workers=workers,
         )
+        error[den == 0] = np.nan  # the simulations have all the pixels
         noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
 
     el = np.rad2deg(scan.pointing.el)
