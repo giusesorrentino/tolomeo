@@ -22,21 +22,25 @@ from tolomeo.mapmaking import (
     estimate_inverse_noise,
     gls_map,
 )
-from tolomeo.mapmaking._destriper import (
-    _BLOCK,
+from tolomeo.mapmaking._destriper._baselines import (
     Baselines,
+    _baseline_starts,
+    _expand,
+    _linked_baselines,
+    _sum_baselines,
+    remove_baselines,
+)
+from tolomeo.mapmaking._destriper._destripe import (
+    _fit_plane,
+    _plane_as_baselines,
+    destripe,
+)
+from tolomeo.mapmaking._destriper._map import destriped_map
+from tolomeo.mapmaking._destriper._operators import (
+    _BLOCK,
     CommonModeOperator,
     DestripingOperator,
     _baseline_blocks,
-    _expand,
-    _fit_plane,
-    _linked_baselines,
-    _plane_as_baselines,
-    _sum_baselines,
-    baseline_starts,
-    destripe,
-    destriped_map,
-    remove_baselines,
 )
 from tolomeo.mapmaking._maps import _bin
 from tolomeo.mapmaking._pointing import _pointing_matrix
@@ -56,7 +60,7 @@ def _tod(segments, n_det=2):
 
 
 # -----------------------------------------------------------------------------
-# baseline_starts
+# _baseline_starts
 # -----------------------------------------------------------------------------
 
 
@@ -64,7 +68,7 @@ def test_baseline_starts_one_per_subscan():
     # Without a length, the baselines are the subscans: a copy of segments.
     tod = _tod([0, 600, 1000])
 
-    starts = baseline_starts(tod)
+    starts = _baseline_starts(tod)
 
     np.testing.assert_array_equal(starts, [0, 600, 1000])
     assert starts is not tod.segments
@@ -83,7 +87,7 @@ def test_baseline_starts_with_a_length(samples, expected):
     # round(n / samples) baselines, at least one.
     tod = _tod([0, 600, 1000])
 
-    starts = baseline_starts(tod, samples / SAMPLE_RATE)
+    starts = _baseline_starts(tod, samples / SAMPLE_RATE)
 
     np.testing.assert_array_equal(starts, expected)
     assert starts.dtype == np.int64
@@ -94,7 +98,7 @@ def test_baseline_starts_of_equal_length():
     # none across the end of the subscan.
     tod = _tod([0, 1000, 1500])
 
-    starts = baseline_starts(tod, 300 / SAMPLE_RATE)
+    starts = _baseline_starts(tod, 300 / SAMPLE_RATE)
 
     lengths = np.diff(starts)
     assert starts[0] == 0
@@ -115,7 +119,7 @@ def test_baseline_starts_of_equal_length():
 )
 def test_baseline_starts_invalid_length_raises(length, match):
     with pytest.raises(ValueError, match=match):
-        baseline_starts(_tod([0, 600, 1000]), length)
+        _baseline_starts(_tod([0, 600, 1000]), length)
 
 
 # -----------------------------------------------------------------------------
@@ -601,7 +605,7 @@ def test_destriped_map_error_uses_the_settings_of_the_baselines(monkeypatch):
         calls.append(kwargs)
         return destripe(*args, **kwargs)
 
-    monkeypatch.setattr("tolomeo.mapmaking._destriper.destripe", recorded)
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._map.destripe", recorded)
     destriped_map(scan, GEOMETRY, baselines, error_sims=2)
 
     assert len(calls) == 2
@@ -643,7 +647,7 @@ def test_destriped_map_error_not_converged_warns(monkeypatch):
     def interrupted(*args, **kwargs):
         return destripe(*args, **kwargs, maxiter=1)
 
-    monkeypatch.setattr("tolomeo.mapmaking._destriper.destripe", interrupted)
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._map.destripe", interrupted)
     with pytest.warns(RuntimeWarning) as record:
         result = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
 
@@ -869,7 +873,7 @@ def _unknowns(problem, seed=8):
 def test_common_mode_operator_project_is_its_definition(monkeypatch, workers):
     # A x = F^T C_n^-1 Z F x, with F x the offsets plus the common mode, also when the
     # TOD is cut into many blocks and shared among the threads.
-    monkeypatch.setattr("tolomeo.mapmaking._destriper._BLOCK", 100)
+    monkeypatch.setattr("tolomeo.mapmaking._destriper._operators._BLOCK", 100)
     problem = _crossed_problem_with_flags()
     x, model = _unknowns(problem)
 
