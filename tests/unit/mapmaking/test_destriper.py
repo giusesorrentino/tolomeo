@@ -16,6 +16,7 @@ from tests.common import (
 )
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import (
+    NoiseSims,
     SolverInfo,
     binned_map,
     estimate_inverse_noise,
@@ -508,6 +509,129 @@ def test_destriped_map_baselines_of_another_scan_raise(field, value, match):
 
     with pytest.raises(ValueError, match=match):
         destriped_map(scan, GEOMETRY, baselines)
+
+
+@pytest.mark.parametrize("common_mode", [True, False])
+def test_destriped_map_error(common_mode):
+    # The map has no sky: it is noise, and its scatter is the error. The error is larger
+    # than the one of the mean of the samples: the offsets and the common mode have
+    # errors too.
+    rms = 0.05
+    scan = _noisy(rms)
+    if not common_mode:  # leave the offsets only
+        true = scan.tod.signal
+        scan = with_signal(scan, true - true.mean(axis=1, keepdims=True))
+    before = scan.tod.signal.copy()
+    baselines = destripe(scan, GEOMETRY, common_mode=common_mode)
+
+    result = destriped_map(scan, GEOMETRY, baselines, error_sims=40)
+
+    observed = result.hits > 0
+    np.testing.assert_array_equal(np.isfinite(result.error), observed)
+    assert result.noise_sims == NoiseSims(n_sims=40, n_failed=0, seed=1)
+    ratio = result.image[observed] / result.error[observed]
+    assert np.std(ratio) == pytest.approx(1, abs=0.15)
+    if common_mode:
+        mean_error = rms / np.sqrt(result.hits[observed])
+        assert np.median(result.error[observed] / mean_error) > 1.05
+    np.testing.assert_array_equal(scan.tod.signal, before)
+
+
+def test_destriped_map_error_is_added_to_the_same_map():
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+
+    without = destriped_map(scan, GEOMETRY, baselines)
+    result = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    assert without.error is None
+    assert without.noise_sims is None
+    np.testing.assert_array_equal(result.image, without.image)
+    np.testing.assert_array_equal(result.hits, without.hits)
+
+
+def test_destriped_map_error_seed():
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+
+    def error(seed):
+        return destriped_map(scan, GEOMETRY, baselines, error_sims=2, seed=seed)
+
+    np.testing.assert_array_equal(error(4).error, error(4).error)
+    assert np.nanmax(np.abs(error(4).error - error(5).error)) > 0
+    # None: a new seed, saved in the result
+    drawn = error(None)
+    np.testing.assert_array_equal(error(drawn.noise_sims.seed).error, drawn.error)
+
+
+def test_destriped_map_error_uses_the_settings_of_the_baselines(monkeypatch):
+    scan = _noisy()
+    mask = RadiusMask(radius=0.5)
+    baselines = destripe(scan, GEOMETRY, baseline_length=0.5, mask=mask)
+    assert baselines.baseline_length == 0.5
+    assert baselines.mask == mask
+    calls = []
+
+    def recorded(*args, **kwargs):
+        calls.append(kwargs)
+        return destripe(*args, **kwargs)
+
+    monkeypatch.setattr("tolomeo.mapmaking._destriper.destripe", recorded)
+    destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    assert len(calls) == 2
+    for call in calls:
+        assert call["common_mode"] is True
+        assert call["baseline_length"] == 0.5
+        assert call["mask"] == mask
+
+
+def test_destriped_map_error_hides_the_messages_of_the_solver(capsys):
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+    capsys.readouterr()  # drops the messages of the destriper of the data
+
+    destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    out = capsys.readouterr().out
+    assert "Simulation 2 of 2... [100%]" in out
+    assert "[CG" not in out
+    assert "Removed a plane" not in out
+
+
+def test_destriped_map_error_without_comparison():
+    # The level of the two detectors does not enter the spectra of the simulations.
+    scans = _with_an_isolated_subscan(), _with_an_isolated_subscan(level=0.0)
+
+    errors = [
+        destriped_map(scan, GEOMETRY, destripe(scan, GEOMETRY), error_sims=2).error
+        for scan in scans
+    ]
+
+    np.testing.assert_allclose(errors[0], errors[1], rtol=1e-4)
+
+
+def test_destriped_map_error_not_converged_warns(monkeypatch):
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+
+    def interrupted(*args, **kwargs):
+        return destripe(*args, **kwargs, maxiter=1)
+
+    monkeypatch.setattr("tolomeo.mapmaking._destriper.destripe", interrupted)
+    with pytest.warns(RuntimeWarning) as record:
+        result = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
+
+    assert any("2 of the 2 simulations" in str(w.message) for w in record)
+    assert result.noise_sims.n_failed == 2
+    assert result.solver.converged  # the map of the data is the one of baselines
+
+
+def test_destriped_map_one_simulation_raises():
+    scan = _noisy()
+    baselines = destripe(scan, GEOMETRY)
+    with pytest.raises(ValueError, match="`error_sims` must be at least 2"):
+        destriped_map(scan, GEOMETRY, baselines, error_sims=1)
 
 
 # -----------------------------------------------------------------------------

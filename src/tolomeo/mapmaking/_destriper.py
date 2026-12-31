@@ -45,17 +45,20 @@ from scipy.sparse import coo_array, csr_array
 from scipy.sparse.csgraph import connected_components
 from scipy.stats import median_abs_deviation
 
+from .._lib.messages import _log_progress, _warn
 from .._lib.parallel import _resolve_workers
+from .._lib.seeds import _resolve_seed
 from .._lib.units import _ARCSEC_PER_RAD
 from .._typing import ResidualNorm
 from ..coordinates._transforms import radec2xy, rot
 from ..map import MapGeometry
 from ..masks import RadiusMask
 from ..scan import Scan, TimeOrderedData
+from ._error import _noise_tod
 from ._maps import _bin
-from ._noise import InverseNoise
+from ._noise import InverseNoise, estimate_inverse_noise
 from ._pointing import _pointing_matrix
-from ._results import FillSeeds, MapResult, Observation, SolverInfo
+from ._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 from ._solver import _conjugate_gradient
 
 __all__ = ["Baselines", "destripe", "destriped_map", "remove_baselines"]
@@ -99,6 +102,11 @@ class Baselines(BaseModel):
         Common mode of all the detectors at every sample, in the unit of the TOD; the
         offsets of every baseline then have zero mean over the detectors. Shape
         ``(n_samples,)``. Defaults to ``None``: a model without common mode.
+    baseline_length : float, optional
+        The ``baseline_length`` given to :func:`destripe`, in seconds. Defaults to
+        ``None``: one baseline per subscan.
+    mask : :class:`~tolomeo.masks.RadiusMask`, optional
+        The ``mask`` given to :func:`destripe`. Defaults to ``None``.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
@@ -109,6 +117,8 @@ class Baselines(BaseModel):
     residual: float
     converged: bool
     common_mode: NDArray[np.float64] | None = None  # shape (n_samples,)
+    baseline_length: float | None = None  # s
+    mask: RadiusMask | None = None
 
 
 def baseline_starts(
@@ -856,6 +866,7 @@ def destripe(
     tol: float = 1e-6,
     maxiter: int = 300,
     workers: int | None = -1,
+    log_level: int = logging.INFO,
 ) -> Baselines:
     r"""
     Correlated noise of a scan, as the offsets of its baselines and a common mode: the
@@ -919,6 +930,9 @@ def destripe(
         Threads of the pointing and, with the common mode, of the solver, with the
         convention of :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the
         cores.
+    log_level : int
+        Level of the messages: ``logging.DEBUG`` hides them, for a loop that has its own.
+        Defaults to ``logging.INFO``.
 
     Returns
     -------
@@ -959,7 +973,9 @@ def destripe(
 
     x = np.zeros_like(b)
 
-    n_iter, residual = _conjugate_gradient(b, x, operator, residual_norm, tol, maxiter)
+    n_iter, residual = _conjugate_gradient(
+        b, x, operator, residual_norm, tol, maxiter, log_level
+    )
     n_offsets = (len(starts) - 1) * scan.tod.n_det
     amplitudes = x[:n_offsets].reshape(len(starts) - 1, scan.tod.n_det)
     common = None
@@ -982,7 +998,8 @@ def destripe(
         plane_offsets, plane_common = _plane_as_baselines(plane, scan, geometry, starts)
         amplitudes += plane_offsets
         common += plane_common
-        logger.info(
+        logger.log(
+            log_level,
             "[DESTRIPER] Removed a plane: from one side of the map to the other it "
             f"changes by {plane[0, -1] - plane[0, 0]:.3g} along x and "
             f"{plane[-1, 0] - plane[0, 0]:.3g} along y ({scan.tod.unit})",
@@ -1000,7 +1017,8 @@ def destripe(
         for k, j in zip(*np.nonzero(unlinked), strict=True):
             rows = slice(starts[k], starts[k + 1])
             amplitudes[k, j] += cleaned[rows, j][in_map[rows, j]].mean() - level
-        logger.info(
+        logger.log(
+            log_level,
             f"[DESTRIPER] {unlinked.sum()} of {unlinked.size} offsets have no pixel in "
             "common with the rest of the map: their samples get its median level",
         )
@@ -1020,6 +1038,8 @@ def destripe(
         residual=residual,
         converged=bool(residual <= tol),
         common_mode=common,
+        baseline_length=baseline_length,
+        mask=mask,
     )
 
 
@@ -1153,12 +1173,115 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
     return new_scan
 
 
+def _destriped_error(
+    scan: Scan,
+    geometry: MapGeometry,
+    baselines: Baselines,
+    inv_noise: InverseNoise | None,
+    noise: InverseNoise,
+    n_sims: int,
+    *,
+    seed: int | None,
+    workers: int,
+) -> tuple[NDArray[np.float64], int]:
+    r"""
+    Error of every pixel of a destriped map, from ``n_sims`` maps of noise only.
+
+    The destriper is linear: on :math:`P m + F a + n` the error of the map is what it
+    makes of the noise :math:`n` alone. For every simulation :math:`i` a TOD of noise is
+    drawn (:func:`~tolomeo.mapmaking._error._noise_tod`), destriped and mapped as the
+    data. Then
+
+    .. math::
+
+        \sigma_p = \sqrt{\frac{1}{n_\mathrm{sims}} \sum_i x_{i,p}^2},
+
+    with :math:`x_i` the map of the simulation. The mean is not subtracted: the maps of
+    noise have mean zero. For the GLS map, :func:`~tolomeo.mapmaking._error._error_map`
+    draws the right-hand side of the map instead of a TOD: here it cannot be done, because
+    the weights of the destriper are those of white noise, and not the inverse of the
+    spectra.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.scan.Scan`
+        The scan of the data: its pointing, flags and chunks are those of the
+        simulations. It is not modified.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Map grid.
+    baselines : :class:`Baselines`
+        From :func:`destripe` on ``scan``: the simulations use its settings (common mode,
+        length of the baselines and mask).
+    inv_noise : :class:`~tolomeo.mapmaking.InverseNoise` or None
+        The weights of the detectors, as for the data.
+    noise : :class:`~tolomeo.mapmaking.InverseNoise`
+        Noise model of the simulations, estimated on the destriped scan.
+    n_sims : int
+        Number of simulations.
+    seed : int or None
+        Seed of the random numbers. None gives different ones at every call.
+    workers : int
+        Number of threads, already resolved by ``_resolve_workers``.
+
+    Returns
+    -------
+    error : :class:`~numpy.ndarray` of float64
+        :math:`\sigma_p`, in the unit of the map, NaN in the pixels never observed.
+        Shape ``(ny, nx)``.
+    n_failed : int
+        Number of simulations that did not converge.
+
+    Warns
+    -----
+    RuntimeWarning
+        If some simulations did not converge.
+    """
+    rng = np.random.default_rng(seed)
+    squares = []
+    n_failed = 0  # simulations that did not converge
+
+    for i in range(n_sims):
+        _log_progress(logger, "Simulation", i, n_sims)
+        signal = _noise_tod(noise, scan.tod.chunks, rng, workers)
+        tod = scan.tod.model_copy(update={"signal": signal})
+        simulated = scan.model_copy(update={"tod": tod})
+
+        # as the data: the offsets and the common mode are fitted again
+        found = destripe(
+            simulated,
+            geometry,
+            inv_noise,
+            common_mode=baselines.common_mode is not None,
+            baseline_length=baselines.baseline_length,
+            mask=baselines.mask,
+            workers=workers,
+            log_level=logging.DEBUG,  # the progress is that of the simulations
+        )
+        x = destriped_map(simulated, geometry, found, inv_noise, workers=workers).image
+
+        n_failed += not found.converged
+        squares.append(x**2)
+    _log_progress(logger, "Simulation", n_sims, n_sims)
+
+    if n_failed > 0:
+        _warn(
+            f"{n_failed} of the {n_sims} simulations of the error map did not "
+            "converge: the errors can be wrong.",
+            RuntimeWarning,
+        )
+
+    sigma_pixel = np.sqrt(np.sum(squares, axis=0) / n_sims)
+    return sigma_pixel, n_failed
+
+
 def destriped_map(
     scan: Scan,
     geometry: MapGeometry,
     baselines: Baselines,
     inv_noise: InverseNoise | None = None,
     *,
+    error_sims: int | None = None,
+    seed: int | None = 1,
     workers: int | None = -1,
 ) -> MapResult:
     r"""
@@ -1180,8 +1303,21 @@ def destriped_map(
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`, optional
         The noise model given to :func:`destripe`, for the weights of the detectors.
         Defaults to ``None``: the same weight for every detector.
+    error_sims : int, optional
+        Number of simulations of the noise, at least 2, for the ``error`` of every pixel:
+        each one costs as much as another :func:`destripe`. The noise is the one of the
+        detectors, with the spectra of the scan without ``baselines``. The offsets and
+        the common mode are fitted again in every simulation, on ``geometry``, so their
+        error is in the map too. The noise is independent between the detectors: the
+        atmosphere that is not a common mode and the errors of the gains are not in it,
+        and the error is a lower limit when they matter, most on the large scales.
+        Compare it with half the difference of the maps of two halves of the detectors.
+        Defaults to ``None``: no error map.
+    seed : int or None, optional
+        Seed of the simulations. None draws a new one at every call. The one used is in
+        ``noise_sims.seed`` of the result. Defaults to ``1``.
     workers : int or None, optional
-        Threads of the pointing, with the convention of
+        Threads of the pointing and of the simulations, with the convention of
         :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
@@ -1189,16 +1325,20 @@ def destriped_map(
     :class:`~tolomeo.mapmaking.MapResult`
         The map, with the hits, the weight map, ``n_iter`` and ``residual`` of
         ``baselines`` and the metadata of the scan (unit, frequency, gain, source,
-        MJD), as from :func:`~tolomeo.mapmaking.gls_map`.
+        MJD), as from :func:`~tolomeo.mapmaking.gls_map`. With ``error_sims``, also
+        ``error``.
 
     Raises
     ------
     ValueError
         If ``baselines`` is not of ``scan`` (another number of samples or of
-        detectors).
+        detectors), or if ``error_sims`` is less than 2.
     """
+    if error_sims is not None and error_sims < 2:
+        raise ValueError(f"`error_sims` must be at least 2, got {error_sims}.")
 
-    cleaned = remove_baselines(scan, baselines).tod.signal
+    destriped = remove_baselines(scan, baselines)
+    cleaned = destriped.tod.signal
 
     workers = _resolve_workers(workers)
 
@@ -1207,6 +1347,26 @@ def destriped_map(
     image, den = _weighted_map(cleaned, pixels, used, weights, geometry)
     hits = _bin(pixels, used, geometry.n_pixels).astype(np.int64)
 
+    error, noise_sims = None, None
+    if error_sims is not None:
+        logger.info(f"[DESTRIPER] Error map from {error_sims} simulations of the noise")
+        seed = _resolve_seed(seed)
+        # the spectra of the detectors, now without the atmosphere
+        noise = estimate_inverse_noise(
+            destriped, mask=baselines.mask, geometry=geometry, workers=workers
+        )
+        error, n_failed = _destriped_error(
+            scan,
+            geometry,
+            baselines,
+            inv_noise,
+            noise,
+            error_sims,
+            seed=seed,
+            workers=workers,
+        )
+        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
+
     el = np.rad2deg(scan.pointing.el)
     mean_el = np.nanmean(el[used.any(axis=1)])
 
@@ -1214,6 +1374,7 @@ def destriped_map(
         image=image,
         hits=hits.reshape(image.shape),
         weights=den,
+        error=error,
         geometry=geometry,
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
@@ -1225,6 +1386,7 @@ def destriped_map(
             residual=baselines.residual,
             converged=baselines.converged,
         ),
+        noise_sims=noise_sims,
         fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
         observation=Observation(
             source_name=scan.pointing.source_name,

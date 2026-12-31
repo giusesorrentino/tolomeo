@@ -1,10 +1,15 @@
 import numpy as np
 import pytest
+from scipy.signal import welch
 
 from tests.common import DEC0, PIXEL_SIZE, RA0, make_scan
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise
-from tolomeo.mapmaking._error import _error_map, _noise_rhs
+from tolomeo.mapmaking._error import (
+    _error_map,
+    _noise_rhs,
+    _noise_tod,
+)
 from tolomeo.mapmaking._operators import _normal_equations
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
@@ -133,3 +138,75 @@ def test_error_map_not_converged_warns():
         _, n_failed = _error_map(operator, sample_rate, 2, tol=1e-12, maxiter=1, seed=1)
 
     assert n_failed == 2
+
+
+# -----------------------------------------------------------------------------
+# _noise_tod
+# -----------------------------------------------------------------------------
+
+FS = 200.0  # Hz
+CHUNKS = np.array([0, 30000, 80000])
+
+
+def _noise_model(*psds):
+    """InverseNoise of a detector per one-sided PSD, a function of the frequencies."""
+    freqs = np.fft.rfftfreq(512, d=1 / FS)
+    inverse = np.column_stack([1 / psd(freqs) for psd in psds])
+    inverse[0] = 0  # as from estimate_inverse_noise
+    n_det = len(psds)
+    return InverseNoise(
+        inv_noiseps=inverse,
+        det_pairs=np.array([(j, j) for j in range(n_det)], dtype=np.uintp),
+        lag_zero=inverse.mean(axis=0),
+        sample_rate=FS,
+        channel_ids=list(range(n_det)),
+    )
+
+
+def _white(level):
+    return lambda freqs: np.full(freqs.size, level)
+
+
+def _pink(freqs):
+    return 1e-3 * (1 + 5 / np.maximum(freqs, freqs[1]))
+
+
+def test_noise_tod_has_the_spectra_of_the_model():
+    # In both chunks, whose length is not the one of the blocks of the model.
+    noise = _noise_model(_white(2e-3), _pink)
+
+    tod = _noise_tod(noise, CHUNKS, np.random.default_rng(1), 1)
+
+    assert tod.shape == (80000, 2)
+    for part in (tod[:30000], tod[30000:]):
+        _, psd = welch(part, fs=FS, nperseg=512, axis=0)
+        ratio = psd[3:-1] * noise.inv_noiseps[3:-1]
+        np.testing.assert_allclose(np.median(ratio, axis=0), 1, atol=0.05)
+    # white noise: the variance is the PSD times f_s / 2
+    assert np.std(tod[:, 0]) == pytest.approx(np.sqrt(2e-3 * FS / 2), rel=0.02)
+
+
+def test_noise_tod_realizations_are_independent():
+    # Between the detectors, between the chunks and from a call to the next.
+    noise = _noise_model(_white(1.0), _white(1.0))
+    rng = np.random.default_rng(2)
+
+    first = _noise_tod(noise, CHUNKS, rng, 1)
+    second = _noise_tod(noise, CHUNKS, rng, 1)
+
+    pairs = [
+        (first[:, 0], first[:, 1]),
+        (first[:30000, 0], first[30000:60000, 0]),
+        (first[:, 0], second[:, 0]),
+    ]
+    for a, b in pairs:
+        assert abs(np.corrcoef(a, b)[0, 1]) < 5 / np.sqrt(len(a))
+
+
+def test_noise_tod_does_not_depend_on_the_workers():
+    noise = _noise_model(*[_pink] * 5)
+
+    one = _noise_tod(noise, CHUNKS, np.random.default_rng(3), 1)
+    three = _noise_tod(noise, CHUNKS, np.random.default_rng(3), 3)
+
+    np.testing.assert_array_equal(one, three)
