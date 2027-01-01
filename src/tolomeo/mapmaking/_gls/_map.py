@@ -308,7 +308,9 @@ def gls_map(
                 error, pixels, valid, scan.tod.segments, inv_noise.lag_zero
             )
 
-        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
+        noise_sims = NoiseSims(
+            n_sims=error_sims, n_failed=n_failed, seed=seed, error_from=error_from
+        )
         logger.info(f"[MAPMAKER] Error map done in {time.perf_counter() - t0:.2f}s")
 
     el = np.rad2deg(scan.pointing.el)
@@ -329,6 +331,7 @@ def gls_map(
         ),
         noise_sims=noise_sims,
         fill_seeds=FillSeeds(patch=scan.tod.patch_seeds, source=inv_noise.seed),
+        destriper=scan.tod.destriper,
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

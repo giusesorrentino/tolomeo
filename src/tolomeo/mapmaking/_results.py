@@ -8,10 +8,11 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
 from .._lib.units import _conversion_factor, _target_temperature_type
-from .._typing import Solver, TemperatureType
+from .._typing import ErrorFrom, Solver, TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 from ..map import MapGeometry
+from ..scan import DestriperInfo
 
 __all__ = ["FillSeeds", "MapResult", "NoiseSims", "Observation", "SolverInfo"]
 
@@ -25,7 +26,8 @@ class SolverInfo(BaseModel):
     ----------
     name : :class:`~tolomeo._typing.Solver`
         Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``;
-        ``"binned"`` for a binned map, which needs no solver.
+        ``"binned"`` for a map that needs no solver, as the binned and the destriped
+        one. The solver of the destriper is in :class:`~tolomeo.scan.DestriperInfo`.
     n_iter : int
         Iterations done by the solver; 0 for a binned map.
     residual : float
@@ -46,8 +48,8 @@ class SolverInfo(BaseModel):
 
 class NoiseSims(BaseModel):
     """
-    The simulations of the noise behind the ``error`` of a map: ``NSIMS``, ``NFAILED`` and
-    ``SIMSEED`` in the ``"ERROR"`` extension of its FITS file.
+    The simulations of the noise behind the ``error`` of a map: ``NSIMS``, ``NFAILED``,
+    ``SIMSEED`` and ``ERRFROM`` in the ``"ERROR"`` extension of its FITS file.
 
     Attributes
     ----------
@@ -61,6 +63,11 @@ class NoiseSims(BaseModel):
         Seed of their random numbers: with the same data, settings and version of numpy
         it gives the same ``error`` again. Defaults to ``None``: not known, as in the
         FITS files written before it was saved.
+    error_from : :class:`~tolomeo._typing.ErrorFrom`, optional
+        Where their noise comes from, as in :func:`~tolomeo.mapmaking.gls_map`:
+        ``"spectra"`` or ``"data"``, always the latter for
+        :func:`~tolomeo.mapmaking.destriped_map`. Defaults to ``None``: not known, as
+        ``seed``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -68,6 +75,7 @@ class NoiseSims(BaseModel):
     n_sims: int
     n_failed: int = 0
     seed: int | None = None
+    error_from: ErrorFrom | None = None
 
 
 class FillSeeds(BaseModel):
@@ -194,6 +202,9 @@ class MapResult(BaseModel):
     fill_seeds : FillSeeds
         The seeds of the noise that fills the holes of the TOD and the source in the
         spectra. Defaults to an empty one.
+    destriper : :class:`~tolomeo.scan.DestriperInfo`, optional
+        The destriper whose offsets were removed from the TOD before the map,
+        ``scan.tod.destriper``. Defaults to ``None``: none.
     observation : Observation
         What was observed, when and at which elevation. Defaults to an empty one: not
         known.
@@ -219,6 +230,7 @@ class MapResult(BaseModel):
     solver: SolverInfo
     noise_sims: NoiseSims | None = None
     fill_seeds: FillSeeds = FillSeeds()
+    destriper: DestriperInfo | None = None
     observation: Observation = Observation()
 
     def model_post_init(self, context: Any, /) -> None:

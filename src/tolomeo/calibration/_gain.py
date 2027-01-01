@@ -678,7 +678,9 @@ def _cutout(
     data = np.asarray(sky_map.image[rows, cols], dtype=np.float64)
     hits = sky_map.hits[rows, cols].astype(np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
-        if sky_map.solver.name == "binned" and sky_map.error is not None:
+        # the error of binned_map, and not the one of simulations
+        from_samples = sky_map.solver.name == "binned" and sky_map.noise_sims is None
+        if from_samples and sky_map.error is not None:
             # the noise of one sample: the median of the std of the pixels, which near a
             # bright source also holds the change of the signal across the pixel
             std = sky_map.error[rows, cols] * np.sqrt(hits)

@@ -14,10 +14,39 @@ from .._typing import TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 
-__all__ = ["TimeOrderedData"]
+__all__ = ["DestriperInfo", "TimeOrderedData"]
 
 # a jump in time longer than this many sampling steps is a gap
 _JUMP_FACTOR = 1.5
+
+
+class DestriperInfo(BaseModel):
+    """
+    The destriper whose offsets and common modes were removed from a TOD, and how it
+    ended: the ``DESTRIPE`` and ``DS...`` keywords of the ``"MAPMAKING"`` extension of the
+    FITS file of its maps.
+
+    Attributes
+    ----------
+    n_modes : int
+        Number of common modes; 0 without them.
+    n_iter : int
+        Iterations done by its solver.
+    residual : float
+        Final relative residual of its solver.
+    converged : bool
+        True if its solver reached the tolerance.
+    baseline_length : float, optional
+        Length of a baseline, in seconds. Defaults to ``None``: one baseline per subscan.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    n_modes: int
+    n_iter: int
+    residual: float
+    converged: bool
+    baseline_length: float | None = None
 
 
 class TimeOrderedData(BaseModel):
@@ -52,6 +81,10 @@ class TimeOrderedData(BaseModel):
     patch_seeds : tuple of int
         Seed of the noise of every :meth:`Scan.patch <tolomeo.scan.Scan.patch>` done, in
         order: with it the same samples can be written again. Defaults to an empty one.
+    destriper : :class:`~tolomeo.scan.DestriperInfo`, optional
+        The destriper whose offsets :func:`~tolomeo.mapmaking.remove_baselines` removed
+        from ``signal``: every map of the TOD keeps it. Defaults to ``None``: none
+        removed.
     passband : 2-tuple of float, optional
         Band, in Hz, left by the frequency filters already applied to ``signal`` by
         :func:`~tolomeo.processing.process_tod`: the intersection of their bands.
@@ -89,6 +122,7 @@ class TimeOrderedData(BaseModel):
     chunks: NDArray[np.int64] | None = None  # None: one chunk, see _one_chunk
     patched: NDArray[np.bool_] | None = None  # shape (n_samples,)
     patch_seeds: tuple[int, ...] = ()
+    destriper: DestriperInfo | None = None
     passband: tuple[float, float] | None = None
     unit: str | None = "rad"
     temperature_type: TemperatureType | None = None

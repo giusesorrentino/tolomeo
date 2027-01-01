@@ -420,7 +420,8 @@ def test_gls_map_error():
 
     assert plain.error is None
     assert plain.noise_sims is None
-    assert result.noise_sims == NoiseSims(n_sims=3, n_failed=0, seed=1)
+    noise_sims = NoiseSims(n_sims=3, n_failed=0, seed=1, error_from="spectra")
+    assert result.noise_sims == noise_sims
     np.testing.assert_array_equal(result.image, plain.image)
     np.testing.assert_array_equal(np.isfinite(result.error), result.hits > 0)
 
@@ -471,6 +472,7 @@ def test_gls_map_error_from_data_has_what_is_common_to_the_detectors():
     assert rms(spectra.error[several]) / rms(expected[several]) < 0.5
     np.testing.assert_array_equal(result.image, spectra.image)
     np.testing.assert_array_equal(noisy.tod.signal, before)
+    assert result.noise_sims.error_from == "data"
 
 
 @pytest.mark.parametrize("error_from", ["spectra", "data"])

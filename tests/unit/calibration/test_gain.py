@@ -28,7 +28,7 @@ from tolomeo.calibration._gain import (
     _resolve_gain,
 )
 from tolomeo.instrument import Bandpass
-from tolomeo.mapmaking import MapResult, SolverInfo
+from tolomeo.mapmaking import MapResult, NoiseSims, SolverInfo
 
 # made-up results of a fit
 BEAM = Beam(
@@ -887,6 +887,21 @@ def test_antenna_gain_of_a_binned_map_takes_the_median_noise():
     result = antenna_gain(sky_map.model_copy(update={"error": error}), 20.0)
 
     assert result == expected
+
+
+def test_antenna_gain_of_a_destriped_map_takes_its_error():
+    # Its error comes from simulations: it is used pixel by pixel, as for the GLS map.
+    sky_map = binned_map(synthetic_map(model_params(0.6), 0.0), 2.0, 0.005)
+    error = sky_map.error.copy()
+    error[30:35, 30:35] *= 20
+    noise_sims = NoiseSims(n_sims=20, error_from="data")
+    destriped = sky_map.model_copy(update={"error": error, "noise_sims": noise_sims})
+    solver = SolverInfo(name="cg", n_iter=9, residual=1e-6)
+
+    result = antenna_gain(destriped, 20.0)
+
+    assert result == antenna_gain(destriped.model_copy(update={"solver": solver}), 20.0)
+    assert result != antenna_gain(sky_map, 20.0)
 
 
 def test_antenna_gain_of_a_map_not_in_temperature_raises():

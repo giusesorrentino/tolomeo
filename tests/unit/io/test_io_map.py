@@ -21,6 +21,7 @@ from tolomeo.mapmaking import (
     Observation,
     SolverInfo,
 )
+from tolomeo.scan import DestriperInfo
 
 rng = np.random.default_rng(3)
 
@@ -61,7 +62,11 @@ def _map_result(
         temperature_type=temperature_type,
         frequency=frequency,
         solver=SolverInfo(name="minres", n_iter=17, residual=3.5e-7, converged=False),
-        noise_sims=NoiseSims(n_sims=30, n_failed=2, seed=7) if error else None,
+        noise_sims=(
+            NoiseSims(n_sims=30, n_failed=2, seed=7, error_from="data")
+            if error
+            else None
+        ),
         observation=Observation(
             source_name=source_name, mjd=mjd, mean_elevation=mean_elevation
         ),
@@ -204,6 +209,7 @@ def test_map_round_trip_with_the_error(tmp_path):
         assert hdul["ERROR"].header["NSIMS"] == 30
         assert hdul["ERROR"].header["NFAILED"] == 2
         assert hdul["ERROR"].header["SIMSEED"] == 7
+        assert hdul["ERROR"].header["ERRFROM"] == "data"
 
 
 @pytest.mark.parametrize(
@@ -227,13 +233,58 @@ def test_map_round_trip_of_the_fill_seeds(tmp_path, seeds, names):
     assert fits.getval(path, "NUMPY") == np.__version__
 
 
+@pytest.mark.parametrize(
+    "destriper, names",
+    [
+        (None, ["DESTRIPE"]),
+        (
+            DestriperInfo(n_modes=2, n_iter=136, residual=9.8e-7, converged=True),
+            ["DESTRIPE", "DSMODES", "DSITER", "DSRESID", "DSCONV"],
+        ),
+        (
+            DestriperInfo(
+                n_modes=0,
+                n_iter=300,
+                residual=1e-3,
+                converged=False,
+                baseline_length=2.5,
+            ),
+            ["DESTRIPE", "DSMODES", "DSLENGTH", "DSITER", "DSRESID", "DSCONV"],
+        ),
+    ],
+    ids=["none", "two_modes", "baseline_length"],
+)
+def test_map_round_trip_of_the_destriper(tmp_path, destriper, names):
+    path = tmp_path / "map.fits"
+
+    write_map(_map_result().model_copy(update={"destriper": destriper}), path)
+
+    assert read_map(path).destriper == destriper
+    header = fits.getheader(path, "MAPMAKING")
+    assert [name for name in header if name.startswith(("DESTRIPE", "DS"))] == names
+    assert header["DESTRIPE"] is (destriper is not None)
+
+
+def test_read_map_written_before_the_destriper_keywords(tmp_path):
+    path = tmp_path / "map.fits"
+    write_map(_map_result(error=True), path)
+    fits.delval(path, "DESTRIPE", extname="MAPMAKING")
+    fits.delval(path, "ERRFROM", extname="ERROR")
+
+    result = read_map(path)
+
+    assert result.destriper is None
+    assert result.noise_sims == NoiseSims(n_sims=30, n_failed=2, seed=7)
+
+
 def test_read_map_without_the_seed_of_the_simulations(tmp_path):
     # A file written before SIMSEED: the seed is not known.
     path = tmp_path / "map.fits"
     write_map(_map_result(error=True), path)
     fits.delval(path, "SIMSEED", extname="ERROR")
 
-    assert read_map(path).noise_sims == NoiseSims(n_sims=30, n_failed=2, seed=None)
+    noise_sims = NoiseSims(n_sims=30, n_failed=2, seed=None, error_from="data")
+    assert read_map(path).noise_sims == noise_sims
 
 
 def test_map_round_trip_of_a_binned_map(tmp_path):
@@ -451,7 +502,8 @@ def test_write_map_mapmaking_extension(tmp_path):
 
     header = fits.getheader(path, "MAPMAKING")
     keys = [key for key in header if key not in ("XTENSION", "BITPIX", "NAXIS")]
-    assert keys[-6:] == ["NITER", "RESID", "CONVERGD", "SOLVER", "NPERSEG", "GLSTOL"]
+    solver = ["NITER", "RESID", "CONVERGD", "SOLVER"]
+    assert keys[-7:] == [*solver, "DESTRIPE", "NPERSEG", "GLSTOL"]
     assert header["NPERSEG"] == 128
     assert header.comments["NPERSEG"] == "Samples per noise block"
 

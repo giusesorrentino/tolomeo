@@ -46,7 +46,7 @@ from tolomeo.mapmaking._destriper._operators import (
 )
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
-from tolomeo.scan import TimeOrderedData
+from tolomeo.scan import DestriperInfo, TimeOrderedData
 
 
 def _tod(segments, n_det=2):
@@ -508,8 +508,8 @@ def test_destriped_map_gives_the_sky_back():
 
 def test_destriped_map_fields():
     # The hits are integers; with the same weight for every detector the weight map
-    # is the hits; the convergence is the one of the baselines, the metadata the ones
-    # of the scan.
+    # is the hits; the map needs no solver, and the one of the baselines is in
+    # `destriper`; the metadata are the ones of the scan.
     scan, _ = _striped(_crossed_passes())
     baselines = destripe(scan, GEOMETRY, tol=1e-10)
 
@@ -518,8 +518,12 @@ def test_destriped_map_fields():
     assert result.hits.dtype == np.int64
     assert result.hits.sum() == scan.tod.n_samples * scan.tod.n_det  # all inside
     np.testing.assert_allclose(result.weights, result.hits)
-    assert result.solver == SolverInfo(
-        name="cg", n_iter=baselines.n_iter, residual=baselines.residual
+    assert result.solver == SolverInfo(name="binned", n_iter=0, residual=0.0)
+    assert result.destriper == DestriperInfo(
+        n_modes=1,
+        n_iter=baselines.n_iter,
+        residual=baselines.residual,
+        converged=True,
     )
     assert result.unit == scan.tod.unit
     assert result.observation.source_name == scan.pointing.source_name
@@ -587,7 +591,8 @@ def test_destriped_map_error(common_mode):
 
     observed = result.hits > 0  # by 4 subscans at least
     np.testing.assert_array_equal(np.isfinite(result.error), observed)
-    assert result.noise_sims == NoiseSims(n_sims=10, n_failed=0, seed=1)
+    noise_sims = NoiseSims(n_sims=10, n_failed=0, seed=1, error_from="data")
+    assert result.noise_sims == noise_sims
     ratio = _rms(result.error[observed]) / _rms(result.image[observed])
     assert ratio == pytest.approx(1, abs=0.15)
     np.testing.assert_array_equal(scan.tod.signal, before)
@@ -728,7 +733,7 @@ def test_destriped_map_error_not_converged_warns(monkeypatch):
 
     assert any("2 of the 2 simulations" in str(w.message) for w in record)
     assert result.noise_sims.n_failed == 2
-    assert result.solver.converged  # the map of the data is the one of baselines
+    assert result.destriper.converged  # the map of the data is the one of baselines
 
 
 def test_destriped_map_one_simulation_raises():
@@ -793,6 +798,30 @@ def test_remove_baselines_changes_only_the_signal_of_a_copy():
     np.testing.assert_array_equal(result.pointing.ra, scan.pointing.ra)
     np.testing.assert_array_equal(result.offsets["lon"], scan.offsets["lon"])
     assert result.tod.unit == scan.tod.unit
+
+
+@pytest.mark.parametrize("common_mode", [True, False])
+def test_maps_keep_the_destriper(common_mode):
+    # Also after a patch: the maps of the scan say how its offsets were found.
+    scan = _noisy()
+    scan.tod.flags[300:320] = False
+    options = {"common_mode": common_mode, "baseline_length": 0.5, "maxiter": 2}
+    baselines = destripe(scan, GEOMETRY, **options)
+    clean = remove_baselines(scan, baselines).patch(where="flag")
+    inv_noise = estimate_inverse_noise(clean, nperseg=64)
+
+    expected = DestriperInfo(
+        n_modes=int(common_mode),
+        n_iter=baselines.n_iter,
+        residual=baselines.residual,
+        converged=False,
+        baseline_length=0.5,
+    )
+    assert clean.tod.destriper == expected
+    assert binned_map(clean, GEOMETRY).destriper == expected
+    assert gls_map(clean, GEOMETRY, inv_noise, tol=0.1).destriper == expected
+    assert destriped_map(scan, GEOMETRY, baselines).destriper == expected
+    assert binned_map(scan, GEOMETRY).destriper is None
 
 
 @pytest.mark.parametrize("common_mode", [True, False])

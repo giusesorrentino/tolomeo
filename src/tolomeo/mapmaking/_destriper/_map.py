@@ -199,8 +199,8 @@ def destriped_map(
     Returns
     -------
     :class:`~tolomeo.mapmaking.MapResult`
-        The map, with the hits, the weight map, ``n_iter`` and ``residual`` of
-        ``baselines`` and the metadata of the scan (unit, frequency, gain, source,
+        The map, with the hits, the weight map, how the solver of ``baselines`` ended
+        (``destriper``) and the metadata of the scan (unit, frequency, gain, source,
         MJD), as from :func:`~tolomeo.mapmaking.gls_map`. With ``error_sims``, also
         ``error``, NaN in the pixels seen by fewer than two subscans.
 
@@ -265,7 +265,9 @@ def destriped_map(
         error[den == 0] = np.nan  # the simulations have all the pixels
         error = _unbias_error(error, pixels, used, scan.tod.segments, weights)
 
-        noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
+        noise_sims = NoiseSims(
+            n_sims=error_sims, n_failed=n_failed, seed=seed, error_from="data"
+        )
 
     el = np.rad2deg(scan.pointing.el)
     mean_el = np.nanmean(el[used.any(axis=1)])
@@ -280,14 +282,11 @@ def destriped_map(
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
         gain=scan.tod.gain,
-        solver=SolverInfo(
-            name="cg",
-            n_iter=baselines.n_iter,
-            residual=baselines.residual,
-            converged=baselines.converged,
-        ),
+        # the solver is the one of the destriper, in `destriper`: the map needs none
+        solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
         noise_sims=noise_sims,
         fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
+        destriper=destriped.tod.destriper,
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

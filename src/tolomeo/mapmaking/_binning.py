@@ -107,6 +107,7 @@ def binned_map(
         gain=scan.tod.gain,
         solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
         fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
+        destriper=scan.tod.destriper,
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

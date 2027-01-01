@@ -18,6 +18,7 @@ from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry
 from ..mapmaking import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
+from ..scan import DestriperInfo
 from ._output import output_path
 
 __all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]
@@ -68,8 +69,9 @@ def write_map(
     * ``"WEIGHTS"``: ``result.weights``, with the WCS; only if they are not None.
     * ``"ERROR"``: ``result.error``, with the WCS and the keywords of the unit and of
       the beam of ``"SCI"``, since it is in the same unit; only if it is not None.
-      ``NSIMS``, ``NFAILED`` and ``SIMSEED`` are ``result.noise_sims``: the noise
-      simulations it comes from, how many did not converge, and their seed (if known).
+      ``NSIMS``, ``NFAILED``, ``SIMSEED`` and ``ERRFROM`` are ``result.noise_sims``: the
+      noise simulations it comes from, how many did not converge, their seed and where
+      their noise comes from, ``"spectra"`` or ``"data"`` (if known).
     * ``"GAIN"``: only a header, without data, with ``result.gain``; only if it is
       not None. ``VALUE``, ``STATERR`` and ``MODELERR`` (value, statistical error
       and error from the calibrator model, in K/Jy), ``FREQ`` (frequency it was
@@ -83,7 +85,11 @@ def write_map(
     * ``"MAPMAKING"``: only a header, with ``NITER``, ``RESID``, ``CONVERGD`` and
       ``SOLVER`` (iterations, final relative residual, whether the solver reached
       the tolerance, and the solver: ``"cg"``, ``"minres"`` or, for a binned
-      map, ``"binned"``), ``PATCHSD`` (``PATCHSD1``, ``PATCHSD2``, ... for more than one
+      or a destriped map, ``"binned"``), ``DESTRIPE`` (whether the offsets of the
+      destriper were removed from the TOD) and, if they were, ``result.destriper``:
+      ``DSMODES`` (number of common modes), ``DSLENGTH`` (length of a baseline in
+      seconds, only if it is not the subscan), ``DSITER``, ``DSRESID`` and ``DSCONV`` (as
+      ``NITER``, ``RESID`` and ``CONVERGD``, for its solver), ``PATCHSD`` (``PATCHSD1``, ``PATCHSD2``, ... for more than one
       patch) and ``FILLSD`` (``result.fill_seeds``, those known), then the keywords
       of ``mapmaking``.
     * ``"CONFIG"``: a table with one column, ``LINE``, that holds the lines of
@@ -232,6 +238,11 @@ def write_map(
             )
             if result.noise_sims.seed is not None:
                 error_hdr["SIMSEED"] = (result.noise_sims.seed, "Simulations seed")
+            if result.noise_sims.error_from is not None:
+                error_hdr["ERRFROM"] = (
+                    result.noise_sims.error_from,
+                    "Noise of the simulations: spectra or data",
+                )
         error_hdr["COMMENT"] = f"{comment}."
         hdus.append(fits.ImageHDU(result.error, header=error_hdr, name="ERROR"))
 
@@ -246,6 +257,7 @@ def write_map(
         "CONVERGD": (result.solver.converged, "The solver reached the tolerance"),
         "SOLVER": (result.solver.name, "Solver of the map: cg, minres or binned"),
     }
+    destriper = _destriper_keywords(result.destriper)
     # one patch, PATCHSD; more than one, PATCHSD1, PATCHSD2, ...
     seeds = {}
     patches = result.fill_seeds.patch
@@ -254,7 +266,8 @@ def write_map(
         seeds[name] = (seed, "Seed of the fill of the holes")
     if result.fill_seeds.source is not None:
         seeds["FILLSD"] = (result.fill_seeds.source, "Seed of the source fill")
-    hdus.append(_header_only_hdu("MAPMAKING", solver | seeds | (mapmaking or {})))
+    keywords = solver | destriper | seeds | (mapmaking or {})
+    hdus.append(_header_only_hdu("MAPMAKING", keywords))
 
     if config is not None:
         # FITS strings are ASCII: anything else becomes an escape sequence
@@ -283,14 +296,15 @@ def read_map(path: str | Path) -> MapResult:
     :class:`~tolomeo.mapmaking.MapResult`
         ``image`` (float64) and ``hits`` (int64) of shape ``(ny, nx)``; ``solver`` from
         ``SOLVER``, ``NITER``, ``RESID`` and ``CONVERGD`` of the ``"MAPMAKING"``
-        extension, ``fill_seeds`` from its ``PATCHSD`` and ``FILLSD``; the geometry
+        extension, ``fill_seeds`` from its ``PATCHSD`` and ``FILLSD``, ``destriper``
+        from ``DESTRIPE`` and the ``DS...`` keywords; the geometry
         rebuilt from the header of the map: the
         pixel size from ``CDELT2``, the frame from ``FRAME``, and the centre and the
         projection from ``CRVAL1``, ``CRVAL2`` and ``CTYPE1`` for ``"radec"``, from
         ``OBSRA``, ``OBSDEC`` and ``PROJ`` for ``"azel"``. A file without ``FRAME``,
         written before it existed, is read as ``"radec"``. ``weights`` and ``error`` come
         from the ``"WEIGHTS"`` and ``"ERROR"`` extensions, ``noise_sims`` from
-        ``NSIMS``, ``NFAILED`` and ``SIMSEED`` of the latter, ``unit`` from the keyword ``BUNIT`` and
+        ``NSIMS``, ``NFAILED``, ``SIMSEED`` and ``ERRFROM`` of the latter, ``unit`` from the keyword ``BUNIT`` and
         ``observation`` from ``OBJECT``, ``MJD-OBS`` and ``MEANEL``; a file without them
         gives None. ``gain`` comes from the
         ``"GAIN"`` extension and the beam in the header of the map
@@ -334,6 +348,7 @@ def read_map(path: str | Path) -> MapResult:
                 patch=_patch_seeds(solver_header),
                 source=solver_header.get("FILLSD"),
             )
+            destriper = _read_destriper(solver_header)
 
             frame = header.get("FRAME", "radec")  # files written before: radec
             if frame == "azel":
@@ -368,6 +383,7 @@ def read_map(path: str | Path) -> MapResult:
                     n_sims=error_header["NSIMS"],
                     n_failed=error_header.get("NFAILED", 0),
                     seed=error_header.get("SIMSEED"),
+                    error_from=error_header.get("ERRFROM"),
                 )
 
         gain = None
@@ -392,12 +408,42 @@ def read_map(path: str | Path) -> MapResult:
             solver=solver,
             noise_sims=noise_sims,
             fill_seeds=fill_seeds,
+            destriper=destriper,
             observation=Observation(
                 source_name=header.get("OBJECT"),
                 mjd=header.get("MJD-OBS"),
                 mean_elevation=header.get("MEANEL"),
             ),
         )
+
+
+def _destriper_keywords(destriper: DestriperInfo | None) -> dict:
+    """``DESTRIPE`` and, with a destriper, its ``DS...`` keywords (see `write_map`)."""
+    keywords = {"DESTRIPE": (destriper is not None, "Destriper offsets removed")}
+    if destriper is not None:
+        keywords["DSMODES"] = (destriper.n_modes, "Common modes of the destriper")
+        if destriper.baseline_length is not None:
+            keywords["DSLENGTH"] = (destriper.baseline_length, "[s] Baseline length")
+        keywords["DSITER"] = (destriper.n_iter, "Iterations of the destriper")
+        keywords["DSRESID"] = (destriper.residual, "Final relative residual")
+        keywords["DSCONV"] = (
+            destriper.converged,
+            "The destriper reached the tolerance",
+        )
+    return keywords
+
+
+def _read_destriper(header: fits.Header) -> DestriperInfo | None:
+    """The opposite of `_destriper_keywords`; None also for a file written before them."""
+    if not header.get("DESTRIPE", False):
+        return None
+    return DestriperInfo(
+        n_modes=header["DSMODES"],
+        n_iter=header["DSITER"],
+        residual=header["DSRESID"],
+        converged=bool(header["DSCONV"]),
+        baseline_length=header.get("DSLENGTH"),
+    )
 
 
 def _patch_seeds(header: fits.Header) -> tuple[int, ...]:

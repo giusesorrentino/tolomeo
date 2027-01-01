@@ -424,6 +424,7 @@ def test_run_binned(tmp_path):
     np.testing.assert_allclose(result.image, expected.image, rtol=1e-10)
     header = fits.getheader(config.output.path, "MAPMAKING")
     assert header["SOLVER"] == "binned"
+    assert header["DESTRIPE"] is False
     assert not {"NPERSEG", "GLSTOL", "MAXITER"} & set(header)
 
 
@@ -440,6 +441,8 @@ def test_run_destriper_binned(tmp_path):
     np.testing.assert_allclose(result.error, expected.error, rtol=1e-6)
     header = fits.getheader(config.output.path, "MAPMAKING")
     assert header["NPERSEG"] == weights.nperseg
+    assert (header["SOLVER"], header["DESTRIPE"]) == ("binned", True)
+    assert fits.getval(config.output.path, "ERRFROM", extname="ERROR") == "data"
     assert not {"GLSTOL", "MAXITER"} & set(header)
 
 
@@ -462,6 +465,8 @@ def test_run_destriper_gls(tmp_path):
     np.testing.assert_allclose(result.image, expected.image, rtol=1e-6, atol=1e-9)
     header = fits.getheader(config.output.path, "MAPMAKING")
     assert header["NPERSEG"] == 64
+    assert (header["SOLVER"], header["DESTRIPE"]) == ("cg", True)
+    assert header["DSITER"] == baselines.n_iter
     assert header["GLSTOL"] == 1e-3
 
 
