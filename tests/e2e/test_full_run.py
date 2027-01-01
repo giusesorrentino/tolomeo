@@ -59,8 +59,7 @@ noise:
   mask:  # the one of filtering is not used by the noise
     type: radius
     radius: 1.0
-mapmaking:
-  workers: 1
+workers: 1
 output:
   path: out/map.fits
   header:
@@ -161,7 +160,7 @@ def test_full_run_with_the_destriper(tmp_path, method):
     )
     text += "destriper:\n  mask:\n    type: radius\n    radius: 0.9\n"
     text += "output:\n  path: out/map.fits\n"
-    text += f"mapmaking:\n  method: {method}\n  workers: 1\n"
+    text += f"workers: 1\nmapmaking:\n  method: {method}\n"
     if method == "gls":
         text += "  tol: 1.0e-5\npatch:\n  where: both\nnoise:\n  nperseg: 128\n"
     sky, config = _write_crossed_scans(tmp_path, text)

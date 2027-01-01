@@ -80,7 +80,7 @@ class MapPipeline:
                 scan,
                 mask=config.destriper.mask,
                 geometry=config.geometry,
-                workers=config.mapmaking.workers,
+                workers=config.workers,
             )
             baselines = self._destripe(scan, inv_noise)
 
@@ -241,7 +241,7 @@ class MapPipeline:
         t0 = time.perf_counter()
         logger.info("[CALIBRATION] Starting the skydip calibration")
 
-        skydips = read_skydip(calibration.skydip)
+        skydips = read_skydip(calibration.skydip, workers=self.config.workers)
         responsivity = skydip_responsivity(
             skydips,
             T_atm=calibration.T_atm,
@@ -305,7 +305,7 @@ class MapPipeline:
         ``config.destriper``.
 
         All the fields but ``equalize_gains`` map one to one onto its arguments (same
-        names); the threads are ``config.mapmaking.workers``.
+        names); the threads are ``config.workers``.
 
         Parameters
         ----------
@@ -332,7 +332,7 @@ class MapPipeline:
             residual_norm=destriper.residual_norm,
             tol=destriper.tol,
             maxiter=destriper.maxiter,
-            workers=self.config.mapmaking.workers,
+            workers=self.config.workers,
         )
 
     def _destriped_map(
@@ -342,8 +342,8 @@ class MapPipeline:
         ``destriped_map(scan, geometry, baselines, inv_noise, ...)``: the map of
         ``method: binned`` with the destriper.
 
-        ``min_hits_frac``, ``error_sims``, ``seed`` and ``workers`` of
-        ``config.mapmaking`` map one to one onto its arguments (same names).
+        ``min_hits_frac``, ``error_sims`` and ``seed`` of ``config.mapmaking``, and
+        ``config.workers``, map one to one onto its arguments (same names).
 
         Parameters
         ----------
@@ -364,7 +364,7 @@ class MapPipeline:
             min_hits_frac=mapmaking.min_hits_frac,
             error_sims=mapmaking.error_sims,
             seed=mapmaking.seed,
-            workers=mapmaking.workers,
+            workers=self.config.workers,
         )
 
     def _binned_map(self, scan: Scan) -> MapResult:
@@ -372,16 +372,14 @@ class MapPipeline:
         ``binned_map(scan, geometry, workers=...)``: the map of ``method: binned``
         without the destriper.
         """
-        return binned_map(
-            scan, self.config.geometry, workers=self.config.mapmaking.workers
-        )
+        return binned_map(scan, self.config.geometry, workers=self.config.workers)
 
     def _patch(self, scan: Scan) -> Scan:
         """
         ``scan.patch(...)`` with the fields of ``config.patch``.
 
         ``mode``, ``where``, ``side`` and ``seed`` map one to one onto its arguments
-        (same names); the threads are ``config.mapmaking.workers``. ``background`` is
+        (same names); the threads are ``config.workers``. ``background`` is
         ``patch.mask`` built on ``scan``: the cleaned scan, whose samples are the ones
         that the patch sees (the cleaning drops those with no pointing). Without
         ``patch.mask`` there is no background: the mask of ``config.filtering`` is
@@ -418,7 +416,7 @@ class MapPipeline:
         scan = scan.patch(
             **patch.model_dump(exclude={"mask"}),
             background=background,
-            workers=self.config.mapmaking.workers,
+            workers=self.config.workers,
         )
 
         logger.info(f"[PROCESSING] TOD patched in {time.perf_counter() - t0:.2f}s")
@@ -435,7 +433,7 @@ class MapPipeline:
         used), unless ``noise.leave_one_out`` removes the source without a mask. When
         the leave-one-out cannot be done (a single scan), a warning says so
         and the spectra are estimated on all the good samples, without a mask. The
-        threads are ``config.mapmaking.workers``.
+        threads are ``config.workers``.
         """
         noise = self.config.noise
         if noise.leave_one_out:
@@ -450,7 +448,7 @@ class MapPipeline:
             "source_fill": noise.source_fill,
             "seed": noise.seed,
             "cross_spectra": False,
-            "workers": self.config.mapmaking.workers,
+            "workers": self.config.workers,
         }
         try:
             return estimate_inverse_noise(
@@ -469,8 +467,8 @@ class MapPipeline:
         ``gls_map(scan, geometry, inv_noise, ...)`` with the fields of ``config.mapmaking``.
 
         ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
-        ``error_sims``, ``error_from``, ``seed`` and ``workers`` map one to one onto the
-        arguments of ``gls_map`` (same names).
+        ``error_sims``, ``error_from`` and ``seed``, and ``config.workers``, map one to
+        one onto the arguments of ``gls_map`` (same names).
         """
         return gls_map(
             scan=scan,
@@ -485,7 +483,7 @@ class MapPipeline:
             error_sims=self.config.mapmaking.error_sims,
             error_from=self.config.mapmaking.error_from,
             seed=self.config.mapmaking.seed,
-            workers=self.config.mapmaking.workers,
+            workers=self.config.workers,
         )
 
     def _save(

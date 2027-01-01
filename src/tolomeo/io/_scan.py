@@ -1,4 +1,3 @@
-import os
 import re
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -9,6 +8,7 @@ import numpy as np
 from astropy.io import fits
 from numpy.typing import NDArray
 
+from .._lib.parallel import _resolve_workers
 from .._lib.units import _ARCSEC_PER_RAD
 from ..beammap._beammap import BeamMap
 from ..coordinates import Pointing
@@ -62,6 +62,7 @@ def read_scan(
     beammap: str | Path | BeamMap | None = None,
     channels: int | str | Sequence[int] | None = None,
     frequency: float | Bandpass | None = None,
+    workers: int | None = -1,
 ) -> Scan:
     """
     Read MISTRAL subscans and a beammap into a :class:`~tolomeo.scan.Scan`.
@@ -88,6 +89,9 @@ def read_scan(
         the brightness and the CMB temperature need (see
         :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`). Defaults to
         ``None``: not known, the one of the gain when the data are converted with one.
+    workers : int or None, optional
+        Processes that read the files, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------
@@ -146,7 +150,7 @@ def read_scan(
 
     columns = [f"chp_{i:03d}" for i in channel_ids]
 
-    workers = os.cpu_count() or 1
+    workers = _resolve_workers(workers)
     futures = []
 
     with ProcessPoolExecutor(max_workers=workers) as executor:

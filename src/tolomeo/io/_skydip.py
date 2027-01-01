@@ -1,12 +1,12 @@
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from os import cpu_count
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 
 from .._lib.messages import _warn
+from .._lib.parallel import _resolve_workers
 from ..calibration import Skydip
 from ._scan import _read_angle, _read_channel_ids
 
@@ -16,7 +16,9 @@ __all__ = ["read_skydip"]
 _MIN_SAMPLES = 20
 
 
-def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[Skydip]:
+def read_skydip(
+    skydip: str | Path | Sequence[str | Path], workers: int | None = -1
+) -> list[Skydip]:
     """
     Read the skydip FITS files of one or more directories, or single files.
 
@@ -28,6 +30,9 @@ def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[Skydip]:
         is read whatever its extension. For one calibration they should all come from
         the same night: :func:`~tolomeo.calibration.skydip_responsivity` takes the
         median over all of them.
+    workers : int or None, optional
+        Processes that read the files, with the convention of
+        :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.
 
     Returns
     -------
@@ -65,7 +70,7 @@ def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[Skydip]:
             raise NotADirectoryError(f"{entry} is neither a directory nor a file.")
         files.extend(file for file in found if file not in files)
 
-    workers = cpu_count() or 1
+    workers = _resolve_workers(workers)
 
     with ProcessPoolExecutor(max_workers=workers) as executor:
         futures = [executor.submit(_read_skydip_file, file) for file in files]

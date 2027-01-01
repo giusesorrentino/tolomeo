@@ -7,6 +7,10 @@ of one of those functions. Only ``scan`` and ``output`` are required.
 
 Example::
 
+    workers: -1                      # optional, default -1: threads of every step, and
+                                     #   processes that read the files. -1 = all the
+                                     #   cores, -2 = all but one, null = one
+
     scan:
       tods:                          # one or more scans, mapped together
         - path: ~/Developer/ROMA_DATA/JUPITER/20241214-204624-MISTRAL-JUPITER_TY-2.5_TZ-7
@@ -136,7 +140,6 @@ Example::
                                      #   drawn from the spectra, or is the one of the
                                      #   data with a random sign in every subscan
       seed: 1                        # seed of the simulations, as above (SIMSEED)
-      workers: -1                    # -1 = all the cores
 
     output:
       path: jupiter.fits             # FITS map (SCI) and hits (HITS)
@@ -262,8 +265,7 @@ class NoiseConfig(BaseModel):
     keys. ``mask`` leaves samples out of the spectra, with the same keys as
     ``filtering.mask``; without it no sample is left out, and a bright source enters
     the spectra (the mask of ``filtering`` is not used: give it here too).
-    ``background`` and ``cross_spectra`` are not exposed yet; the threads are
-    ``mapmaking.workers``.
+    ``background`` and ``cross_spectra`` are not exposed yet.
 
     ``source_fill`` is what replaces the samples left out of the spectra, only for the
     estimate (the TOD that is mapped does not change): ``constrained``, a constrained
@@ -321,7 +323,7 @@ class DestriperConfig(BaseModel):
     calibrated TOD, not cleaned, and removed before the map, which is the one of
     ``mapmaking.method``. All the keys but ``equalize_gains`` have the meaning and the
     defaults of ``destripe``; ``mask`` has the same keys as ``filtering.mask``, of type
-    ``radius``. The threads are ``mapmaking.workers``.
+    ``radius``.
 
     ``equalize_gains`` runs the function with the same name before: the first common mode
     is the same for all the detectors, so they need the same response to the atmosphere.
@@ -350,13 +352,11 @@ class MapMakingConfig(BaseModel):
     ``method`` is ``gls`` or ``binned``, the mean of the samples of every pixel: with
     ``destriper`` it is ``destriped_map``, which also takes ``min_hits_frac``,
     ``error_sims`` and ``seed``, and without it ``binned_map``, which takes none of the
-    other keys but ``workers``. Defaults to ``gls``.
+    other keys. Defaults to ``gls``.
 
     ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
     ``error_sims``, ``error_from`` and ``seed`` have the meaning and the defaults of
-    ``gls_map``. ``workers`` follows the convention of ``gls_map``: None is one thread, -1
-    is all the cores; ``estimate_inverse_noise`` uses it too. ``initial_map`` is not
-    exposed yet.
+    ``gls_map``. ``initial_map`` is not exposed yet.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -370,7 +370,6 @@ class MapMakingConfig(BaseModel):
     error_sims: int | None = Field(default=None, ge=2)
     error_from: ErrorFrom = "spectra"
     seed: int | None = 1
-    workers: int | None = -1
 
 
 class CalibrationConfig(BaseModel):
@@ -501,8 +500,7 @@ class PatchConfig(BaseModel):
     used: give it here too). The fill is still
     consistent with all the known samples, the source included. With ``spline`` no
     spectrum is estimated, so the mask is not built, and ``patch.mask`` gives a
-    warning. The threads are ``mapmaking.workers``. Without the section the scan is
-    not patched; ``patch:`` alone uses the defaults: ``constrained``, ``gap``,
+    warning. Without the section the scan is not patched; ``patch:`` alone uses the defaults: ``constrained``, ``gap``,
     ``previous``, ``0`` and no mask of its own.
     """
 
@@ -578,6 +576,11 @@ class MapConfig(BaseModel):
     and at the top level, so that a typo does not go unnoticed. A relative path in the
     file is resolved from the folder of the YAML file, not from the directory where
     ``tolomeo`` is launched.
+
+    ``workers``, outside the sections, is the one of every function that has it, with
+    their convention: the processes that read the files and the threads of the other
+    steps. None is one, a positive number that many, ``-1`` all the cores, ``-2`` all but
+    one. Defaults to ``-1``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -595,6 +598,7 @@ class MapConfig(BaseModel):
     patch: PatchConfig | None = None
     noise: NoiseConfig = Field(default_factory=NoiseConfig)
     mapmaking: MapMakingConfig = Field(default_factory=MapMakingConfig)
+    workers: int | None = -1
     # text of the YAML file, written in the FITS map (None if not built from a file)
     yaml_text: str | None = None
 
@@ -964,6 +968,7 @@ class MapConfig(BaseModel):
             beammap=beammap,
             channels=raw_scan.get("channels"),
             frequency=band,
+            workers=raw.get("workers", -1),
         )
 
         # the body still at its position at the middle of the scan, which is also the
@@ -1017,6 +1022,7 @@ class MapConfig(BaseModel):
             mapmaking=mapmaking,
             output=output,
             yaml_text=yaml_text,
+            workers=raw.get("workers", -1),
             frequency=frequency,
         )
 

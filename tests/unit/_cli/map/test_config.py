@@ -34,7 +34,7 @@ from tolomeo.calibration import AntennaGain, Calibrator
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION, body_ephemeris
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.instrument import Bandpass as Passband
-from tolomeo.io import write_gain
+from tolomeo.io import read_scan, write_gain
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import destripe
 from tolomeo.masks import RadiusMask
@@ -218,7 +218,7 @@ def test_from_yaml_key_that_the_map_does_not_use_raises(tmp_path, text, unused):
 @pytest.mark.parametrize(
     "text",
     [
-        "mapmaking:\n  method: binned\n  workers: 2\n",
+        "workers: 2\nmapmaking:\n  method: binned\n",
         _CALIBRATION
         + "destriper:\nmapmaking:\n  method: binned\n  error_sims: 2\n  seed: 3\n",
         "destriper:\n  common_mode: false\nmapmaking:\n  method: binned\n",
@@ -229,6 +229,41 @@ def test_from_yaml_key_that_the_map_does_not_use_raises(tmp_path, text, unused):
 def test_from_yaml_destriper_and_method(tmp_path, text):
     # Check that what the map uses is accepted, without warnings (they are errors here).
     MapConfig.from_yaml(write_map_yaml(tmp_path, _BARE_YAML + text))
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [("", -1), ("workers: 3\n", 3), ("workers: null\n", None)],
+    ids=["absent", "number", "null"],
+)
+def test_from_yaml_workers(tmp_path, monkeypatch, text, expected):
+    # Check that it is read, and that read_scan gets it too.
+    received = []
+
+    def spy(*args, workers, **kwargs):
+        received.append(workers)
+        return read_scan(*args, workers=workers, **kwargs)
+
+    monkeypatch.setattr("tolomeo._cli.map.config.read_scan", spy)
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, _BARE_YAML + text))
+
+    assert config.workers == expected
+    assert received == [expected]
+
+
+def test_from_yaml_workers_zero_raises(tmp_path):
+    path = write_map_yaml(tmp_path, _BARE_YAML + "workers: 0\n")
+
+    with pytest.raises(ValueError, match="`workers` must not be zero"):
+        MapConfig.from_yaml(path)
+
+
+def test_from_yaml_workers_in_mapmaking_raises(tmp_path):
+    # Where it was before: an old file must not be read as if it had none.
+    path = write_map_yaml(tmp_path, _BARE_YAML + "mapmaking:\n  workers: 2\n")
+
+    with pytest.raises(ValidationError, match="workers"):
+        MapConfig.from_yaml(path)
 
 
 def test_from_yaml_common_mode_without_calibration_raises(tmp_path):
@@ -269,7 +304,6 @@ def test_mapmaking_config_defaults():
     assert config.error_sims is None
     assert config.error_from == "spectra"
     assert config.seed == 1
-    assert config.workers == -1
 
 
 @pytest.mark.parametrize(

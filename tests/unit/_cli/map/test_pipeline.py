@@ -20,6 +20,7 @@ from tests.common import (
     write_map_yaml,
     write_skydip,
 )
+from tolomeo._cli.map import pipeline
 from tolomeo._cli.map.config import (
     CalibrationConfig,
     DestriperConfig,
@@ -65,7 +66,8 @@ def _config(tmp_path, **kwargs):
         "geometry": GEOMETRY,
         "noise": NoiseConfig(nperseg=128, leave_one_out=False),  # a single scan
         # loose: on this short scan the CG does not get much below 1e-2
-        "mapmaking": MapMakingConfig(tol=5e-2, workers=1),
+        "mapmaking": MapMakingConfig(tol=5e-2),
+        "workers": 1,
     }
     return MapConfig(**(fields | kwargs))
 
@@ -137,9 +139,7 @@ def test_run_with_steps_filters(tmp_path, monkeypatch):
 def test_run_uses_the_solver_of_the_config(tmp_path):
     # Check that mapmaking.solver and mapmaking.residual_norm reach gls_map, and that the solver is
     # written in the FITS map.
-    mapmaking = MapMakingConfig(
-        tol=5e-2, workers=1, solver="minres", residual_norm="m_inverse"
-    )
+    mapmaking = MapMakingConfig(tol=5e-2, solver="minres", residual_norm="m_inverse")
     config = _config(tmp_path, mapmaking=mapmaking)
 
     result = MapPipeline(config).run()
@@ -339,7 +339,7 @@ def test_run_writes_the_seeds(tmp_path):
         scan=scan,
         patch=PatchConfig(where="both", seed=None),
         noise=NoiseConfig(nperseg=128, leave_one_out=False, seed=None),
-        mapmaking=MapMakingConfig(tol=5e-2, workers=1, error_sims=2, seed=None),
+        mapmaking=MapMakingConfig(tol=5e-2, error_sims=2, seed=None),
     )
 
     result = MapPipeline(config).run()
@@ -364,10 +364,9 @@ def test_gls_map_passes_the_options(tmp_path, monkeypatch):
         error_sims=3,
         error_from="data",
         seed=7,
-        workers=2,
     )
     assert options.model_fields_set == set(MapMakingConfig.model_fields)
-    config = _config(tmp_path, mapmaking=options)
+    config = _config(tmp_path, mapmaking=options, workers=2)
     received = {}
     monkeypatch.setattr(
         "tolomeo._cli.map.pipeline.gls_map", lambda **kwargs: received.update(kwargs)
@@ -375,13 +374,14 @@ def test_gls_map_passes_the_options(tmp_path, monkeypatch):
 
     MapPipeline(config)._gls_map(config.scan, None, None)
 
-    assert received.items() >= options.model_dump(exclude={"method"}).items()
+    expected = options.model_dump(exclude={"method"}) | {"workers": 2}
+    assert received.items() >= expected.items()
 
 
 # what `destriper` and `mapmaking.method` change
 _MASK = RadiusMask(radius=0.4)
 _DESTRIPER = DestriperConfig(mask=_MASK, tol=1e-4)
-_BINNED = MapMakingConfig(method="binned", workers=1)
+_BINNED = MapMakingConfig(method="binned")
 
 
 def _config_of_two_passes(tmp_path, **kwargs):
@@ -453,7 +453,7 @@ def test_run_destriper_gls(tmp_path):
         destriper=_DESTRIPER,
         patch=PatchConfig(where="both"),
         noise=NoiseConfig(nperseg=64, leave_one_out=False),
-        mapmaking=MapMakingConfig(tol=1e-3, workers=1),
+        mapmaking=MapMakingConfig(tol=1e-3),
     )
 
     result = MapPipeline(config).run()
@@ -468,6 +468,34 @@ def test_run_destriper_gls(tmp_path):
     assert (header["SOLVER"], header["DESTRIPE"]) == ("cg", True)
     assert header["DSITER"] == baselines.n_iter
     assert header["GLSTOL"] == 1e-3
+
+
+@pytest.mark.parametrize("method", ["binned", "gls"])
+def test_run_passes_the_workers_to_every_step(tmp_path, monkeypatch, method):
+    # Check that config.workers reaches every function of the run that has `workers`.
+    received = {}
+
+    def spy(name):
+        function = getattr(pipeline, name)
+
+        def spied(*args, **kwargs):
+            received[name] = kwargs["workers"]
+            return function(*args, **kwargs)
+
+        return spied
+
+    names = ["read_skydip", "estimate_inverse_noise", "destripe"]
+    names.append({"binned": "destriped_map", "gls": "gls_map"}[method])
+    for name in names:
+        monkeypatch.setattr(pipeline, name, spy(name))
+    options = {"mapmaking": MapMakingConfig(method=method), "workers": 2}
+    if method == "gls":
+        options |= {"patch": PatchConfig(where="both"), "noise": NoiseConfig()}
+    config = _config_of_two_passes(tmp_path, destriper=_DESTRIPER, **options)
+
+    MapPipeline(config).run()
+
+    assert received == dict.fromkeys(names, 2)
 
 
 def test_equalize_gains_only_if_asked(tmp_path):
@@ -505,11 +533,12 @@ def test_destripe_passes_the_options(tmp_path, monkeypatch):
 
 
 def test_destriped_map_passes_the_options(tmp_path, monkeypatch):
-    options = {"min_hits_frac": 0.2, "error_sims": 3, "seed": 7, "workers": 2}
+    options = {"min_hits_frac": 0.2, "error_sims": 3, "seed": 7}
     config = _config_of_two_passes(
         tmp_path,
         destriper=_DESTRIPER,
         mapmaking=MapMakingConfig(method="binned", **options),
+        workers=2,
     )
     received = {}
     monkeypatch.setattr(
@@ -519,7 +548,7 @@ def test_destriped_map_passes_the_options(tmp_path, monkeypatch):
 
     MapPipeline(config)._destriped_map(config.scan, None, None)
 
-    assert received == options
+    assert received == options | {"workers": 2}
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):
@@ -529,8 +558,8 @@ def test_patch_without_patch_returns_the_scan(tmp_path):
 
 
 def test_patch_passes_where(tmp_path, monkeypatch):
-    # Check that every field of config.patch, `where` included, and the workers of
-    # config.mapmaking reach Scan.patch.
+    # Check that every field of config.patch, `where` included, and config.workers reach
+    # Scan.patch.
     config = _config(tmp_path, patch=PatchConfig(where="both", seed=3))
     received = {}
 
