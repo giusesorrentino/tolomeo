@@ -1050,7 +1050,7 @@ class MapConfig(BaseModel):
             If the file is empty, or if a section or a key is missing, unknown or not
             valid.
         """
-        with open(path) as yaml_file:
+        with open(path, encoding="utf-8") as yaml_file:
             yaml_text = yaml_file.read()
 
         raw = yaml.safe_load(yaml_text)

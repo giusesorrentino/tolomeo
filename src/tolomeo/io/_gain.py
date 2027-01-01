@@ -65,7 +65,7 @@ def write_gain(
     if provenance is not None:
         data["provenance"] = provenance
 
-    with open(path, "w") as yaml_file:
+    with open(path, "w", encoding="utf-8") as yaml_file:
         yaml.safe_dump(data, yaml_file, sort_keys=False)
 
 
@@ -96,7 +96,7 @@ def read_gain(path: str | Path) -> AntennaGain:
     """
     path = Path(path).expanduser().resolve()
 
-    with open(path) as yaml_file:
+    with open(path, encoding="utf-8") as yaml_file:
         data = yaml.safe_load(yaml_file)
 
         # first the type: `in` on None (an empty file) would raise a TypeError

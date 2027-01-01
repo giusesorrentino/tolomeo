@@ -295,6 +295,16 @@ def test_gain_from_yaml_invalid_raises(tmp_path, text, match):
         GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
 
 
+def test_gain_from_yaml_is_read_as_utf8(tmp_path):
+    # On Windows the default encoding of a text file can be another one.
+    path = tmp_path / "gain.yaml"
+    path.write_text(
+        "map: m.fits\nsource:\n  flux: 2.1\n  name: Città\n", encoding="utf-8"
+    )
+
+    assert GainConfig.from_yaml(path).source.name == "Città"
+
+
 def test_gain_from_yaml_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         GainConfig.from_yaml(tmp_path / "missing.yaml")

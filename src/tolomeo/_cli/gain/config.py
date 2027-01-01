@@ -338,7 +338,7 @@ class GainConfig(BaseModel):
         """
         YAML_FOLDER = Path(path).expanduser().resolve().parent
 
-        with open(path) as yaml_file:
+        with open(path, encoding="utf-8") as yaml_file:
             raw = yaml.safe_load(yaml_file)
         if not isinstance(raw, dict):
             raise ValueError(  # noqa: TRY004

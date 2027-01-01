@@ -60,7 +60,7 @@ def read_beammap(path: str | Path) -> BeamMap:
     ValueError
         If the file has fewer than six columns, or an id appears twice.
     """
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         header = [line[1:].strip() for line in f if line.startswith("#")]
 
     data = np.atleast_2d(np.loadtxt(path, comments="#"))
