@@ -105,7 +105,7 @@ def _patch_scan(
 
     # every filled sample is patched, so that the spectra use it
     patched = (
-        np.zeros(tod.n_samples, dtype=bool) if tod.patched is None else tod.patched
+        np.zeros(tod.n_samples, dtype=bool) if tod._patched is None else tod._patched
     )
     patched = np.insert(patched, insert_index, True) | ~known
 
@@ -239,9 +239,9 @@ def _patch_scan(
             "flags": flags,
             "segments": segments,
             "chunks": chunks,
-            "patched": patched,
         }
     )
+    new_tod._patched = patched
     return scan.model_copy(
         update={"tod": new_tod, "pointing": coords.model_copy(update=pointing)}
     )

@@ -87,8 +87,8 @@ def read_scan(
         Frequency of the observation, in GHz, or the passband of the instrument: the
         ``frequency`` of the TOD, which the map takes and writes as ``FREQ``, and which
         the brightness and the CMB temperature need (see
-        :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`). Defaults to
-        ``None``: not known, the one of the gain when the data are converted with one.
+        :meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`). Defaults to
+        ``None``: not known, the one of the gain when the map is converted with one.
     workers : int or None, optional
         Processes that read the files, with the convention of
         :func:`~tolomeo.mapmaking.gls_map`. Defaults to ``-1``: all the cores.

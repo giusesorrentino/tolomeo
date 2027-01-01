@@ -17,8 +17,14 @@ from ..calibration._gain import AntennaGain, Beam, Calibrator
 from ..coordinates._ephemeris import _SRT_LOCATION
 from ..instrument._bandpass import _as_frequency
 from ..map import MapGeometry
-from ..mapmaking import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
-from ..scan import DestriperInfo
+from ..mapmaking import (
+    DestriperInfo,
+    FillSeeds,
+    MapResult,
+    NoiseSims,
+    Observation,
+    SolverInfo,
+)
 from ._output import output_path
 
 __all__ = ["check_fits_suffix", "convert_map", "header_table", "read_map", "write_map"]

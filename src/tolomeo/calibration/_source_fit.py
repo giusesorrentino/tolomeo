@@ -38,7 +38,7 @@ from ..instrument import Bandpass
 from ._gain import AntennaGain, Beam, Calibrator
 from ._planetary import _add_planet, _brightness_error, planet_flux
 
-# scan and mapmaking import calibration (the gain): here they are only annotations
+# mapmaking imports calibration (the gain): here it and Scan are only annotations
 if TYPE_CHECKING:
     from astropy.units import Quantity
 

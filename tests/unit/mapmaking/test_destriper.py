@@ -16,6 +16,7 @@ from tests.common import (
 )
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import (
+    DestriperInfo,
     NoiseSims,
     SolverInfo,
     binned_map,
@@ -46,7 +47,7 @@ from tolomeo.mapmaking._destriper._operators import (
 )
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
-from tolomeo.scan import DestriperInfo, TimeOrderedData
+from tolomeo.scan import TimeOrderedData
 
 
 def _tod(segments, n_det=2):
@@ -820,7 +821,6 @@ def test_maps_keep_the_destriper(common_mode):
         converged=False,
         baseline_length=0.5,
     )
-    assert clean.tod.destriper == expected
     assert binned_map(clean, GEOMETRY).destriper == expected
     assert gls_map(clean, GEOMETRY, inv_noise, tol=0.1).destriper == expected
     assert destriped_map(scan, GEOMETRY, baselines).destriper == expected

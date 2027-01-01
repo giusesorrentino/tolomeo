@@ -89,7 +89,7 @@ def test_process_tod_filters_narrow_the_passband():
 
     clean = process_tod(scan, FilteringConfig(steps=steps))
 
-    assert clean.tod.passband == (1.0, 30.0)
+    assert clean.tod._passband == (1.0, 30.0)
 
 
 def test_process_tod_filter_without_window_warns():

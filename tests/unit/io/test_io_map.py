@@ -15,13 +15,13 @@ from tolomeo.io import convert_map, header_table, read_map, write_map
 from tolomeo.io._map import check_fits_suffix
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import (
+    DestriperInfo,
     FillSeeds,
     MapResult,
     NoiseSims,
     Observation,
     SolverInfo,
 )
-from tolomeo.scan import DestriperInfo
 
 rng = np.random.default_rng(3)
 

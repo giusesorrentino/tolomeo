@@ -4,7 +4,6 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
-import astropy.units as u
 import numpy as np
 from astropy.coordinates import EarthLocation
 from numpy.typing import NDArray
@@ -13,8 +12,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from .._lib.parallel import _resolve_workers
 from .._lib.seeds import _resolve_seed
 from .._lib.units import _ARCMIN_PER_RAD, _SECONDS_PER_DAY, Arcsec
-from .._typing import EphemeridesType, SolarSystemBody, TemperatureType
-from ..calibration._gain import AntennaGain
+from .._typing import EphemeridesType, SolarSystemBody
 from ..coordinates import Pointing
 from ..coordinates._ephemeris import body_ephemeris
 from ..coordinates._transforms import radec2xy, xy2radec
@@ -167,58 +165,6 @@ class Scan(BaseModel):
         speed = np.concatenate(speed)
         return np.median(speed) * _ARCMIN_PER_RAD
 
-    def to(
-        self,
-        unit: str | u.UnitBase,
-        *,
-        gain: float | str | u.Quantity | AntennaGain | None = None,
-        temperature_type: TemperatureType | None = None,
-    ) -> Scan:
-        r"""
-        The same scan with its TOD in another unit.
-
-        :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>` on ``tod``, with
-        the same arguments; the coordinates and the offsets are shared with this scan,
-        not copied. Convert the scan before
-        :func:`~tolomeo.mapmaking.estimate_inverse_noise`: the map of
-        :func:`~tolomeo.mapmaking.gls_map` does not depend on the unit of the noise
-        model, but ``lag_zero``, and so the weights of the map, are an inverse
-        variance in the unit of the scan the model was estimated on.
-
-        Parameters
-        ----------
-        unit : str or :class:`~astropy.units.UnitBase`
-            The new unit, for example ``"mK"`` or ``"mJy/beam"``. A string is read as a
-            FITS unit string.
-        gain : float, str, Quantity or AntennaGain, optional
-            Antenna gain, :math:`T_A / S`, required when converting between a
-            temperature and a flux density per beam, as in
-            :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`; the copy
-            stores it in ``tod.gain``. Defaults to ``None``: the gain already in
-            ``tod.gain``, if any.
-        temperature_type : {"antenna", "brightness", "cmb"} or None, optional
-            Temperature scale of the new unit, as in
-            :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`. Defaults to
-            ``None``: the scale of ``tod``.
-
-        Returns
-        -------
-        :class:`~tolomeo.scan.Scan`
-            A copy with the converted TOD.
-
-        Raises
-        ------
-        ValueError
-            As :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`.
-
-        Warns
-        -----
-        RuntimeWarning
-            As :meth:`TimeOrderedData.to <tolomeo.scan.TimeOrderedData.to>`.
-        """
-        tod = self.tod.to(unit, gain=gain, temperature_type=temperature_type)
-        return self.model_copy(update={"tod": tod})
-
     # TODO(patch):
     # - the spectrum below the resolution of the stretches of known samples is the flat
     #   extension. Iterating (fill, Welch with long blocks on the filled TOD, fill
@@ -281,7 +227,7 @@ class Scan(BaseModel):
         chunk has the spectrum of that chunk only.
 
         Every filled sample is flagged (``tod.flags`` False), so that the map leaves
-        it out, and patched (``tod.patched`` True), so that the noise spectra use it
+        it out, but the noise spectra use it
         (see :attr:`TimeOrderedData.spectrum_flags
         <tolomeo.scan.TimeOrderedData.spectrum_flags>`). The inserted samples have no
         pointing (NaN); the position of the source is copied from the sample before
@@ -305,8 +251,9 @@ class Scan(BaseModel):
         seed : int or None, optional
             Seed of the noise of the fill; every detector gets its own generator
             from it. With the same seed the patch is the same, with any ``workers``.
-            Defaults to ``0``; None draws a new one at every call. The one used is added
-            to ``tod.patch_seeds``.
+            Defaults to ``0``; None draws a new one at every call. The maps of the scan
+            keep the one used, in
+            :attr:`MapResult.fill_seeds <tolomeo.mapmaking.MapResult.fill_seeds>`.
         background : :class:`~numpy.ndarray` of bool, optional
             With ``mode="constrained"``, True for the samples that the spectrum of the
             fill can use: False on the source (a mask of :mod:`~tolomeo.masks`),
@@ -383,9 +330,8 @@ class Scan(BaseModel):
         )
         if patched.tod is self.tod:  # no hole to fill: the seed was not used
             return patched
-        seeds = (*self.tod.patch_seeds, seed)
-        tod = patched.tod.model_copy(update={"patch_seeds": seeds})
-        return patched.model_copy(update={"tod": tod})
+        patched.tod._patch_seeds = (*self.tod._patch_seeds, seed)
+        return patched
 
     def make_comoving(
         self,

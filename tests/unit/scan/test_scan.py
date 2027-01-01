@@ -15,10 +15,8 @@ from tests.common import (
     SCAN_HALF_WIDTH,
     SUBSCAN_LEN,
     make_scan,
-    round_beam,
 )
 from tolomeo._lib.units import _ARCSEC_PER_RAD
-from tolomeo.calibration import AntennaGain
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.scan import ScanSpec
@@ -137,38 +135,8 @@ def test_scan_speed_no_valid_subscan_raises():
 
 
 # -----------------------------------------------------------------------------
-# Scan.to
+# Scan.make_comoving
 # -----------------------------------------------------------------------------
-
-
-def test_scan_to_converts_the_tod():
-    # Check that the result is a scan with the TOD of TimeOrderedData.to, and the
-    # pointing of this one.
-    scan = make_scan()
-    scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": "K"})})
-
-    converted = scan.to("mJy/beam", gain="0.5 K/Jy")
-
-    expected = scan.tod.to("mJy/beam", gain="0.5 K/Jy")
-    np.testing.assert_array_equal(converted.tod.signal, expected.signal)
-    assert converted.tod.unit == expected.unit == "mJy beam-1"
-    assert converted.pointing is scan.pointing
-    assert converted.channel_ids == scan.channel_ids
-    assert scan.tod.unit == "K"
-
-
-def test_scan_to_passes_the_temperature_scale():
-    # The scale goes to TimeOrderedData.to as it is.
-    scan = make_scan()
-    tod = scan.tod.model_copy(update={"unit": "K", "frequency": 90.0})
-    scan = scan.model_copy(update={"tod": tod})
-    gain = AntennaGain(value=0.0603, beam=round_beam(379.0))
-
-    converted = scan.to("K", gain=gain, temperature_type="brightness")
-
-    expected = scan.tod.to("K", gain=gain, temperature_type="brightness")
-    np.testing.assert_array_equal(converted.tod.signal, expected.signal)
-    assert converted.tod.temperature_type == "brightness"
 
 
 def test_scan_make_comoving_follows_the_moon():

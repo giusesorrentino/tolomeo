@@ -212,7 +212,7 @@ def _run_steps(scan, steps, background, overwrite_scan):
         background = np.asarray(background, dtype=bool)
 
     signal = tod.signal if overwrite_scan else tod.signal.copy()
-    passband = tod.passband
+    passband = tod._passband
     sample_rate = tod.sample_rate
 
     windowed = False
@@ -277,10 +277,9 @@ def _run_steps(scan, steps, background, overwrite_scan):
         if np.isnan(signal).any():
             raise ValueError(f"{step.type} introduced NaNs.")
 
-    cleaned = scan.model_copy(
-        update={"tod": tod.model_copy(update={"signal": signal, "passband": passband})}
-    )
-    return _drop_invalid_pointing(cleaned)
+    cleaned = tod.model_copy(update={"signal": signal})
+    cleaned._passband = passband
+    return _drop_invalid_pointing(scan.model_copy(update={"tod": cleaned}))
 
 
 # defaults of `clean_subscans`; the steps are frozen, so sharing them between calls is safe

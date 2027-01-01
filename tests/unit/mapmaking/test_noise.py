@@ -124,8 +124,6 @@ def test_estimate_inverse_noise_outputs():
     np.testing.assert_allclose(
         inv_noise.lag_zero, inv_noise.inv_noiseps.sum(axis=0) / 128
     )
-    assert inv_noise.passband is None
-    assert inv_noise.filters == ()
 
 
 def test_estimate_inverse_noise_filters_and_marginalization():
@@ -144,8 +142,6 @@ def test_estimate_inverse_noise_filters_and_marginalization():
     )
     expected = plain.inv_noiseps * total_gain[:, None]
 
-    assert inv_noise.passband == (5.0, 60.0)
-    assert inv_noise.filters == tuple(filters)
     np.testing.assert_allclose(inv_noise.inv_noiseps[inside], expected[inside])
     stopped = inv_noise.inv_noiseps[~inside & (freqs > 0)]
     np.testing.assert_allclose(
@@ -155,14 +151,19 @@ def test_estimate_inverse_noise_filters_and_marginalization():
 
 
 def test_estimate_inverse_noise_uses_the_passband_of_the_tod():
+    # The spectra are marginalized outside the band of the TOD narrowed by the filter.
     scan = _long_scan()
-    scan = scan.model_copy(
-        update={"tod": scan.tod.model_copy(update={"passband": (2.0, 50.0)})}
-    )
+    scan.tod._passband = (2.0, 50.0)
 
     inv_noise = estimate_inverse_noise(scan, nperseg=128, filters=[Lowpass(fc=40.0)])
 
-    assert inv_noise.passband == (2.0, 40.0)
+    freqs, spectra = inv_noise.freqs, inv_noise.inv_noiseps
+    inside = (freqs >= 2.0) & (freqs <= 40.0)
+    stopped = spectra[~inside & (freqs > 0)]
+    np.testing.assert_allclose(
+        stopped,
+        np.broadcast_to(_STOP_FACTOR * spectra[inside].max(axis=0), stopped.shape),
+    )
 
 
 def test_estimate_inverse_noise_automatic_nperseg(monkeypatch):

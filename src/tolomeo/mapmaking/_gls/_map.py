@@ -325,13 +325,12 @@ def gls_map(
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
-        gain=scan.tod.gain,
         solver=SolverInfo(
             name=solver, n_iter=n_iter, residual=residual, converged=converged
         ),
         noise_sims=noise_sims,
-        fill_seeds=FillSeeds(patch=scan.tod.patch_seeds, source=inv_noise.seed),
-        destriper=scan.tod.destriper,
+        fill_seeds=FillSeeds(patch=scan.tod._patch_seeds, source=inv_noise.seed),
+        destriper=scan.tod._destriper,
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),

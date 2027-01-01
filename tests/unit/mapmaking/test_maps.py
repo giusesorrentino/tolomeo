@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from tests.common import DEC0, PIXEL_SIZE, RA0, SOURCE_NAME, make_scan, with_signal
-from tolomeo.calibration import AntennaGain
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import (
     FillSeeds,
@@ -349,19 +348,6 @@ def test_gls_map_frequency():
     assert gls_map(scan, GEOMETRY, _white_inverse_noise(scan)).frequency == 90.0
 
 
-def test_gls_map_gain():
-    # The map takes the gain the TOD was converted with, and Scan.to stores it there.
-    scan = make_scan()
-    scan = scan.model_copy(update={"tod": scan.tod.model_copy(update={"unit": "K"})})
-    scan = scan.to("mJy/beam", gain=0.5)
-
-    result = gls_map(scan, GEOMETRY, _white_inverse_noise(scan))
-
-    assert scan.tod.gain == AntennaGain(value=0.5)
-    assert result.gain == scan.tod.gain
-    assert result.unit == "mJy beam-1"
-
-
 def test_gls_map_flagged_samples_do_not_touch_the_map():
     # Flagged samples go to the virtual pixel: a huge value there changes nothing.
     scan = make_scan()
@@ -498,7 +484,7 @@ def test_maps_keep_the_seeds_of_the_fills():
     scan = make_scan()
     scan.tod.flags[300:320] = False
     patched = scan.patch(where="flag", seed=None)
-    (seed,) = patched.tod.patch_seeds
+    (seed,) = patched.tod._patch_seeds
     inv_noise = estimate_inverse_noise(patched, nperseg=NPERSEG, seed=8)
 
     # the fill changes at every run, and with some of them the solver is slow: the map
@@ -509,7 +495,7 @@ def test_maps_keep_the_seeds_of_the_fills():
     assert gls.fill_seeds == FillSeeds(patch=(seed,), source=8)
     assert binned.fill_seeds == FillSeeds(patch=(seed,))
     assert binned_map(scan, GEOMETRY).fill_seeds == FillSeeds()
-    assert make_scan().patch(where="flag").tod.patch_seeds == ()  # nothing to fill
+    assert make_scan().patch(where="flag").tod._patch_seeds == ()  # nothing to fill
     again = scan.patch(where="flag", seed=seed)
     np.testing.assert_array_equal(again.tod.signal, patched.tod.signal)
 

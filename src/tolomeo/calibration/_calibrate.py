@@ -10,7 +10,7 @@ from numpy.typing import ArrayLike, NDArray
 from .._lib.units import _is_temperature
 from ._skydip import Responsivity
 
-# tod imports calibration (the gain): here Scan is only an annotation
+# here Scan and the geometry are only annotations
 if TYPE_CHECKING:
     from ..map import MapGeometry
     from ..masks import RadiusMask

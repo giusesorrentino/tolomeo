@@ -12,9 +12,15 @@ from .._typing import ErrorFrom, Solver, TemperatureType
 from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 from ..map import MapGeometry
-from ..scan import DestriperInfo
 
-__all__ = ["FillSeeds", "MapResult", "NoiseSims", "Observation", "SolverInfo"]
+__all__ = [
+    "DestriperInfo",
+    "FillSeeds",
+    "MapResult",
+    "NoiseSims",
+    "Observation",
+    "SolverInfo",
+]
 
 
 class SolverInfo(BaseModel):
@@ -27,7 +33,7 @@ class SolverInfo(BaseModel):
     name : :class:`~tolomeo._typing.Solver`
         Solver that made the map: ``"cg"`` (conjugate gradient) or ``"minres"``;
         ``"binned"`` for a map that needs no solver, as the binned and the destriped
-        one. The solver of the destriper is in :class:`~tolomeo.scan.DestriperInfo`.
+        one. The solver of the destriper is in :class:`DestriperInfo`.
     n_iter : int
         Iterations done by the solver; 0 for a binned map.
     residual : float
@@ -44,6 +50,35 @@ class SolverInfo(BaseModel):
     n_iter: int
     residual: float
     converged: bool = True
+
+
+class DestriperInfo(BaseModel):
+    """
+    The destriper whose offsets and common modes were removed from a TOD, and how it
+    ended: the ``DESTRIPE`` and ``DS...`` keywords of the ``"MAPMAKING"`` extension of the
+    FITS file of its maps.
+
+    Attributes
+    ----------
+    n_modes : int
+        Number of common modes; 0 without them.
+    n_iter : int
+        Iterations done by its solver.
+    residual : float
+        Final relative residual of its solver.
+    converged : bool
+        True if its solver reached the tolerance.
+    baseline_length : float, optional
+        Length of a baseline, in seconds. Defaults to ``None``: one baseline per subscan.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    n_modes: int
+    n_iter: int
+    residual: float
+    converged: bool
+    baseline_length: float | None = None
 
 
 class NoiseSims(BaseModel):
@@ -190,10 +225,9 @@ class MapResult(BaseModel):
         ``FREQ`` (the centre of a band) and a band also as the table ``BANDPASS``.
         Defaults to ``None``: not known.
     gain : :class:`~tolomeo.calibration.AntennaGain`, optional
-        Antenna gain of the last conversion between a temperature and ``Jy/beam``:
-        the one of the TOD the map was made from, or the one of :meth:`to`. Written by
-        :func:`~tolomeo.io.write_map` as ``GAIN``. Defaults to ``None``: no such
-        conversion.
+        Antenna gain of the last conversion between a temperature and ``Jy/beam``, by
+        :meth:`to`. Written by :func:`~tolomeo.io.write_map` as ``GAIN``. Defaults to
+        ``None``: no such conversion.
     solver : SolverInfo
         The solver that made the map, and how it ended.
     noise_sims : NoiseSims, optional
@@ -202,9 +236,9 @@ class MapResult(BaseModel):
     fill_seeds : FillSeeds
         The seeds of the noise that fills the holes of the TOD and the source in the
         spectra. Defaults to an empty one.
-    destriper : :class:`~tolomeo.scan.DestriperInfo`, optional
-        The destriper whose offsets were removed from the TOD before the map,
-        ``scan.tod.destriper``. Defaults to ``None``: none.
+    destriper : DestriperInfo, optional
+        The destriper whose offsets were removed from the TOD before the map. Defaults to
+        ``None``: none.
     observation : Observation
         What was observed, when and at which elevation. Defaults to an empty one: not
         known.

@@ -107,11 +107,6 @@ class InverseNoise(BaseModel):
     channel_ids : list of int
         Beammap id of every detector, in the order of the auto-spectra (the same as
         ``scan.channel_ids``).
-    passband : 2-tuple of float or None
-        Band of the marginalization in Hz: outside it the inverse spectra are almost
-        zero. None means no marginalization.
-    filters : tuple of :data:`~tolomeo.processing.FrequencyFilter`
-        Filters applied to the inverse spectra (not to the TOD).
     seed : int, optional
         Seed of the noise of ``source_fill``. Defaults to ``None``: not known (a noise
         model built by hand).
@@ -125,8 +120,6 @@ class InverseNoise(BaseModel):
     lag_zero: NDArray[np.float64]  # shape (n_det,)
     sample_rate: float  # [Hz]
     channel_ids: list[int]
-    passband: tuple[float, float] | None = None  # [Hz]
-    filters: tuple[FrequencyFilter, ...] = ()
     seed: int | None = None
 
     @property
@@ -233,8 +226,8 @@ def estimate_inverse_noise(
     mask : ``RadiusMask``, ``SigmaClipMask`` or ``EdgeMask``, optional
         Samples left out of the spectra (for example the source), the same objects as
         the ``mask`` of :class:`~tolomeo.processing.FilteringConfig`. The flagged
-        samples (``scan.tod.flags`` False) are left out too, except the patched ones
-        (``scan.tod.patched``): their synthetic signal has no source, and they are
+        samples (``scan.tod.flags`` False) are left out too, except those filled by
+        :meth:`Scan.patch <tolomeo.scan.Scan.patch>`: their synthetic signal has no source, and they are
         always used. Give either ``mask`` or ``background``, not both.
     geometry : :class:`~tolomeo.map.MapGeometry`, optional
         Needed by a ``RadiusMask`` and by ``leave_one_out``.
@@ -316,7 +309,7 @@ def estimate_inverse_noise(
 
     # band of the marginalization: the passband of the TOD, narrowed by every filter,
     # whose cutoffs must be below the Nyquist frequency
-    passband = scan.tod.passband
+    passband = scan.tod._passband
     for filt in filters:
         match filt:
             case Lowpass():
@@ -337,7 +330,7 @@ def estimate_inverse_noise(
     if mask is not None:
         args = (scan, geometry) if isinstance(mask, RadiusMask) else (scan,)
         background = mask.build(*args)
-        good, patched = flags, scan.tod.patched
+        good, patched = flags, scan.tod._patched
         if background.ndim == 2:
             good = good[:, None]
             patched = None if patched is None else patched[:, None]
@@ -392,8 +385,6 @@ def estimate_inverse_noise(
         lag_zero=lag_zero,
         sample_rate=sample_rate,
         channel_ids=scan.channel_ids,
-        passband=passband,
-        filters=tuple(filters),
         seed=seed,
     )
 
@@ -634,7 +625,7 @@ def _leave_one_out_residual(
     ``r_B = d_B - P_B m_A`` keep the noise and lose the source. A sample is usable if
     it is in ``background``, inside the map and in a pixel that the other half sees;
     the others get 0 in the residual and False in the mask, and the spectral estimate
-    interpolates them. A patched sample (``scan.tod.patched``) is synthetic noise with
+    interpolates them. A patched sample (``scan.tod._patched``) is synthetic noise with
     no sky: it stays out of the maps, and its residual is the sample itself.
 
     Parameters
@@ -687,7 +678,7 @@ def _leave_one_out_residual(
     ok = inside & background
 
     # the patched samples stay out of the maps: they have no sky to model
-    patched = scan.tod.patched
+    patched = scan.tod._patched
     if patched is not None:
         ok &= ~patched[:, None]
 

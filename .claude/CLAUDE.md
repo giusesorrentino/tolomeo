@@ -29,7 +29,7 @@ src/tolomeo/
                    cleaning), AntennaGain and Beam, planet_gain and antenna_gain (on a map), fit_planet and
                    fit_source (on the TOD)
   mapmaking/       public: gls_map, binned_map, destripe and destriped_map, estimate_inverse_noise, InverseNoise,
-                   MapResult and its parts SolverInfo, NoiseSims, FillSeeds, Observation
+                   MapResult and its parts SolverInfo, NoiseSims, FillSeeds, DestriperInfo, Observation
                    private: _pointing (pixel of every sample), _noise (inverse spectra), _operators (P, A, b,
                    preconditioner), _solver (CG and MINRES), _maps (the two maps), _error (noise simulations),
                    _two_level (their preconditioner), _destriper

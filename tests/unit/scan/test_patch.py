@@ -42,7 +42,7 @@ def test_patch_without_spectrum_warns_and_fills_with_the_spline():
     # every hole is filled, in detector 0 too, and with something close to the TOD
     holes = ~scan.tod.flags
     assert np.isfinite(patched.tod.signal).all()
-    assert patched.tod.patched[holes].all()
+    assert patched.tod._patched[holes].all()
     assert np.abs(patched.tod.signal[holes, 0]).max() < 10 * scan.tod.signal.std()
 
 

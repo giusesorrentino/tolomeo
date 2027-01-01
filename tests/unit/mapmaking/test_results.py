@@ -156,6 +156,24 @@ def test_map_result_to_brightness_temperature():
     assert converted.to("mJy/beam").temperature_type is None
 
 
+def test_map_result_to_keeps_or_drops_the_scale():
+    # A prefix keeps the scale, a flux density per beam has none, and coming back from it
+    # gives T_A*, with the values of the start.
+    gain = AntennaGain(value=0.0603, beam=round_beam(379.0))
+    antenna = _map_result(
+        image=np.ones(SHAPE), unit="K", temperature_type="antenna", frequency=90.0
+    )
+
+    brightness = antenna.to("K", gain=gain, temperature_type="brightness")
+    flux = brightness.to("mJy/beam")
+    back = flux.to("K")
+
+    assert brightness.to("mK").temperature_type == "brightness"
+    assert flux.temperature_type is None
+    assert back.temperature_type == "antenna"
+    np.testing.assert_allclose(back.image, 1.0, rtol=1e-12)
+
+
 def test_map_result_to_brightness_with_the_frequency_of_the_gain():
     # A map made before FREQ existed takes the frequency of the gain, and keeps it:
     # the map written after the conversion has FREQ.

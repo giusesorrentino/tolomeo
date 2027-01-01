@@ -1,52 +1,23 @@
 from __future__ import annotations
 
-import astropy.units as u
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from .._lib.units import (
-    _SECONDS_PER_DAY,
-    _conversion_factor,
-    _target_temperature_type,
-)
+from .._lib.units import _SECONDS_PER_DAY
 from .._typing import TemperatureType
-from ..calibration._gain import AntennaGain, _resolve_frequency, _resolve_gain
 from ..instrument import Bandpass
 
-__all__ = ["DestriperInfo", "TimeOrderedData"]
+# mapmaking imports scan: here the destriper is only an annotation
+if TYPE_CHECKING:
+    from ..mapmaking import DestriperInfo
+
+__all__ = ["TimeOrderedData"]
 
 # a jump in time longer than this many sampling steps is a gap
 _JUMP_FACTOR = 1.5
-
-
-class DestriperInfo(BaseModel):
-    """
-    The destriper whose offsets and common modes were removed from a TOD, and how it
-    ended: the ``DESTRIPE`` and ``DS...`` keywords of the ``"MAPMAKING"`` extension of the
-    FITS file of its maps.
-
-    Attributes
-    ----------
-    n_modes : int
-        Number of common modes; 0 without them.
-    n_iter : int
-        Iterations done by its solver.
-    residual : float
-        Final relative residual of its solver.
-    converged : bool
-        True if its solver reached the tolerance.
-    baseline_length : float, optional
-        Length of a baseline, in seconds. Defaults to ``None``: one baseline per subscan.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    n_modes: int
-    n_iter: int
-    residual: float
-    converged: bool
-    baseline_length: float | None = None
 
 
 class TimeOrderedData(BaseModel):
@@ -72,24 +43,6 @@ class TimeOrderedData(BaseModel):
         the ``tods`` of :func:`~tolomeo.io.read_scan`: nothing is filled across
         its boundaries. Shape ``(n_chunks + 1,)``. Defaults to ``[0, n_samples]``:
         the whole TOD is one chunk.
-    patched : :class:`~numpy.ndarray` of bool, optional
-        True for a sample whose signal is synthetic, written by
-        :meth:`Scan.patch <tolomeo.scan.Scan.patch>`, the same for all the detectors.
-        A patched sample is flagged, so that the map leaves it out, but the noise
-        spectra use it (see :attr:`spectrum_flags`). Shape ``(n_samples,)``.
-        Defaults to ``None``: no sample is patched.
-    patch_seeds : tuple of int
-        Seed of the noise of every :meth:`Scan.patch <tolomeo.scan.Scan.patch>` done, in
-        order: with it the same samples can be written again. Defaults to an empty one.
-    destriper : :class:`~tolomeo.scan.DestriperInfo`, optional
-        The destriper whose offsets :func:`~tolomeo.mapmaking.remove_baselines` removed
-        from ``signal``: every map of the TOD keeps it. Defaults to ``None``: none
-        removed.
-    passband : 2-tuple of float, optional
-        Band, in Hz, left by the frequency filters already applied to ``signal`` by
-        :func:`~tolomeo.processing.process_tod`: the intersection of their bands.
-        :func:`~tolomeo.mapmaking.estimate_inverse_noise` uses it for the
-        marginalization. Defaults to ``None``: no filter applied yet.
     unit : str, optional
         Unit of ``signal``, as a FITS unit string: ``"rad"`` for the raw TOD of
         MISTRAL, the phase shift of the KIDs, and ``"K"`` after
@@ -103,13 +56,10 @@ class TimeOrderedData(BaseModel):
         when ``unit`` is not a temperature. Defaults to ``None``.
     frequency : float or :class:`~tolomeo.instrument.Bandpass`, optional
         Frequency of the observation, in GHz, or the band of the instrument: not the
-        sampling rate (:attr:`sample_rate`). The brightness temperature needs it (see
-        :meth:`to`, which takes the one of the gain when it is not known). Defaults to
-        ``None``: not known.
-    gain : :class:`~tolomeo.calibration.AntennaGain`, optional
-        Antenna gain of the last conversion between a temperature and ``Jy/beam`` by
-        :meth:`to`, with its errors and its calibrator. Defaults to ``None``: no such
-        conversion.
+        sampling rate (:attr:`sample_rate`). The maps of the TOD take it, for their
+        conversion to a brightness temperature
+        (:meth:`MapResult.to <tolomeo.mapmaking.MapResult.to>`). Defaults to ``None``: not
+        known.
     """
 
     # numpy arrays are not pydantic types: they are only checked with isinstance
@@ -120,14 +70,22 @@ class TimeOrderedData(BaseModel):
     flags: NDArray[np.bool_]  # shape (n_samples,)
     segments: NDArray[np.int64]
     chunks: NDArray[np.int64] | None = None  # None: one chunk, see _one_chunk
-    patched: NDArray[np.bool_] | None = None  # shape (n_samples,)
-    patch_seeds: tuple[int, ...] = ()
-    destriper: DestriperInfo | None = None
-    passband: tuple[float, float] | None = None
     unit: str | None = "rad"
     temperature_type: TemperatureType | None = None
     frequency: float | Bandpass | None = None  # in GHz
-    gain: AntennaGain | None = None
+
+    # what was done to the signal, for the functions of the package. Pydantic does not take
+    # them in the constructor nor in the update of model_copy, which keeps them: they are
+    # set on the copy
+    # True for a sample written by Scan.patch: it is flagged, but the noise spectra use it
+    # (see spectrum_flags). Shape (n_samples,), None if there is none
+    _patched: NDArray[np.bool_] | None = None
+    # seed of the noise of every Scan.patch done, in order, for the maps of the TOD
+    _patch_seeds: tuple[int, ...] = ()
+    # the destriper whose offsets remove_baselines removed, for the maps of the TOD
+    _destriper: DestriperInfo | None = None
+    # band, in Hz, left by the filters of process_tod, for estimate_inverse_noise
+    _passband: tuple[float, float] | None = None
 
     @model_validator(mode="after")
     def _one_chunk(self) -> TimeOrderedData:
@@ -170,16 +128,18 @@ class TimeOrderedData(BaseModel):
         # for every original row i, the number of kept rows before it: a boundary at
         # row i (of a subscan or of a chunk) moves to new_index[i]
         new_index = np.concatenate(([0], np.cumsum(mask)))
-        return self.model_copy(
+        selected = self.model_copy(
             update={
                 "signal": self.signal[mask, :],
                 "time": self.time[mask],
                 "flags": self.flags[mask],
                 "segments": new_index[self.segments],
                 "chunks": new_index[self.chunks],
-                "patched": None if self.patched is None else self.patched[mask],
             }
         )
+        if self._patched is not None:
+            selected._patched = self._patched[mask]
+        return selected
 
     @property
     def sample_rate(self) -> float:
@@ -201,15 +161,16 @@ class TimeOrderedData(BaseModel):
     @property
     def spectrum_flags(self) -> NDArray[np.bool_]:
         """
-        True for the samples that the noise spectra can use: the good and the patched.
+        True for the samples that the noise spectra can use: the good ones and those
+        filled by :meth:`Scan.patch <tolomeo.scan.Scan.patch>`.
 
-        ``flags`` says which samples enter a map. A patched sample is flagged there,
+        ``flags`` says which samples enter a map. A filled sample is flagged there,
         but its signal is synthetic noise with no sky, so the spectra use it.
         Shape ``(n_samples,)``.
         """
-        if self.patched is None:
+        if self._patched is None:
             return self.flags
-        return self.flags | self.patched
+        return self.flags | self._patched
 
     @property
     def n_samples(self) -> int:
@@ -220,100 +181,3 @@ class TimeOrderedData(BaseModel):
     def n_det(self) -> int:
         """Number of detectors: the columns of ``signal``."""
         return self.signal.shape[1]
-
-    def to(
-        self,
-        unit: str | u.UnitBase,
-        *,
-        gain: float | str | u.Quantity | AntennaGain | None = None,
-        temperature_type: TemperatureType | None = None,
-    ) -> TimeOrderedData:
-        r"""
-        The same TOD in another unit.
-
-        ``signal`` is multiplied by the conversion factor, ``gain`` keeps the gain of
-        the conversion and ``temperature_type`` the new temperature scale; the other
-        fields do not change. Between a temperature and a flux density per beam
-        (``"Jy/beam"``), or between two temperature scales, the conversion goes
-        through ``Jy/beam``: :math:`S = T_A^* / G` for the antenna temperature, with
-        :math:`G` the antenna ``gain`` in ``K/Jy``, and
-        :math:`S = 2 k \nu^2 \Omega_B T_b / c^2` for the brightness temperature,
-        with :math:`\Omega_B` the solid angle of the beam of the gain
-        (``gain.beam.area``) and :math:`\nu` the
-        ``frequency`` of the TOD or, when it is not known, of the gain, which the
-        copy keeps (see :func:`~tolomeo._lib.units._conversion_factor`).
-        A surface brightness (``Jy/sr``) is :math:`S / \Omega_B`; a TOD has no
-        pixels, so no ``Jy/pixel``. Within one scale only the prefix changes, without
-        the gain. A TOD in
-        ``rad``, the phase of the KIDs, becomes a temperature with
-        :func:`~tolomeo.calibration.antenna_temperature`, not with this method.
-
-        Parameters
-        ----------
-        unit : str or :class:`~astropy.units.UnitBase`
-            The new unit, for example ``"mK"``, ``"uK"`` or ``"mJy/beam"``. A string
-            is read as a FITS unit string.
-        gain : float, str, Quantity or AntennaGain, optional
-            Antenna gain, :math:`T_A / S`, required when converting between a
-            temperature and a flux density per beam. A number is in ``K/Jy``, a
-            string or a :class:`~astropy.units.Quantity` is converted to ``K/Jy``. An
-            :class:`~tolomeo.calibration.AntennaGain` (of
-            :func:`~tolomeo.calibration.antenna_gain`, of a gain file or the ``gain``
-            of other data) is used as it is, with its errors, its beam and its
-            calibrator. The copy stores it in ``gain``. Defaults to ``None``: the gain
-            already in ``gain``, if any.
-        temperature_type : {"antenna", "brightness", "cmb"} or None, optional
-            Temperature scale of the new unit, only when it is a temperature, in any
-            case (``"CMB"`` is ``"cmb"``). None keeps the scale of the TOD, or gives
-            ``"antenna"`` from a flux density.
-            Defaults to ``None``.
-
-        Returns
-        -------
-        :class:`~tolomeo.scan.TimeOrderedData`
-            A copy with the new ``signal``, ``unit``, ``gain`` and
-            ``temperature_type``; the unit is in the FITS syntax (``"Jy beam-1"`` for
-            ``"Jy/beam"``).
-
-        Raises
-        ------
-        ValueError
-            If the unit of this TOD is not known (None), if ``unit`` is not a FITS
-            unit, if the two units cannot be converted into each other (as ``rad``
-            and ``K``), if ``temperature_type`` is given for a unit that is not a
-            temperature, if the conversion goes through ``Jy/beam`` without a
-            positive ``gain`` (and, for the brightness temperature, without its
-            ``beam`` or a ``frequency``).
-
-        Warns
-        -----
-        RuntimeWarning
-            If this TOD already has a ``gain`` and ``gain`` has another value: it
-            goes back to :math:`T_A^*` with the first and on with the second (see
-            :func:`~tolomeo.calibration._gain._resolve_gain`). If the TOD and the
-            gain have different frequencies: the TOD keeps its own.
-        """
-        before, after = _resolve_gain(self.gain, gain)
-        frequency = _resolve_frequency(self.frequency, after)
-        target_type = _target_temperature_type(
-            unit, temperature_type, self.temperature_type
-        )
-        factor, unit = _conversion_factor(
-            self.unit,
-            unit,
-            gain=before,
-            target_gain=after,
-            temperature_type=self.temperature_type,
-            target_type=target_type,
-            frequency=frequency,
-        )
-
-        return self.model_copy(
-            update={
-                "signal": factor * self.signal,
-                "unit": unit,
-                "gain": after,
-                "frequency": frequency,
-                "temperature_type": target_type,
-            }
-        )

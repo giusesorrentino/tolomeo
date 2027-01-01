@@ -7,7 +7,8 @@ from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
 from ...masks import RadiusMask
-from ...scan import DestriperInfo, Scan, TimeOrderedData
+from ...scan import Scan, TimeOrderedData
+from .._results import DestriperInfo
 
 __all__ = ["Baselines", "remove_baselines"]
 
@@ -259,8 +260,9 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
     -------
     :class:`~tolomeo.scan.Scan`
         A copy of ``scan`` with the new ``tod.signal``, in the same unit and of shape
-        ``(n_samples, n_det)``, and ``tod.destriper`` that says how ``baselines`` were
-        found. Everything else (flags, pointing, offsets) is the same.
+        ``(n_samples, n_det)``. Everything else (flags, pointing, offsets) is the same.
+        Its maps say how ``baselines`` were found, in
+        :attr:`MapResult.destriper <tolomeo.mapmaking.MapResult.destriper>`.
 
     Raises
     ------
@@ -284,14 +286,14 @@ def remove_baselines(scan: Scan, baselines: Baselines) -> Scan:
         cleaned -= baselines.common_mode @ baselines.coefficients.T
 
     modes = baselines.common_mode
-    destriper = DestriperInfo(
+    tod = scan.tod.model_copy(update={"signal": cleaned})
+    tod._destriper = DestriperInfo(
         n_modes=0 if modes is None else modes.shape[1],
         n_iter=baselines.n_iter,
         residual=baselines.residual,
         converged=baselines.converged,
         baseline_length=baselines.baseline_length,
     )
-    tod = scan.tod.model_copy(update={"signal": cleaned, "destriper": destriper})
     new_scan = scan.model_copy(update={"tod": tod})
 
     return new_scan

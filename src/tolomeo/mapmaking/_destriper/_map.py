@@ -200,8 +200,7 @@ def destriped_map(
     -------
     :class:`~tolomeo.mapmaking.MapResult`
         The map, with the hits, the weight map, how the solver of ``baselines`` ended
-        (``destriper``) and the metadata of the scan (unit, frequency, gain, source,
-        MJD), as from :func:`~tolomeo.mapmaking.gls_map`. With ``error_sims``, also
+        (``destriper``) and the metadata of the scan (unit, frequency, source, MJD), as from :func:`~tolomeo.mapmaking.gls_map`. With ``error_sims``, also
         ``error``, NaN in the pixels seen by fewer than two subscans.
 
     Raises
@@ -281,12 +280,11 @@ def destriped_map(
         unit=scan.tod.unit,
         temperature_type=scan.tod.temperature_type,
         frequency=scan.tod.frequency,
-        gain=scan.tod.gain,
         # the solver is the one of the destriper, in `destriper`: the map needs none
         solver=SolverInfo(name="binned", n_iter=0, residual=0.0),
         noise_sims=noise_sims,
-        fill_seeds=FillSeeds(patch=scan.tod.patch_seeds),
-        destriper=destriped.tod.destriper,
+        fill_seeds=FillSeeds(patch=scan.tod._patch_seeds),
+        destriper=destriped.tod._destriper,
         observation=Observation(
             source_name=scan.pointing.source_name,
             mjd=float(np.nanmin(scan.tod.time)),
