@@ -170,3 +170,14 @@ def test_scan_make_comoving_follows_the_moon():
     )
     np.testing.assert_allclose(x_new, x, atol=0.05 / _ARCSEC_PER_RAD)
     np.testing.assert_allclose(y_new, y, atol=0.05 / _ARCSEC_PER_RAD)
+
+
+def test_scan_make_comoving_remembers_the_body():
+    # Also after a patch and a selection; the scan it starts from has not moved.
+    scan = make_scan()
+
+    comoving = scan.make_comoving("mars")
+
+    assert comoving._comoving == "mars"
+    assert comoving.patch().select(comoving.tod.flags)._comoving == "mars"
+    assert scan._comoving is None

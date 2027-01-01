@@ -691,10 +691,21 @@ def fit_planet(
 
     Warns
     -----
+    UserWarning
+        If ``scan`` is not comoving with ``body``.
     RuntimeWarning
         If the fit did not converge in ``maxiter`` steps.
     """
+    if scan._comoving != body.lower():
+        _warn(
+            f"The scan is not comoving with {body}: the planet moves during the scan and "
+            "the fit has one position, so the gain can be underestimated. Use "
+            f"`scan.make_comoving({body.lower()!r})`, or `comoving` in the `scan` section "
+            "of the YAML file."
+        )
+
     mjd = float(np.nanmin(scan.tod.time))  # as in the maps
+
     flux, diameter, t_b_used = planet_flux(body, mjd, frequency=frequency, t_b=t_b)
     gain, fit = fit_source(
         scan,

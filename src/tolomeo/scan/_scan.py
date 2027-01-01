@@ -84,6 +84,10 @@ class Scan(BaseModel):
     telescope: str | None = "SRT"
     instrument: str | None = "MISTRAL"
 
+    # the body of make_comoving, for the warning of fit_planet: set on the copy, as the
+    # private attributes of TimeOrderedData
+    _comoving: SolarSystemBody | None = None
+
     def select(self, mask: NDArray[np.bool_]) -> Scan:  # mask has shape (n_samples,)
         """
         Keep only the samples where ``mask`` is True, in the TOD and in the pointing.
@@ -431,4 +435,6 @@ class Scan(BaseModel):
             }
         )
 
-        return self.model_copy(update={"pointing": new_pointing})
+        new_scan = self.model_copy(update={"pointing": new_pointing})
+        new_scan._comoving = body.lower()
+        return new_scan

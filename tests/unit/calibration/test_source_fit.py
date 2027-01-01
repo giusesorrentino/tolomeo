@@ -317,6 +317,7 @@ def test_fit_planet():
     scan = _planet_scan(rms=0.0)
     pointing = scan.pointing.model_copy(update={"source_name": None})
     scan = scan.model_copy(update={"pointing": pointing})
+    scan._comoving = "uranus"
     inv_noise = _white_noise(scan, 1e-3)
     flux, diameter, t_b = planet_flux("uranus", scan.tod.time.min(), frequency=100.0)
 
@@ -340,6 +341,7 @@ def test_fit_planet_with_its_brightness_temperature(t_b_error):
     # The flux density is the one of the given temperature, and the error of the model of
     # the planet is not that of a given temperature.
     scan = _planet_scan(rms=0.0)
+    scan._comoving = "uranus"
     inv_noise = _white_noise(scan, 1e-3)
     flux, _, _ = planet_flux("uranus", scan.tod.time.min(), t_b=100.0)
 
@@ -353,6 +355,15 @@ def test_fit_planet_with_its_brightness_temperature(t_b_error):
         assert gain.model_error is None
     else:
         assert gain.model_error / gain.value == pytest.approx(0.04, rel=0.05)
+
+
+@pytest.mark.parametrize("comoving", [None, "mars"])
+def test_fit_planet_of_a_scan_that_does_not_follow_it_warns(comoving):
+    scan = _planet_scan(rms=0.0)
+    scan._comoving = comoving
+
+    with pytest.warns(UserWarning, match="not comoving with uranus"):
+        fit_planet(scan, _white_noise(scan, 1e-3), "uranus", fwhm=FWHM)
 
 
 def test_gain_of_fit_names_the_major_axis():
