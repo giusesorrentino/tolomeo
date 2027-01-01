@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from tests.common import ARCSEC, DEC0, RA0, SAMPLE_RATE, make_scan, with_signal
-from tolomeo.calibration import Calibrator, fit_source, planet_flux
+from tolomeo.calibration import Calibrator, fit_planet, fit_source, planet_flux
 from tolomeo.calibration._source_fit import (
     PARAMETERS,
     _brightest_sample,
@@ -19,7 +19,6 @@ from tolomeo.mapmaking._pointing import _pointing_matrix
 NPERSEG = 128
 FLUX = 8.0
 DIAMETER = 5.0
-SOURCE = Calibrator(name="FAKE", flux=FLUX, diameter=DIAMETER)
 # core, halo, x0, y0, fwhm_x, fwhm_y, phi, fwhm_halo
 TRUTH = np.array([0.4, 0.06, 6.0, -4.0, 32.0, 26.0, 0.4, 90.0])
 FWHM = 25.0  # the nominal beam the fits start from: not the true one
@@ -208,7 +207,9 @@ def test_detector_equations_of_white_noise():
 
 def test_fit_source_without_noise_finds_the_source():
     scan = _planet_scan(rms=0.0)
-    gain, fit = fit_source(scan, _white_noise(scan, 1e-3), SOURCE, fwhm=FWHM)
+    gain, fit = fit_source(
+        scan, _white_noise(scan, 1e-3), FLUX, 0.1 * FLUX, DIAMETER, fwhm=FWHM
+    )
 
     assert fit.converged
     np.testing.assert_allclose(fit.params, TRUTH, rtol=1e-4)
@@ -225,7 +226,10 @@ def test_fit_source_without_noise_finds_the_source():
         [32.0, 26.0, np.rad2deg(0.4), 0.06 / 0.46, 90.0],
         rtol=1e-4,
     )
-    assert gain.source == SOURCE
+    assert gain.source == Calibrator(
+        name="FAKE", flux=FLUX, flux_error=0.1 * FLUX, diameter=DIAMETER
+    )
+    assert gain.model_error == pytest.approx(0.1 * gain.value)
     assert gain.mjd == scan.tod.time.min()
     assert gain.mean_elevation == pytest.approx(np.rad2deg(0.8))
     np.testing.assert_allclose(fit.det_gain, 1.0, atol=1e-5)
@@ -236,7 +240,9 @@ def test_fit_source_errors():
     rms = 0.01
     scan = _planet_scan(rms)
 
-    gain, fit = fit_source(scan, _white_noise(scan, rms), SOURCE, fwhm=FWHM)
+    gain, fit = fit_source(
+        scan, _white_noise(scan, rms), FLUX, diameter=DIAMETER, fwhm=FWHM
+    )
 
     sigma = np.sqrt(np.diag(fit.covariance))
     assert fit.covariance.shape == (8, 8)
@@ -252,7 +258,9 @@ def test_fit_source_gain_of_the_detectors():
     rms = 0.002
     scan = _planet_scan(rms, det_gain)
 
-    gain, fit = fit_source(scan, _white_noise(scan, rms), SOURCE, fwhm=FWHM)
+    gain, fit = fit_source(
+        scan, _white_noise(scan, rms), FLUX, diameter=DIAMETER, fwhm=FWHM
+    )
 
     # relative to the gain of the fit, whose level depends on all of them
     ratio = fit.det_gain * gain.value / (0.46 / FLUX)
@@ -267,7 +275,9 @@ def test_fit_source_does_not_see_the_flagged_samples():
     scan.tod.flags[900:1000] = False
     scan.tod.signal[900:1000] = 0.0
 
-    _, fit = fit_source(scan, _white_noise(scan, 1e-3), SOURCE, fwhm=FWHM)
+    _, fit = fit_source(
+        scan, _white_noise(scan, 1e-3), FLUX, diameter=DIAMETER, fwhm=FWHM
+    )
 
     np.testing.assert_allclose(fit.params, TRUTH, rtol=1e-6)
 
@@ -279,7 +289,8 @@ def test_fit_source_not_converged_warns():
         _, fit = fit_source(
             scan,
             _white_noise(scan, 1e-3),
-            SOURCE,
+            FLUX,
+            diameter=DIAMETER,
             fwhm=FWHM,
             maxiter=1,
         )
@@ -288,33 +299,60 @@ def test_fit_source_not_converged_warns():
     assert fit.n_iter == 1
 
 
-@pytest.mark.parametrize("missing", ["flux", "diameter"])
-def test_fit_source_incomplete_source_raises(missing):
+@pytest.mark.parametrize(
+    "numbers",
+    [{"flux": 0.0}, {"flux": 1.0, "flux_error": -1.0}, {"flux": 1.0, "diameter": -1.0}],
+    ids=["flux", "flux_error", "diameter"],
+)
+def test_fit_source_invalid_source_raises(numbers):
     scan = _planet_scan(rms=0.0)
-    source = SOURCE.model_copy(update={missing: None})
 
-    with pytest.raises(ValueError, match=r"`source` needs its `flux`"):
-        fit_source(scan, _white_noise(scan, 1e-3), source)
+    with pytest.raises(ValueError, match="greater than"):
+        fit_source(scan, _white_noise(scan, 1e-3), **numbers)
 
 
-def test_fit_source_of_a_planet():
-    # The name of a planet is the same as a Calibrator with the output of planet_flux, and
-    # the gain also has the model of the planet.
+def test_fit_planet():
+    # The same as fit_source with the output of planet_flux, and the gain also has the
+    # model of the planet, and its name if the scan has none.
     scan = _planet_scan(rms=0.0)
+    pointing = scan.pointing.model_copy(update={"source_name": None})
+    scan = scan.model_copy(update={"pointing": pointing})
     inv_noise = _white_noise(scan, 1e-3)
     flux, diameter, t_b = planet_flux("uranus", scan.tod.time.min(), frequency=100.0)
-    source = Calibrator(flux=flux, diameter=diameter)
 
-    gain, fit = fit_source(scan, inv_noise, "uranus", frequency=100.0, fwhm=FWHM)
+    gain, fit = fit_planet(scan, inv_noise, "uranus", frequency=100.0, fwhm=FWHM)
 
-    expected, expected_fit = fit_source(scan, inv_noise, source, fwhm=FWHM)
+    expected, expected_fit = fit_source(
+        scan, inv_noise, flux, diameter=diameter, fwhm=FWHM
+    )
     np.testing.assert_allclose(fit.params, expected_fit.params, rtol=1e-12)
     assert gain.value == pytest.approx(expected.value, rel=1e-12)
+    assert gain.source.flux == flux
     assert (gain.source.name, gain.source.t_b) == ("uranus", t_b)
     assert gain.frequency == 100.0
     # the flux density is almost proportional to t_b
     ratio = gain.source.t_b_error / t_b
     assert gain.model_error / gain.value == pytest.approx(ratio, rel=0.05)
+
+
+@pytest.mark.parametrize("t_b_error", [None, 4.0])
+def test_fit_planet_with_its_brightness_temperature(t_b_error):
+    # The flux density is the one of the given temperature, and the error of the model of
+    # the planet is not that of a given temperature.
+    scan = _planet_scan(rms=0.0)
+    inv_noise = _white_noise(scan, 1e-3)
+    flux, _, _ = planet_flux("uranus", scan.tod.time.min(), t_b=100.0)
+
+    gain, _ = fit_planet(
+        scan, inv_noise, "uranus", t_b=100.0, t_b_error=t_b_error, fwhm=FWHM
+    )
+
+    assert gain.source.flux == flux
+    assert (gain.source.t_b, gain.source.t_b_error) == (100.0, t_b_error)
+    if t_b_error is None:
+        assert gain.model_error is None
+    else:
+        assert gain.model_error / gain.value == pytest.approx(0.04, rel=0.05)
 
 
 def test_gain_of_fit_names_the_major_axis():
@@ -333,28 +371,13 @@ def test_gain_of_fit_names_the_major_axis():
 def test_gain_of_fit_with_a_negative_halo(halo, sigma):
     # Within the noise there is no halo, beyond it the beam is wrong.
     params = np.array([0.4, halo, 0, 0, 32.0, 26.0, 0.4, 90.0])
-    args = (params, sigma**2 * np.eye(8), SOURCE, 60000.0, 45.0)
+    args = (params, sigma**2 * np.eye(8), Calibrator(flux=FLUX), 60000.0, 45.0)
 
     if halo > -3 * sigma:
         assert _gain_of_fit(*args).beam.halo_height == 0
     else:
         with pytest.raises(ValueError, match=r"found no source with a core and a halo"):
             _gain_of_fit(*args)
-
-
-@pytest.mark.parametrize(
-    "source, frequency, match",
-    [
-        ("uranus", None, r"uranus needs `frequency`"),
-        (SOURCE, 90.0, r"`frequency` is only for a planet"),
-    ],
-    ids=["planet_without", "calibrator_with"],
-)
-def test_fit_source_frequency_raises(source, frequency, match):
-    scan = _planet_scan(rms=0.0)
-
-    with pytest.raises(ValueError, match=match):
-        fit_source(scan, _white_noise(scan, 1e-3), source, frequency=frequency)
 
 
 def test_fit_source_without_the_position_raises():
@@ -364,4 +387,4 @@ def test_fit_source_without_the_position_raises():
     scan = scan.model_copy(update={"pointing": pointing})
 
     with pytest.raises(ValueError, match=r"no position of the source"):
-        fit_source(scan, inv_noise, SOURCE)
+        fit_source(scan, inv_noise, FLUX)

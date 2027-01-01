@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from ..mapmaking import InverseNoise
     from ..scan import Scan
 
-__all__ = ["SourceFit", "fit_source"]
+__all__ = ["SourceFit", "fit_planet", "fit_source"]
 
 # the parameters of the model, in this order: heights in K, angles in radians and the
 # others in arcsec. The axes are those of the telescope, x along the azimuth and y along
@@ -61,7 +61,7 @@ _MAX_HALVINGS = 10
 
 class SourceFit(BaseModel):
     """
-    The fit of :func:`fit_source`, beyond the gain and the beam.
+    The fit of :func:`fit_source` or :func:`fit_planet`, beyond the gain and the beam.
 
     Attributes
     ----------
@@ -408,15 +408,19 @@ def _gain_of_fit(
 def fit_source(
     scan: Scan,
     inv_noise: InverseNoise,
-    source: SolarSystemBody | Calibrator,
+    flux: float,
+    flux_error: float | None = None,
+    diameter: float = 0.0,
     *,
-    frequency: float | str | Quantity | Bandpass | None = None,
     fwhm: float = 12.0,
     maxiter: int = 20,
     workers: int | None = -1,
 ) -> tuple[AntennaGain, SourceFit]:
     r"""
-    Fit a planet, or another compact source, on the TOD.
+    Fit a compact source of known flux density on the TOD.
+
+    The counterpart of :func:`~tolomeo.calibration.antenna_gain`, which fits the map. For a
+    planet, whose flux density comes from its ephemeris, see :func:`fit_planet`.
 
     Every step computes, at the current parameters, the model, the derivatives and the
     equations of every detector (in parallel), adds them up and solves
@@ -447,14 +451,14 @@ def fit_source(
         the cleaning takes away from it is not in the model.
     inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
         Noise model of ``scan``.
-    source : :class:`~tolomeo._typing.SolarSystemBody` or :class:`~tolomeo.calibration.Calibrator`
-        A planet (``"uranus"``), with the flux density and the diameter of
-        :func:`~tolomeo.calibration.planet_flux` at the first sample of ``scan``, or
-        another source with its ``flux`` and its ``diameter``. The fit does not change
-        them.
-    frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
-        Frequency of the flux density of a planet, needed with a planet and only with
-        it. A number is in GHz; with a band the flux density is averaged over it.
+    flux : float
+        Flux density of the source, in Jy. The fit does not change it.
+    flux_error : float or None, optional
+        Error of ``flux``, in Jy: it gives the ``model_error`` of the gain. Defaults to
+        ``None``: not known.
+    diameter : float
+        Apparent diameter of the source, a uniform disc, in arcsec. Defaults to ``0.0``: a
+        point source.
     fwhm : float
         Nominal FWHM of the beam, in arcsec: only the starting point of the fit. Defaults
         to ``12.0``.
@@ -466,9 +470,9 @@ def fit_source(
     Returns
     -------
     gain : AntennaGain
-        The gain, with the beam, the source and the errors, as from
-        :func:`~tolomeo.calibration.planet_gain` or
-        :func:`~tolomeo.calibration.antenna_gain`. Its ``fit`` is None: it belongs to a map.
+        The gain, with the beam, the source (its name is the one of the scan) and the
+        errors, as from :func:`~tolomeo.calibration.antenna_gain`. Its ``fit`` is None: it
+        belongs to a map.
     fit : SourceFit
         The parameters with their covariance, the quality of the fit, and the gain of every
         detector.
@@ -477,10 +481,8 @@ def fit_source(
     ------
     ValueError
         If ``inv_noise`` does not belong to ``scan``, if ``scan`` has no position of the
-        source, if a planet has no ``frequency`` or a
-        :class:`~tolomeo.calibration.Calibrator` has one, or if the latter has no ``flux``
-        or no ``diameter``. Also if the fit finds no source: a negative peak, or a
-        negative halo.
+        source, if ``flux`` is not positive, or ``flux_error`` or ``diameter`` is negative.
+        Also if the fit finds no source: a negative peak, or a negative halo.
 
     Warns
     -----
@@ -505,24 +507,13 @@ def fit_source(
     fs = inv_noise.sample_rate
     mjd = float(np.nanmin(scan.tod.time))  # as in the maps
 
-    if isinstance(source, str):
-        if frequency is None:
-            raise ValueError(
-                f"The flux density of {source} needs `frequency`: a number in GHz or a "
-                "Bandpass."
-            )
-        flux, diameter, t_b = planet_flux(source, mjd, frequency=frequency)
-        calibrator = Calibrator(name=source, flux=flux, diameter=diameter)
-    else:
-        if frequency is not None:
-            raise ValueError(
-                "`frequency` is only for a planet: the flux density of a Calibrator is "
-                "used as it is."
-            )
-        flux, diameter = source.flux, source.diameter
-        if flux is None or diameter is None:
-            raise ValueError("`source` needs its `flux` and its `diameter`.")
-        calibrator = source
+    # also checks the numbers, before the slow part
+    source = Calibrator(
+        name=scan.pointing.source_name,
+        flux=flux,
+        flux_error=flux_error,
+        diameter=diameter,
+    )
 
     # boresight on the plane tangent at the source: it does not depend on the detector,
     # nor on the parameters
@@ -626,10 +617,7 @@ def fit_source(
     det_gain_error = np.sqrt(fs / 2 / power)
 
     mean_el = np.nanmean(np.rad2deg(scan.pointing.el[scan.tod.flags]))
-    gain = _gain_of_fit(params, covariance, calibrator, mjd, float(mean_el))
-    if isinstance(source, str):
-        t_b_error = _brightness_error(source, frequency) * t_b
-        gain = _add_planet(gain, source, mjd, frequency, t_b, t_b_error)
+    gain = _gain_of_fit(params, covariance, source, mjd, float(mean_el))
 
     fit = SourceFit(
         params=params,
@@ -641,3 +629,84 @@ def fit_source(
         det_gain_error=det_gain_error,
     )
     return gain, fit
+
+
+def fit_planet(
+    scan: Scan,
+    inv_noise: InverseNoise,
+    body: SolarSystemBody,
+    *,
+    frequency: float | str | Quantity | Bandpass = 89.39,
+    t_b: float | None = None,
+    t_b_error: float | None = None,
+    fwhm: float = 12.0,
+    maxiter: int = 20,
+    workers: int | None = -1,
+) -> tuple[AntennaGain, SourceFit]:
+    """
+    Fit a planet on the TOD.
+
+    The counterpart of :func:`~tolomeo.calibration.planet_gain`, which fits the map.
+    :func:`~tolomeo.calibration.planet_flux` gives the flux density and the apparent
+    diameter of the planet at the first sample of ``scan``, :func:`fit_source` fits the TOD
+    with them. The error of the brightness temperature goes into the gain as its
+    ``model_error``, with the formula of :func:`~tolomeo.calibration.planet_gain`.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.scan.Scan`
+        As in :func:`fit_source`, from :meth:`~tolomeo.scan.Scan.make_comoving`: the fit
+        has one position for the whole scan, and the planet moves.
+    inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
+        Noise model of ``scan``.
+    body : :class:`~tolomeo._typing.SolarSystemBody`
+        The planet, as ``"uranus"``.
+    frequency : float, str, :class:`~astropy.units.Quantity` or :class:`~tolomeo.instrument.Bandpass`, optional
+        Frequency of the flux density. A number is in GHz; with a band the flux density is
+        averaged over it. Defaults to ``89.39``, the centre of the band of MISTRAL.
+    t_b : float or None, optional
+        Brightness temperature, in K, as in :func:`~tolomeo.calibration.planet_gain`.
+        Defaults to ``None``: the one of
+        :func:`~tolomeo.calibration.brightness_temperature`.
+    t_b_error : float or None, optional
+        Error of the brightness temperature, in K. None: that of the model when ``t_b`` is
+        None, otherwise not known. Defaults to ``None``.
+    fwhm, maxiter, workers
+        As in :func:`fit_source`.
+
+    Returns
+    -------
+    gain : AntennaGain
+        As from :func:`fit_source`, with ``model_error`` and ``frequency``, and in
+        ``source`` the brightness temperature, its error, and the name of the planet when
+        the scan has none.
+    fit : SourceFit
+        As from :func:`fit_source`.
+
+    Raises
+    ------
+    ValueError
+        As :func:`~tolomeo.calibration.planet_flux` and :func:`fit_source`, or if
+        ``t_b_error`` is negative.
+
+    Warns
+    -----
+    RuntimeWarning
+        If the fit did not converge in ``maxiter`` steps.
+    """
+    mjd = float(np.nanmin(scan.tod.time))  # as in the maps
+    flux, diameter, t_b_used = planet_flux(body, mjd, frequency=frequency, t_b=t_b)
+    gain, fit = fit_source(
+        scan,
+        inv_noise,
+        flux,
+        diameter=diameter,
+        fwhm=fwhm,
+        maxiter=maxiter,
+        workers=workers,
+    )
+
+    if t_b_error is None and t_b is None:
+        t_b_error = _brightness_error(body, frequency) * t_b_used
+
+    return _add_planet(gain, body, mjd, frequency, t_b_used, t_b_error), fit

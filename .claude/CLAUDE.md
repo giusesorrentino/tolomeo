@@ -25,8 +25,9 @@ src/tolomeo/
                    the classes they return are in the other subpackages. Private: _roma (input files of ROMA, a
                    development tool)
   processing/      process_tod, clean_subscans, FilteringConfig and its steps
-  calibration/     SkyDip, Responsivity and skydip_responsivity (from the skydips), antenna_temperature (after the
-                   cleaning), AntennaGain and Beam, planet_gain and antenna_gain (on a map), fit_source (on the TOD)
+  calibration/     Skydip, Responsivity and skydip_responsivity (from the skydips), antenna_temperature (after the
+                   cleaning), AntennaGain and Beam, planet_gain and antenna_gain (on a map), fit_planet and
+                   fit_source (on the TOD)
   mapmaking/       public: gls_map, binned_map, destripe and destriped_map, estimate_inverse_noise, InverseNoise,
                    MapResult and its parts SolverInfo, NoiseSims, FillSeeds, Observation
                    private: _pointing (pixel of every sample), _noise (inverse spectra), _operators (P, A, b,
