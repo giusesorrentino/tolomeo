@@ -1,11 +1,22 @@
 import numpy as np
 import pytest
 
-from tests.common import make_scan
-from tolomeo.calibration import Responsivity, antenna_temperature
+from tests.common import (
+    DEC0,
+    PIXEL_SIZE,
+    RA0,
+    gaussian_source,
+    make_scan,
+    with_signal,
+)
+from tolomeo.calibration import Responsivity, antenna_temperature, equalize_gains
+from tolomeo.map import MapGeometry
+from tolomeo.masks import RadiusMask
 
 TAU_ATM = 0.16
 VALUES = np.array([-2.0, -1.0, 0.5, 3.0])  # signal units per kelvin, one per detector
+GAINS = np.array([1.05, 0.9, 1.0, 1.05])  # relative to their mean
+GEOMETRY = MapGeometry(nx=24, ny=18, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
 
 
 def _responsivity(scan, values=VALUES):
@@ -141,3 +152,72 @@ def test_antenna_temperature_invalid_responsivity_raises(bad):
 
     with pytest.raises(ValueError, match=r"zero or non-finite responsivity"):
         antenna_temperature(scan, _responsivity(scan, values))
+
+
+# -----------------------------------------------------------------------------
+# equalize_gains
+# -----------------------------------------------------------------------------
+
+
+def _with_atmosphere(gains=GAINS, seed=4):
+    """
+    A scan of the atmosphere alone, seen by every detector with its gain and with an
+    offset per subscan; and the signal with all the gains equal to 1.
+    """
+    scan = make_scan()
+    rng = np.random.default_rng(seed)
+    atmosphere = np.cumsum(rng.normal(size=scan.tod.n_samples))[:, None]
+    segments = scan.tod.segments
+    offsets = rng.normal(0.0, 10.0, (len(segments) - 1, scan.tod.n_det))
+    offsets = np.repeat(offsets, np.diff(segments), axis=0)
+    return with_signal(scan, atmosphere * gains + offsets), atmosphere + offsets / gains
+
+
+def test_equalize_gains_gives_the_same_response():
+    # The gains are 1 on average, so they are found as they are; the offsets of the
+    # subscans do not count.
+    scan, expected = _with_atmosphere()
+    before = scan.tod.signal.copy()
+
+    result = equalize_gains(scan, GEOMETRY)
+
+    np.testing.assert_allclose(result.tod.signal, expected, rtol=1e-10)
+    np.testing.assert_array_equal(scan.tod.signal, before)
+    assert result.tod.unit == scan.tod.unit
+
+
+def test_equalize_gains_leaves_the_source_out():
+    # Every detector crosses the source at its own times: it enters the gains, and the
+    # mask leaves it out.
+    scan, expected = _with_atmosphere()
+    sky = gaussian_source(scan, 300.0)
+    bright = with_signal(scan, scan.tod.signal + GAINS * sky)
+    mask = RadiusMask(radius=0.9, center=tuple(np.rad2deg((RA0, DEC0))))
+    outside = mask.build(scan, GEOMETRY).all(axis=1)
+
+    masked = equalize_gains(bright, GEOMETRY, mask=mask).tod.signal[outside]
+    unmasked = equalize_gains(bright, GEOMETRY).tod.signal[outside]
+
+    error = np.abs(masked - expected[outside] - sky[outside]).max()
+    assert error < 0.02 * np.abs(unmasked - expected[outside] - sky[outside]).max()
+
+
+def test_equalize_gains_skips_the_flagged_samples():
+    scan, expected = _with_atmosphere()
+    flags = scan.tod.flags.copy()
+    flags[300:340] = False
+    signal = scan.tod.signal.copy()
+    signal[~flags, 0] += 1e3
+    tod = scan.tod.model_copy(update={"signal": signal, "flags": flags})
+
+    result = equalize_gains(scan.model_copy(update={"tod": tod}), GEOMETRY)
+
+    np.testing.assert_allclose(result.tod.signal[flags], expected[flags], rtol=1e-10)
+
+
+def test_equalize_gains_without_samples_raises():
+    # A mask as large as the scan.
+    scan, _ = _with_atmosphere()
+
+    with pytest.raises(ValueError, match=r"Use a smaller mask"):
+        equalize_gains(scan, GEOMETRY, mask=RadiusMask(radius=60.0))

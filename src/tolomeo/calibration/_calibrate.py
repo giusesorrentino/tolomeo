@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -10,9 +12,13 @@ from ._skydip import Responsivity
 
 # tod imports calibration (the gain): here Scan is only an annotation
 if TYPE_CHECKING:
+    from ..map import MapGeometry
+    from ..masks import RadiusMask
     from ..scan import Scan
 
-__all__ = ["antenna_temperature"]
+__all__ = ["antenna_temperature", "equalize_gains"]
+
+logger = logging.getLogger(__name__)
 
 
 def antenna_temperature(
@@ -103,6 +109,88 @@ def antenna_temperature(
         update={"signal": signal, "unit": "K", "temperature_type": "antenna"}
     )
     return scan.model_copy(update={"tod": tod})
+
+
+def equalize_gains(
+    scan: Scan, geometry: MapGeometry, *, mask: RadiusMask | None = None
+) -> Scan:
+    r"""
+    The scan with the same response to the atmosphere in all the detectors: its signal
+    divided by the gain of every detector relative to their mean.
+
+    After :func:`antenna_temperature` the detectors can still differ, by the errors of
+    their responsivities. The first common mode of
+    :func:`~tolomeo.mapmaking.destripe` is the same for all of them: with the gain
+    :math:`\alpha_j` and the atmosphere :math:`c_t`, it leaves
+    :math:`(\alpha_j - 1)\,c_t` in the map. With an atmosphere that changes by 1 K in a
+    subscan, an error of 5% is 50 mK.
+
+    The gain of the detector :math:`j` is the slope of its signal :math:`y_{tj}` against
+    the mean of the detectors :math:`c_t`, both without the mean of every subscan:
+
+    .. math::
+
+        \alpha_j = \frac{\sum_t c_t\,y_{tj}}{\sum_t c_t^2}, \qquad
+        c_t = \frac{1}{n_\mathrm{det}} \sum_j y_{tj}.
+
+    It is a least squares fit, as the one of the GAI model of SCUBA-2 (Chapin et al. 2013,
+    MNRAS 430, 2545, section 3.2.1). The mean of the gains is 1: the scale in kelvin of
+    the array does not change.
+
+    Parameters
+    ----------
+    scan : :class:`~tolomeo.scan.Scan`
+        Calibrated scan, not cleaned: the atmosphere must still be in the signal. It is
+        not modified.
+    geometry : :class:`~tolomeo.map.MapGeometry`
+        Geometry of the map, used only to build ``mask``.
+    mask : :class:`~tolomeo.masks.RadiusMask`, optional
+        Where the source is: its signal would enter the gains. A sample is used only if
+        all the detectors are out of the mask, because the common mode is the mean of all
+        of them: a mask as large as the scan leaves none. Defaults to ``None``: all the
+        good samples.
+
+    Returns
+    -------
+    :class:`~tolomeo.scan.Scan`
+        A new scan, with the signal in the same unit.
+
+    Raises
+    ------
+    ValueError
+        If no subscan has at least two good samples with all the detectors out of
+        ``mask``.
+    """
+    tod = scan.tod
+    good = tod.flags & np.isfinite(scan.pointing.ra)
+    if mask is not None:
+        good &= mask.build(scan, geometry).all(axis=1)
+
+    numerator, denominator = np.zeros(tod.n_det), 0.0
+    for start, stop in pairwise(tod.segments):
+        y = tod.signal[start:stop][good[start:stop]]
+        if len(y) < 2:
+            continue
+        y = y - y.mean(axis=0)
+        common = y.mean(axis=1)
+        numerator += common @ y
+        denominator += common @ common
+
+    if denominator == 0:
+        raise ValueError(
+            "The gains of the detectors cannot be measured: no subscan has two good "
+            "samples with all the detectors out of the mask. Use a smaller mask."
+        )
+    gains = numerator / denominator
+
+    low, high = np.percentile(gains, [5, 95])
+    logger.info(
+        f"[CALIBRATION] Gains on the atmosphere: 5-95% from {low:.3f} to {high:.3f}, "
+        f"from {good.mean():.0%} of the samples"
+    )
+
+    equalized = tod.model_copy(update={"signal": tod.signal / gains})
+    return scan.model_copy(update={"tod": equalized})
 
 
 def _response(
