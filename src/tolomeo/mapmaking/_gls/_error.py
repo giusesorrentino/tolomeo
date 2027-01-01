@@ -20,10 +20,10 @@ from itertools import pairwise
 import numpy as np
 from numpy.typing import NDArray
 
-from .._lib.messages import _log_progress, _warn
-from .._signal.noise_filter import InverseNoiseFilter
+from ..._lib.messages import _log_progress, _warn
+from ..._signal.noise_filter import InverseNoiseFilter
+from .._solver import _conjugate_gradient
 from ._operators import NormalOperator, _build_rhs
-from ._solver import _conjugate_gradient
 from ._two_level import TwoLevelOperator, _slowest_maps
 
 logger = logging.getLogger(__name__)
@@ -147,7 +147,7 @@ def _error_map(
     error : :class:`~numpy.ndarray` of float64
         :math:`\sigma_p`, in the units of the map; the last element is the virtual pixel.
         With ``noise`` it is too small where few subscans see the pixel:
-        :func:`~tolomeo.mapmaking._maps._unbias_error` corrects it. Shape
+        :func:`~tolomeo.mapmaking._binning._unbias_error` corrects it. Shape
         ``(n_unknowns,)``.
     n_failed : int
         Number of simulations that did not converge.

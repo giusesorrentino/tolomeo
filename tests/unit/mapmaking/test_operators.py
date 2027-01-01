@@ -4,7 +4,7 @@ from scipy.linalg import matmul_toeplitz
 from tolomeo._signal.blocks import BlockLayout
 from tolomeo._signal.noise_filter import InverseNoiseFilter
 from tolomeo.mapmaking import InverseNoise
-from tolomeo.mapmaking._operators import (
+from tolomeo.mapmaking._gls._operators import (
     NormalOperator,
     PointingOperator,
     _build_diagonal_preconditioner,

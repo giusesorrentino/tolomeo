@@ -112,8 +112,8 @@ class InverseNoiseFilter:
         * **The input buffer is overwritten** (``overwrite_x=True``, to save memory):
           give a buffer that you own and do not use it afterwards.
         * **One FFT worker.** The parallelism is across blocks (threads in
-          ``_filter_and_bin``, in ``mapmaking/_operators.py``); if every FFT also asked
-          for all the cores, the threads would compete for them.
+          ``_filter_and_bin``, in ``mapmaking/_gls/_operators.py``); if every FFT also
+          asked for all the cores, the threads would compete for them.
         """
         n_det, block_len = self.layout.n_det, self.layout.block_len
         if time_buf.shape != (n_det, block_len):

@@ -1,5 +1,4 @@
 import logging
-from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -9,7 +8,7 @@ from ..._lib.parallel import _resolve_workers
 from ..._lib.seeds import _resolve_seed
 from ...map import MapGeometry
 from ...scan import Scan
-from .._maps import _bin
+from .._binning import _bin, _unbias_error
 from .._noise import InverseNoise
 from .._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 from ._baselines import Baselines, _expand, remove_baselines
@@ -56,7 +55,7 @@ def _destriped_error(
     between the detectors is the one of the data. What is left of the offsets and of the
     common modes in :math:`r` does not matter: with other signs it is still of the form
     :math:`F a`, and the destriper removes it. For the GLS map,
-    :func:`~tolomeo.mapmaking._error._error_map` does the same, or draws the noise from
+    :func:`~tolomeo.mapmaking._gls._error._error_map` does the same, or draws the noise from
     the spectra of the detectors, independent of each other.
 
     Parameters
@@ -264,24 +263,7 @@ def destriped_map(
         )
 
         error[den == 0] = np.nan  # the simulations have all the pixels
-
-        # the map is made from the same subscans: the n - 1 of a variance
-        sum_w2 = np.zeros(geometry.n_pixels)
-        for start, stop in pairwise(scan.tod.segments):
-            rows = slice(start, stop)
-            w = _bin(pixels[rows], used[rows], geometry.n_pixels, weights=weights)
-            sum_w2 += w**2
-
-        tot = np.where(den > 0, den, 1)
-        left = 1 - sum_w2.reshape(den.shape) / tot**2
-
-        # with one subscan `left` is 0 up to rounding, also below 0
-        error = np.divide(
-            error,
-            np.sqrt(np.maximum(left, 0)),
-            where=left > 1e-6,
-            out=np.full_like(error, np.nan),
-        )
+        error = _unbias_error(error, pixels, used, scan.tod.segments, weights)
 
         noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
 

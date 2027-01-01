@@ -313,8 +313,8 @@ def _detector_equations(
     Notes
     -----
     The weights are the inverse of the one-sided PSD, so the three have to be multiplied by
-    :math:`2/f_s` to be in units of the noise, as in the error map (``_error.py``). The step
-    of the fit does not need it.
+    :math:`2/f_s` to be in units of the noise, as in the error map
+    (``mapmaking/_gls/_error.py``). The step of the fit does not need it.
     """
     # the derivatives and the residual go through the same filter: rows 0-7 are N^-1 J and
     # the last one is N^-1 r

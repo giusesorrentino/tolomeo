@@ -22,6 +22,7 @@ from tolomeo.mapmaking import (
     estimate_inverse_noise,
     gls_map,
 )
+from tolomeo.mapmaking._binning import _bin
 from tolomeo.mapmaking._destriper._baselines import (
     Baselines,
     _baseline_starts,
@@ -43,7 +44,6 @@ from tolomeo.mapmaking._destriper._operators import (
     DestripingOperator,
     _baseline_blocks,
 )
-from tolomeo.mapmaking._maps import _bin
 from tolomeo.mapmaking._pointing import _pointing_matrix
 from tolomeo.masks import RadiusMask
 from tolomeo.scan import TimeOrderedData
@@ -225,7 +225,7 @@ def _remove_binned_map(values, pixels, used, weights, n_pixels):
 
     The binned map is :math:`(P^T C_n^{-1} P)^{-1} P^T C_n^{-1} x`, the mean of the used
     samples of every pixel weighted by the detectors (see ``_bin`` in
-    ``mapmaking/_maps.py``); the samples that are not used (flagged, or outside the
+    ``mapmaking/_binning.py``); the samples that are not used (flagged, or outside the
     map) are 0 in the result, as they have no weight.
 
     It is the definition of Z on the whole TOD, which the operators never build: they

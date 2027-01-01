@@ -6,6 +6,8 @@ PlotCoords = Literal["offset", "world", "pixel"]
 CommonModeMethod = Literal["median", "mean", "corr"]
 ResidualNorm = Literal["plain", "preconditioned", "m_inverse"]
 Solver = Literal["cg", "minres"]
+# where the noise of the error map comes from: see tolomeo.mapmaking.gls_map
+ErrorFrom = Literal["spectra", "data"]
 # what to do with an output file that exists: see tolomeo.io.output_path
 IfExists = Literal["error", "overwrite", "number", "timestamp"]
 SolarSystemBody = Literal[

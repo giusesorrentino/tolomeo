@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 
 from tests.unit.mapmaking.test_error import _operator
-from tolomeo.mapmaking._error import _error_map
+from tolomeo.mapmaking._gls._error import _error_map
+from tolomeo.mapmaking._gls._two_level import TwoLevelOperator, _slowest_maps
 from tolomeo.mapmaking._solver import _conjugate_gradient
-from tolomeo.mapmaking._two_level import TwoLevelOperator, _slowest_maps
 
 N = 200
 N_EMPTY = 10  # pixels without samples, at the end

@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_array
 
-from .._maps import _bin, _bin_block
+from .._binning import _bin, _bin_block
 from ._baselines import _expand, _sum_baselines
 
 # samples of a block of CommonModeOperator, at least: with some hundreds of detectors

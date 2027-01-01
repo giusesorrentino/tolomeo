@@ -31,9 +31,9 @@ from itertools import pairwise
 import numpy as np
 from numpy.typing import NDArray
 
-from .._signal.blocks import BlockLayout, BlockWindow
-from .._signal.noise_filter import InverseNoiseFilter
-from ._noise import InverseNoise
+from ..._signal.blocks import BlockLayout, BlockWindow
+from ..._signal.noise_filter import InverseNoiseFilter
+from .._noise import InverseNoise
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class PointingOperator:
     def __init__(self, pixels: NDArray[np.integer], layout: BlockLayout) -> None:
         """
         ``pixels`` has shape ``(n_samples, n_det)``, with the flagged samples already
-        on the virtual pixel (see ``gls_map`` in ``_maps.py``).
+        on the virtual pixel (see ``gls_map`` in ``_map.py``).
 
         Builds ``pixels_by_det``, a copy of the pixels with shape ``(n_det, n_samples)``
         and dtype ``intp`` (the type NumPy wants for indexing), one contiguous row per

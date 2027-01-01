@@ -1,5 +1,6 @@
+from ._binning import binned_map
 from ._destriper import Baselines, destripe, destriped_map, remove_baselines
-from ._maps import binned_map, gls_map
+from ._gls import gls_map
 from ._noise import InverseNoise, estimate_inverse_noise
 from ._results import FillSeeds, MapResult, NoiseSims, Observation, SolverInfo
 

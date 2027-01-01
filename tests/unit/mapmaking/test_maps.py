@@ -15,7 +15,7 @@ from tolomeo.mapmaking import (
     estimate_inverse_noise,
     gls_map,
 )
-from tolomeo.mapmaking._maps import _BLOCK, _bin, _bin_block, _unbias_error
+from tolomeo.mapmaking._binning import _BLOCK, _bin, _bin_block, _unbias_error
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
 rng = np.random.default_rng(29)

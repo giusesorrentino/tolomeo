@@ -12,7 +12,7 @@ from ...coordinates._transforms import radec2xy, rot
 from ...map import MapGeometry
 from ...masks import RadiusMask
 from ...scan import Scan
-from .._maps import _bin
+from .._binning import _bin
 from .._noise import InverseNoise
 from .._pointing import _pointing_matrix
 from .._solver import _conjugate_gradient

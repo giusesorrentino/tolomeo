@@ -6,10 +6,10 @@ import pytest
 from tests.common import DEC0, PIXEL_SIZE, RA0, make_scan
 from tolomeo.map import MapGeometry
 from tolomeo.mapmaking import InverseNoise
-from tolomeo.mapmaking._error import _error_map, _noise_rhs
-from tolomeo.mapmaking._operators import _normal_equations
+from tolomeo.mapmaking._gls._error import _error_map, _noise_rhs
+from tolomeo.mapmaking._gls._operators import _normal_equations
+from tolomeo.mapmaking._gls._two_level import TwoLevelOperator
 from tolomeo.mapmaking._pointing import _pointing_matrix
-from tolomeo.mapmaking._two_level import TwoLevelOperator
 
 NPERSEG = 64
 GEOMETRY = MapGeometry(nx=24, ny=18, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
@@ -144,7 +144,7 @@ def test_error_map_finds_the_slowest_maps_once(monkeypatch, from_data):
         made.append(args)
         return TwoLevelOperator(*args)
 
-    monkeypatch.setattr("tolomeo.mapmaking._error.TwoLevelOperator", counted)
+    monkeypatch.setattr("tolomeo.mapmaking._gls._error.TwoLevelOperator", counted)
     _errors(operator, sample_rate, 3, **(options if from_data else {}))
 
     assert len(made) == 1
