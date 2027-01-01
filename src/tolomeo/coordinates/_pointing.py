@@ -4,6 +4,8 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
+__all__ = ["Pointing"]
+
 
 class Pointing(BaseModel):
     """

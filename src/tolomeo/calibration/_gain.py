@@ -25,6 +25,8 @@ from ..instrument._bandpass import _as_frequency
 if TYPE_CHECKING:
     from ..mapmaking import MapResult
 
+__all__ = ["AntennaGain", "Beam", "Calibrator", "CalibratorFit", "antenna_gain"]
+
 # limits of the fitted FWHM, relative to the expected one
 _FWHM_RANGE = (0.4, 2.5)
 # smallest FWHM of the halo of the beam over that of its core: closer, the two

@@ -63,7 +63,7 @@ _STOP_FACTOR = 1e-8
 # as with a mask. A choice, not a standard value
 _MIN_COVERAGE = 0.5
 
-__all__ = ["estimate_inverse_noise"]
+__all__ = ["InverseNoise", "estimate_inverse_noise"]
 
 
 class LeaveOneOutError(RuntimeError):
