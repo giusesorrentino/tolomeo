@@ -138,6 +138,7 @@ def test_mapmaking_config_defaults():
     assert config.maxiter == 300
     assert config.min_hits_frac is None
     assert config.error_sims is None
+    assert config.error_from == "spectra"
     assert config.seed == 1
     assert config.workers == -1
 
@@ -149,10 +150,19 @@ def test_mapmaking_config_defaults():
         {"maxiter": 0},
         {"min_hits_frac": 1.0},
         {"error_sims": 1},
+        {"error_from": "subscans"},
         {"residual_norm": "max"},
         {"solver": "gc"},
     ],
-    ids=["tol", "maxiter", "min_hits_frac", "error_sims", "residual_norm", "solver"],
+    ids=[
+        "tol",
+        "maxiter",
+        "min_hits_frac",
+        "error_sims",
+        "error_from",
+        "residual_norm",
+        "solver",
+    ],
 )
 def test_mapmaking_config_invalid_value_raises(kwargs):
     with pytest.raises(ValidationError):
@@ -831,6 +841,7 @@ def test_from_yaml_sections(tmp_path):
         "mapmaking:\n"
         "  tol: 1.0e-5\n"
         "  min_hits_frac: 0.2\n"
+        "  error_from: data\n"
         "output:\n"
         "  path: map.fits\n"
         "  if_exists: overwrite\n"
@@ -846,6 +857,7 @@ def test_from_yaml_sections(tmp_path):
     assert config.filtering.steps[0].deg == 2
     assert config.mapmaking.tol == 1e-5
     assert config.mapmaking.min_hits_frac == 0.2
+    assert config.mapmaking.error_from == "data"
     assert config.output.if_exists == "overwrite"
     assert config.output.header == {"OBJECT": "3C84"}
     assert config.output.plot == (tmp_path / "plots" / "map.png").resolve()

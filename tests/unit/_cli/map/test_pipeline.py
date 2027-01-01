@@ -337,6 +337,31 @@ def test_run_writes_the_seeds(tmp_path):
     assert len({header["PATCHSD"], header["FILLSD"], seed}) == 3
 
 
+def test_make_map_passes_the_options(tmp_path, monkeypatch):
+    # Check that every field of config.mapmaking reaches gls_map.
+    options = MapMakingConfig(
+        solver="minres",
+        residual_norm="m_inverse",
+        tol=1e-4,
+        maxiter=50,
+        min_hits_frac=0.2,
+        error_sims=3,
+        error_from="data",
+        seed=7,
+        workers=2,
+    )
+    assert options.model_fields_set == set(MapMakingConfig.model_fields)
+    config = _config(tmp_path, mapmaking=options)
+    received = {}
+    monkeypatch.setattr(
+        "tolomeo._cli.map.pipeline.gls_map", lambda **kwargs: received.update(kwargs)
+    )
+
+    MapPipeline(config)._make_map(config.scan, None, None)
+
+    assert received.items() >= options.model_dump().items()
+
+
 def test_patch_without_patch_returns_the_scan(tmp_path):
     config = _config(tmp_path)
 

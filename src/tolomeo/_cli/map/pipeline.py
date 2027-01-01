@@ -336,8 +336,8 @@ class MapPipeline:
         ``gls_map(scan, geometry, inv_noise, ...)`` with the fields of ``config.mapmaking``.
 
         ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
-        ``error_sims``, ``seed`` and ``workers`` map one to one onto the arguments of
-        ``gls_map`` (same names).
+        ``error_sims``, ``error_from``, ``seed`` and ``workers`` map one to one onto the
+        arguments of ``gls_map`` (same names).
         """
         return gls_map(
             scan=scan,
@@ -350,6 +350,7 @@ class MapPipeline:
             maxiter=self.config.mapmaking.maxiter,
             min_hits_frac=self.config.mapmaking.min_hits_frac,
             error_sims=self.config.mapmaking.error_sims,
+            error_from=self.config.mapmaking.error_from,
             seed=self.config.mapmaking.seed,
             workers=self.config.mapmaking.workers,
         )

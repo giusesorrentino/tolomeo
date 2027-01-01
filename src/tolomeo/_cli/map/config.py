@@ -112,6 +112,9 @@ Example::
       error_sims: 30                 # optional: error of every pixel (ERROR) from 30
                                      #   simulations of the noise, each one as long as
                                      #   the map
+      error_from: spectra            # spectra | data: the noise of the simulations is
+                                     #   drawn from the spectra, or is the one of the
+                                     #   data with a random sign in every subscan
       seed: 1                        # seed of the simulations, as above (SIMSEED)
       workers: -1                    # -1 = all the cores
 
@@ -171,7 +174,7 @@ from ..._lib.units import (
     _is_flux_per_beam,
     _to_unit,
 )
-from ..._typing import IfExists, ResidualNorm, SolarSystemBody, Solver
+from ..._typing import ErrorFrom, IfExists, ResidualNorm, SolarSystemBody, Solver
 from ...calibration._gain import AntennaGain, _as_gain
 from ...coordinates._ephemeris import _SRT_LOCATION
 from ...io import read_scan
@@ -295,9 +298,10 @@ class MapMakingConfig(BaseModel):
     The solver (arguments of ``gls_map``).
 
     ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
-    ``error_sims`` and ``seed`` have the meaning and the defaults of ``gls_map``. ``workers`` follows the convention of
-    ``gls_map``: None is one thread, -1 is all the cores; ``estimate_inverse_noise``
-    uses it too. ``initial_map`` is not exposed yet.
+    ``error_sims``, ``error_from`` and ``seed`` have the meaning and the defaults of
+    ``gls_map``. ``workers`` follows the convention of ``gls_map``: None is one thread, -1
+    is all the cores; ``estimate_inverse_noise`` uses it too. ``initial_map`` is not
+    exposed yet.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -308,6 +312,7 @@ class MapMakingConfig(BaseModel):
     maxiter: int = Field(default=300, gt=0)
     min_hits_frac: float | None = Field(default=None, ge=0, lt=1)
     error_sims: int | None = Field(default=None, ge=2)
+    error_from: ErrorFrom = "spectra"
     seed: int | None = 1
     workers: int | None = -1
 
