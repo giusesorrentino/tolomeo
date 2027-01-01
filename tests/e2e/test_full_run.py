@@ -14,11 +14,13 @@ from astropy.io import fits
 from tests.common import (
     DEC0,
     DETECTOR_IDS,
+    N_DET,
     RA0,
     make_scan,
     pixelized_source,
     with_signal,
     write_map_yaml,
+    write_scan_dir,
     write_skydip,
 )
 from tolomeo._cli import main
@@ -75,14 +77,18 @@ def _write_observation(folder, text):
     sky, signal = pixelized_source(scan, GEOMETRY, AMPLITUDE)
     scan = with_signal(scan, RESPONSIVITY * (signal + scan.tod.signal))
 
+    _write_cal_dir(folder)
+    return sky, write_map_yaml(folder, text, scan)
+
+
+def _write_cal_dir(folder):
+    """Write a skydip of detectors with the same responsivity in ``folder/cal``."""
     cal_dir = folder / "cal"
     cal_dir.mkdir(parents=True)
     el = np.linspace(np.deg2rad(20), np.deg2rad(80), 200)
     t_sky = T_ATM * (1 - np.exp(-TAU_ATM / np.sin(el)))
     skydip = 3.0 + RESPONSIVITY * t_sky[:, None] * np.ones(len(DETECTOR_IDS))
     write_skydip(cal_dir / "skydip.fits", el, skydip, DETECTOR_IDS)
-
-    return sky, write_map_yaml(folder, text, scan)
 
 
 def test_full_run(tmp_path):
@@ -109,6 +115,67 @@ def test_full_run(tmp_path):
         assert header["OBJECT"] == "synthetic"
         assert header["TELESCOP"] == "SRT"
         assert list(hdul["CONFIG"].data["LINE"]) == MAP_YAML.splitlines()
+
+        image, hits = hdul["SCI"].data, hdul["HITS"].data
+        observed = hits >= 5
+        assert np.abs(image[observed] - sky[observed]).max() < 0.02 * AMPLITUDE
+
+
+def _write_crossed_scans(folder, text):
+    """
+    As ``_write_observation``, with two scans, ``folder/tod`` along RA and
+    ``folder/dec/tod`` along Dec, and with what the destriper removes: an atmosphere that
+    changes by about 1 K in a subscan, and an offset per subscan and detector.
+    """
+    rng = np.random.default_rng(5)
+    scans = []
+    for k in range(2):
+        scan = make_scan(noise_rms=0.02, n_subscans=12, seed=k)
+        coords = scan.pointing
+        if k == 1:  # turned by 90 degrees around the centre, after the first
+            ra = RA0 + (coords.dec - DEC0) / np.cos(DEC0)
+            dec = DEC0 + (coords.ra - RA0) * np.cos(DEC0)
+            coords = coords.model_copy(update={"ra": ra, "dec": dec})
+            scan.tod.time[:] += 1 / 24
+        scan = scan.model_copy(update={"pointing": coords})
+
+        sky, signal = pixelized_source(scan, GEOMETRY, AMPLITUDE)
+        atmosphere = np.cumsum(rng.normal(0.0, 0.06, scan.tod.n_samples))[:, None]
+        segments = scan.tod.segments
+        offsets = rng.normal(0.0, 3.0, (len(segments) - 1, N_DET))
+        offsets = np.repeat(offsets, np.diff(segments), axis=0)
+        signal += atmosphere + offsets + scan.tod.signal
+        scans.append(with_signal(scan, RESPONSIVITY * signal))
+
+    _write_cal_dir(folder)
+    write_scan_dir(folder / "dec", scans[1])
+    return sky, write_map_yaml(folder, text, scans[0])
+
+
+@pytest.mark.parametrize("method", ["binned", "gls"])
+def test_full_run_with_the_destriper(tmp_path, method):
+    # Verify that the sky comes back, in kelvin, with an atmosphere and offsets much
+    # larger than the noise, and that the FITS file says how the map was made.
+    text = MAP_YAML.split("filtering:\n")[0].replace(
+        "    - path: tod\n", "    - path: tod\n    - path: dec/tod\n"
+    )
+    text += "destriper:\n  mask:\n    type: radius\n    radius: 0.9\n"
+    text += "output:\n  path: out/map.fits\n"
+    text += f"mapmaking:\n  method: {method}\n  workers: 1\n"
+    if method == "gls":
+        text += "  tol: 1.0e-5\npatch:\n  where: both\nnoise:\n  nperseg: 128\n"
+    sky, config = _write_crossed_scans(tmp_path, text)
+
+    code = main(["map", str(config)])
+
+    assert code == 0
+    with fits.open(tmp_path / "out" / "map.fits") as hdul:
+        header = hdul["MAPMAKING"].header
+        assert header["SOLVER"] == {"binned": "binned", "gls": "cg"}[method]
+        assert header["DESTRIPE"]
+        assert header["DSMODES"] == 1
+        assert header["DSCONV"]
+        assert hdul["SCI"].header["BUNIT"] == "K"
 
         image, hits = hdul["SCI"].data, hdul["HITS"].data
         observed = hits >= 5
