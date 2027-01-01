@@ -49,7 +49,7 @@ Example::
       projection: sin                # sin | tan | zea
       center: auto                   # auto = the FITS headers, or [ra, dec] in degrees
 
-    calibration:                     # optional, applied before `filtering`
+    calibration:                     # optional, applied after `filtering`
       skydip:                        # GAIN_CAL directories, single FITS files or both,
         - ~/Developer/ROMA_DATA/JUPITER/CAL  # of the same night; one path without the
                                      #   list is also accepted
@@ -74,6 +74,24 @@ Example::
       steps:
         - type: baseline
         - type: common_mode
+
+    # destriper:                     # optional: destripe, for an extended source with
+                                     #   scans along two directions. On the calibrated
+                                     #   TOD, in place of `filtering`; `destriper:`
+                                     #   alone uses the defaults
+    #   equalize_gains: true         # first the same response to the atmosphere in all
+                                     #   the detectors
+    #   common_mode: true            # the atmosphere, the same in all the detectors
+    #   n_modes: 2                   # common modes, default 1: the others have a
+                                     #   coefficient per detector
+    #   baseline_length: 10          # s; default: one offset per subscan
+    #   mask:                        # the source, out of the gains, of the weights of
+    #     type: radius               #   the detectors and of the plane of the background;
+                                     #   default: none
+    #     radius: 9                  # arcmin
+    #   residual_norm: plain         # plain | preconditioned | m_inverse
+    #   tol: 1.0e-6
+    #   maxiter: 300
 
     patch:                           # optional, after `filtering`: Scan.patch; `patch:`
       mode: constrained              #   alone uses the defaults. constrained | spline
@@ -104,6 +122,8 @@ Example::
           order: 2
 
     mapmaking:                       # arguments of gls_map
+      method: gls                    # gls | binned: how the map is made, with or
+                                     #   without the destriper
       solver: cg                     # cg | minres
       residual_norm: plain           # plain | preconditioned | m_inverse
       tol: 1.0e-3
@@ -180,7 +200,7 @@ from ...coordinates._ephemeris import _SRT_LOCATION
 from ...io import read_scan
 from ...io._map import check_fits_suffix
 from ...map import MapGeometry
-from ...masks._masks import Mask
+from ...masks._masks import Mask, RadiusMask
 from ...processing import FilteringConfig, FrequencyFilter
 from ...scan import Scan, ScanSpec
 from .._yaml import (
@@ -293,9 +313,44 @@ class NoiseConfig(BaseModel):
         return self
 
 
+class DestriperConfig(BaseModel):
+    """
+    The destriper (arguments of ``destripe``), for an extended source.
+
+    With the section, the offsets of the detectors and the common modes are found on the
+    calibrated TOD, not cleaned, and removed before the map, which is the one of
+    ``mapmaking.method``. All the keys but ``equalize_gains`` have the meaning and the
+    defaults of ``destripe``; ``mask`` has the same keys as ``filtering.mask``, of type
+    ``radius``. The threads are ``mapmaking.workers``.
+
+    ``equalize_gains`` runs the function with the same name before: the first common mode
+    is the same for all the detectors, so they need the same response to the atmosphere.
+    Defaults to ``true``. ``mask`` leaves the source out of it too, and of the noise
+    spectra that give the weights of the detectors, which do not use ``noise``.
+
+    Without the section there is no destriper; ``destriper:`` alone uses the defaults.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    equalize_gains: bool = True
+    common_mode: bool = True
+    n_modes: int = Field(default=1, ge=1)
+    baseline_length: float | None = Field(default=None, gt=0)
+    mask: RadiusMask | None = None
+    residual_norm: ResidualNorm = "plain"
+    tol: float = Field(default=1e-6, gt=0)
+    maxiter: int = Field(default=300, gt=0)
+
+
 class MapMakingConfig(BaseModel):
     """
-    The solver (arguments of ``gls_map``).
+    How the map is made (arguments of ``gls_map``).
+
+    ``method`` is ``gls`` or ``binned``, the mean of the samples of every pixel: with
+    ``destriper`` it is ``destriped_map``, which also takes ``min_hits_frac``,
+    ``error_sims`` and ``seed``, and without it ``binned_map``, which takes none of the
+    other keys but ``workers``. Defaults to ``gls``.
 
     ``solver``, ``residual_norm``, ``tol``, ``maxiter``, ``min_hits_frac``,
     ``error_sims``, ``error_from`` and ``seed`` have the meaning and the defaults of
@@ -306,6 +361,7 @@ class MapMakingConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    method: Literal["gls", "binned"] = "gls"
     solver: Solver = "cg"
     residual_norm: ResidualNorm = "plain"
     tol: float = Field(default=1e-3, gt=0)
@@ -535,6 +591,7 @@ class MapConfig(BaseModel):
     geometry: MapGeometry
     calibration: CalibrationConfig | None = None
     filtering: FilteringConfig | None = None
+    destriper: DestriperConfig | None = None
     patch: PatchConfig | None = None
     noise: NoiseConfig = Field(default_factory=NoiseConfig)
     mapmaking: MapMakingConfig = Field(default_factory=MapMakingConfig)
@@ -578,6 +635,79 @@ class MapConfig(BaseModel):
 
         start = "rad" if self.calibration is None else "K"
         _conversion_factor(start, self.output.unit, gain=gain)
+
+        return self
+
+    @model_validator(mode="after")
+    def _destriper_and_method(self) -> Self:
+        """
+        Check the sections that depend on each other: ``destriper`` and
+        ``mapmaking.method`` with the rest of the YAML file.
+
+        With ``method: binned`` the map does not use:
+
+        * ``noise``, ``patch`` and, of ``mapmaking``, ``solver``, ``residual_norm``,
+          ``tol``, ``maxiter`` and ``error_from``, which are only of ``gls_map``;
+        * without ``destriper``, also ``min_hits_frac``, ``error_sims`` and ``seed``,
+          which ``binned_map`` does not have.
+
+        To write one of them is an error, so that nobody believes that it has an effect.
+        The keys that are not written have their default value and are not in the
+        ``model_fields_set`` of their section: they are fine.
+
+        Raises
+        ------
+        ValueError
+            If a key that the map does not use is written in the YAML file, or if
+            ``destriper.common_mode`` is true without ``calibration``: the common mode is
+            the same for all the detectors only in kelvin.
+
+        Warns
+        -----
+        UserWarning
+            If ``filtering`` has steps with a ``destriper``, which cannot give back the
+            sky that they remove; or if, with a ``destriper`` and ``method: gls``,
+            ``patch`` does not fill the flagged samples: the common mode is not measured
+            there, and the TOD has a step at their edges.
+        """
+        if self.destriper is not None:
+            if self.destriper.common_mode and self.calibration is None:
+                raise ValueError(
+                    "`destriper.common_mode` needs the `calibration` section: the common "
+                    "mode is the same for all the detectors only in kelvin. Add it, or "
+                    "set `destriper.common_mode: false`."
+                )
+            if self.filtering is not None and self.filtering.steps:
+                _warn(
+                    "The steps of `filtering` remove sky that the destriper cannot give "
+                    "back: with `destriper` the TOD should not be filtered."
+                )
+            if self.mapmaking.method == "gls" and (
+                self.patch is None or self.patch.where == "gap"
+            ):
+                _warn(
+                    "The flagged samples are not filled: the destriper does not measure "
+                    "the common mode there, and the TOD of the GLS map has a step at "
+                    "their edges. Use a `patch` section with `where: both` (or `flag`)."
+                )
+        if self.mapmaking.method != "gls":
+            ignored = {"solver", "residual_norm", "tol", "maxiter", "error_from"}
+            if self.destriper is None:
+                ignored |= {"min_hits_frac", "error_sims", "seed"}
+            unused = ignored & self.mapmaking.model_fields_set
+            if self.patch is not None:
+                unused |= {"patch"}
+            if self.noise.model_fields_set:
+                unused |= {"noise"}
+
+            if unused:
+                listed = ", ".join(f"`{name}`" for name in sorted(unused))
+                destriper = "without" if self.destriper is None else "with"
+                raise ValueError(
+                    f"With `mapmaking.method: {self.mapmaking.method}` and {destriper} "
+                    f"`destriper` the map does not use {listed}: remove from the YAML "
+                    "file what is not used."
+                )
 
         return self
 
@@ -772,6 +902,12 @@ class MapConfig(BaseModel):
                             "removes nothing: the atmosphere stays in the map."
                         )
 
+        # the `destriper` field is optional: without it there is no destriper, and an
+        # empty section (`destriper:` alone) means the default values
+        destriper = None
+        if "destriper" in raw:
+            destriper = DestriperConfig(**(raw["destriper"] or {}))
+
         # the `patch` field is optional: without it the scan is not patched, and an
         # empty section (`patch:` alone) means the default values
         patch = None
@@ -875,6 +1011,7 @@ class MapConfig(BaseModel):
             geometry=geometry,
             calibration=calibration,
             filtering=filtering,
+            destriper=destriper,
             patch=patch,
             noise=noise,
             mapmaking=mapmaking,

@@ -22,6 +22,7 @@ from tests.common import (
 )
 from tolomeo._cli.map.config import (
     CalibrationConfig,
+    DestriperConfig,
     LocationConfig,
     MapConfig,
     MapMakingConfig,
@@ -30,12 +31,26 @@ from tolomeo._cli.map.config import (
     PatchConfig,
 )
 from tolomeo._cli.map.pipeline import MapPipeline
-from tolomeo.calibration import AntennaGain, Calibrator
+from tolomeo.calibration import (
+    AntennaGain,
+    Calibrator,
+    antenna_temperature,
+    equalize_gains,
+    skydip_responsivity,
+)
 from tolomeo.coordinates._ephemeris import _SRT_LOCATION
 from tolomeo.instrument import Bandpass
-from tolomeo.io import read_map
+from tolomeo.io import read_map, read_skydip
 from tolomeo.map import MapGeometry
-from tolomeo.mapmaking import MapResult, estimate_inverse_noise
+from tolomeo.mapmaking import (
+    MapResult,
+    binned_map,
+    destripe,
+    destriped_map,
+    estimate_inverse_noise,
+    gls_map,
+    remove_baselines,
+)
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Baseline, FilteringConfig
 
@@ -337,9 +352,10 @@ def test_run_writes_the_seeds(tmp_path):
     assert len({header["PATCHSD"], header["FILLSD"], seed}) == 3
 
 
-def test_make_map_passes_the_options(tmp_path, monkeypatch):
-    # Check that every field of config.mapmaking reaches gls_map.
+def test_gls_map_passes_the_options(tmp_path, monkeypatch):
+    # Check that every field of config.mapmaking, but the method, reaches gls_map.
     options = MapMakingConfig(
+        method="gls",
         solver="minres",
         residual_norm="m_inverse",
         tol=1e-4,
@@ -357,9 +373,148 @@ def test_make_map_passes_the_options(tmp_path, monkeypatch):
         "tolomeo._cli.map.pipeline.gls_map", lambda **kwargs: received.update(kwargs)
     )
 
-    MapPipeline(config)._make_map(config.scan, None, None)
+    MapPipeline(config)._gls_map(config.scan, None, None)
 
-    assert received.items() >= options.model_dump().items()
+    assert received.items() >= options.model_dump(exclude={"method"}).items()
+
+
+# what `destriper` and `mapmaking.method` change
+_MASK = RadiusMask(radius=0.4)
+_DESTRIPER = DestriperConfig(mask=_MASK, tol=1e-4)
+_BINNED = MapMakingConfig(method="binned", workers=1)
+
+
+def _config_of_two_passes(tmp_path, **kwargs):
+    """
+    A config with a calibration and without ``noise``, on a scan with an atmosphere that
+    the detectors see with different gains, and with some flagged samples.
+    """
+    scan = make_two_passes()
+    rng = np.random.default_rng(7)
+    atmosphere = np.cumsum(rng.normal(0.0, 0.5, scan.tod.n_samples))[:, None]
+    scan.tod.signal[:] += atmosphere * np.array([1.05, 0.9, 1.0, 1.05])
+    scan.tod.flags[300:320] = False
+    calibration = CalibrationConfig(skydip=_skydip_dir(tmp_path), **_ATMOSPHERE)
+    fields = {"scan": scan, "calibration": calibration, "noise": NoiseConfig()}
+    return _config(tmp_path, **(fields | kwargs))
+
+
+def _calibrated(config):
+    responsivity = skydip_responsivity(
+        read_skydip(config.calibration.skydip), **_ATMOSPHERE
+    )
+    return antenna_temperature(
+        config.scan, responsivity, tau_atm=_ATMOSPHERE["tau_atm"]
+    )
+
+
+def _destriped(config):
+    """The scan with equal gains, its weights and its offsets, without the pipeline."""
+    scan = equalize_gains(_calibrated(config), GEOMETRY, mask=_MASK)
+    weights = estimate_inverse_noise(scan, mask=_MASK, geometry=GEOMETRY, workers=1)
+    return scan, weights, destripe(scan, GEOMETRY, weights, mask=_MASK, tol=1e-4)
+
+
+def test_run_binned(tmp_path):
+    config = _config_of_two_passes(tmp_path, mapmaking=_BINNED)
+
+    result = MapPipeline(config).run()
+
+    expected = binned_map(_calibrated(config), GEOMETRY)
+    np.testing.assert_allclose(result.image, expected.image, rtol=1e-10)
+    header = fits.getheader(config.output.path, "MAPMAKING")
+    assert header["SOLVER"] == "binned"
+    assert not {"NPERSEG", "GLSTOL", "MAXITER"} & set(header)
+
+
+def test_run_destriper_binned(tmp_path):
+    # The offsets are removed once, with the weights of the scan that has them.
+    mapmaking = _BINNED.model_copy(update={"error_sims": 2, "seed": 3})
+    config = _config_of_two_passes(tmp_path, destriper=_DESTRIPER, mapmaking=mapmaking)
+
+    result = MapPipeline(config).run()
+
+    scan, weights, baselines = _destriped(config)
+    expected = destriped_map(scan, GEOMETRY, baselines, weights, error_sims=2, seed=3)
+    np.testing.assert_allclose(result.image, expected.image, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(result.error, expected.error, rtol=1e-6)
+    header = fits.getheader(config.output.path, "MAPMAKING")
+    assert header["NPERSEG"] == weights.nperseg
+    assert not {"GLSTOL", "MAXITER"} & set(header)
+
+
+def test_run_destriper_gls(tmp_path):
+    # The patch and the noise of `noise` come after the offsets are removed.
+    config = _config_of_two_passes(
+        tmp_path,
+        destriper=_DESTRIPER,
+        patch=PatchConfig(where="both"),
+        noise=NoiseConfig(nperseg=64, leave_one_out=False),
+        mapmaking=MapMakingConfig(tol=1e-3, workers=1),
+    )
+
+    result = MapPipeline(config).run()
+
+    scan, _, baselines = _destriped(config)
+    clean = remove_baselines(scan, baselines).patch(where="both")
+    inv_noise = estimate_inverse_noise(clean, nperseg=64)
+    expected = gls_map(clean, GEOMETRY, inv_noise, tol=1e-3)
+    np.testing.assert_allclose(result.image, expected.image, rtol=1e-6, atol=1e-9)
+    header = fits.getheader(config.output.path, "MAPMAKING")
+    assert header["NPERSEG"] == 64
+    assert header["GLSTOL"] == 1e-3
+
+
+def test_equalize_gains_only_if_asked(tmp_path):
+    destriper = DestriperConfig(equalize_gains=False)
+    config = _config_of_two_passes(tmp_path, destriper=destriper, mapmaking=_BINNED)
+
+    assert MapPipeline(config)._equalize_gains(config.scan) is config.scan
+
+
+def test_destripe_passes_the_options(tmp_path, monkeypatch):
+    # Check that every field of config.destriper, but `equalize_gains`, reaches destripe.
+    options = DestriperConfig(
+        equalize_gains=False,
+        common_mode=False,
+        n_modes=2,
+        baseline_length=0.5,
+        mask=_MASK,
+        residual_norm="m_inverse",
+        tol=1e-3,
+        maxiter=40,
+    )
+    assert options.model_fields_set == set(DestriperConfig.model_fields)
+    config = _config_of_two_passes(tmp_path, destriper=options, mapmaking=_BINNED)
+    received = {}
+    monkeypatch.setattr(
+        "tolomeo._cli.map.pipeline.destripe",
+        lambda *args, **kwargs: received.update(kwargs),
+    )
+
+    MapPipeline(config)._destripe(config.scan, None)
+
+    expected = {name: getattr(options, name) for name in DestriperConfig.model_fields}
+    del expected["equalize_gains"]
+    assert received == expected | {"workers": 1}
+
+
+def test_destriped_map_passes_the_options(tmp_path, monkeypatch):
+    options = {"min_hits_frac": 0.2, "error_sims": 3, "seed": 7, "workers": 2}
+    config = _config_of_two_passes(
+        tmp_path,
+        destriper=_DESTRIPER,
+        mapmaking=MapMakingConfig(method="binned", **options),
+    )
+    received = {}
+    monkeypatch.setattr(
+        "tolomeo._cli.map.pipeline.destriped_map",
+        lambda *args, **kwargs: received.update(kwargs),
+    )
+
+    MapPipeline(config)._destriped_map(config.scan, None, None)
+
+    assert received == options
 
 
 def test_patch_without_patch_returns_the_scan(tmp_path):

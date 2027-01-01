@@ -2,10 +2,20 @@ import logging
 import time
 
 from ..._lib.messages import _warn
-from ...calibration import antenna_temperature, skydip_responsivity
+from ...calibration import antenna_temperature, equalize_gains, skydip_responsivity
 from ...io import output_path, read_skydip, write_map
 from ...map import MapGeometry
-from ...mapmaking import InverseNoise, MapResult, estimate_inverse_noise, gls_map
+from ...mapmaking import (
+    Baselines,
+    InverseNoise,
+    MapResult,
+    binned_map,
+    destripe,
+    destriped_map,
+    estimate_inverse_noise,
+    gls_map,
+    remove_baselines,
+)
 from ...mapmaking._noise import LeaveOneOutError
 from ...masks._masks import RadiusMask
 from ...processing import process_tod
@@ -21,9 +31,15 @@ class MapPipeline:
 
     ``MapConfig.from_yaml`` has already read the scan (``read_scan``) and built the
     geometry (``MapGeometry``), so they are ``config.scan`` and ``config.geometry``. The
-    steps of the run are methods, one per stage of ``process_tod ->
-    estimate_inverse_noise -> gls_map -> write_map``, so that each one can be called (and
-    tested) alone.
+    steps of the run are methods, one per stage, so that each one can be called (and
+    tested) alone. After ``process_tod`` and the calibration they depend on the
+    ``destriper`` section and on ``mapmaking.method``:
+
+    * no destriper, ``gls``: ``patch -> estimate_inverse_noise -> gls_map``;
+    * no destriper, ``binned``: ``binned_map``;
+    * destriper, ``binned``: ``equalize_gains -> destripe -> destriped_map``;
+    * destriper, ``gls``: ``equalize_gains -> destripe -> remove_baselines``, then as
+      without the destriper.
     """
 
     def __init__(self, config: MapConfig) -> None:
@@ -51,17 +67,40 @@ class MapPipeline:
             output_path(out.plot, out.if_exists)
 
         scan = self.config.scan
-        if self.config.filtering is not None and self.config.filtering.steps:
-            scan = self._clean(scan, self.config.geometry)
+        config = self.config
+        if config.filtering is not None and config.filtering.steps:
+            scan = self._clean(scan, config.geometry)
         scan = self._calibrate(scan)
-        scan = self._patch(scan)
-        inv_noise = self._estimate_noise(scan)
-        header = self._header(self.config.scan)
-        calibration = self._calibration_keywords()
-        # after the noise estimate: NPERSEG is the value used, also when it is automatic
-        mapmaking = self._mapmaking_keywords(self.config.scan, inv_noise)
-        result = self._make_map(scan, self.config.geometry, inv_noise)
+        inv_noise = None
 
+        if config.destriper:
+            scan = self._equalize_gains(scan)
+            # only for the weights of the detectors: not `noise`, which is for gls_map
+            inv_noise = estimate_inverse_noise(
+                scan,
+                mask=config.destriper.mask,
+                geometry=config.geometry,
+                workers=config.mapmaking.workers,
+            )
+            baselines = self._destripe(scan, inv_noise)
+
+        method = config.mapmaking.method
+        if method == "gls":
+            if config.destriper:
+                scan = remove_baselines(scan, baselines)
+            scan = self._patch(scan)
+            inv_noise = self._estimate_noise(scan)
+            result = self._gls_map(scan, config.geometry, inv_noise)
+        elif method == "binned" and config.destriper:
+            result = self._destriped_map(scan, baselines, inv_noise)
+        else:
+            result = self._binned_map(scan)
+
+        header = self._header(scan)
+        calibration = self._calibration_keywords()
+
+        # after the noise estimate: NPERSEG is the value used, also when it is automatic
+        mapmaking = self._mapmaking_keywords(config.scan, inv_noise)
         unit = self.config.output.unit
         gain = None if self.config.calibration is None else self.config.calibration.gain
         if unit is not None:
@@ -137,23 +176,24 @@ class MapPipeline:
                 keywords["TAUSCAN"] = (tau_scan, "Zenith opacity of the correction")
         return keywords
 
-    def _mapmaking_keywords(self, scan: Scan, inv_noise: InverseNoise) -> dict:
+    def _mapmaking_keywords(self, scan: Scan, inv_noise: InverseNoise | None) -> dict:
         """
         FITS keywords of the run, in the ``"MAPMAKING"`` extension of the map.
 
         ``write_map`` writes those of the solver first (``NITER``, ``RESID``,
         ``CONVERGD``, ``SOLVER``) and the seeds of the fills; these follow: ``NDET``
         (detectors read), ``PATCH`` and, with a ``patch`` section, ``PATCHMOD`` and ``PATCHWHR``,
-        ``NPERSEG`` (from ``inv_noise``: the value used, also when
-        ``noise.nperseg`` is ``auto``), ``GLSTOL``, ``MAXITER`` and, if set,
-        ``MINHITS``.
+        ``NPERSEG`` (from ``inv_noise``, if any: the value used, also when
+        ``noise.nperseg`` is ``auto``), with ``method: gls`` ``GLSTOL`` and ``MAXITER``
+        and, if set, ``MINHITS``.
 
         Parameters
         ----------
         scan : :class:`~tolomeo.scan.Scan`
             The scan read, for the number of detectors.
-        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
-            The noise model of the map, for its ``nperseg``.
+        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise` or None
+            The noise model of the map, for its ``nperseg``. None for the binned map
+            without the destriper, which has none.
 
         Returns
         -------
@@ -170,12 +210,14 @@ class MapPipeline:
             keywords["PATCHMOD"] = (config.patch.mode, "How the holes are filled")
             keywords["PATCHWHR"] = (config.patch.where, "Holes filled: gap, flag, both")
 
-        keywords["NPERSEG"] = (inv_noise.nperseg, "Samples per noise block")
-        keywords["GLSTOL"] = (config.mapmaking.tol, "Tolerance of the solver")
-        keywords["MAXITER"] = (
-            config.mapmaking.maxiter,
-            "Maximum iterations of the solver",
-        )
+        if inv_noise is not None:
+            keywords["NPERSEG"] = (inv_noise.nperseg, "Samples per noise block")
+        if config.mapmaking.method == "gls":
+            keywords["GLSTOL"] = (config.mapmaking.tol, "Tolerance of the solver")
+            keywords["MAXITER"] = (
+                config.mapmaking.maxiter,
+                "Maximum iterations of the solver",
+            )
         if config.mapmaking.min_hits_frac is not None:
             keywords["MINHITS"] = (
                 config.mapmaking.min_hits_frac,
@@ -242,6 +284,97 @@ class MapPipeline:
         )
 
         return scan
+
+    def _equalize_gains(self, scan: Scan) -> Scan:
+        """
+        :func:`~tolomeo.calibration.equalize_gains` with ``config.geometry`` and
+        ``config.destriper.mask``.
+
+        ``scan`` is calibrated and not cleaned. With ``destriper.equalize_gains`` False
+        it returns ``scan`` itself.
+        """
+        return (
+            equalize_gains(scan, self.config.geometry, mask=self.config.destriper.mask)
+            if self.config.destriper.equalize_gains
+            else scan
+        )
+
+    def _destripe(self, scan: Scan, inv_noise: InverseNoise) -> Baselines:
+        """
+        ``destripe(scan, geometry, inv_noise, ...)`` with the fields of
+        ``config.destriper``.
+
+        All the fields but ``equalize_gains`` map one to one onto its arguments (same
+        names); the threads are ``config.mapmaking.workers``.
+
+        Parameters
+        ----------
+        scan : :class:`~tolomeo.scan.Scan`
+            From :meth:`_equalize_gains`.
+        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
+            Noise model of ``scan``, for the weights of the detectors.
+
+        Returns
+        -------
+        :class:`~tolomeo.mapmaking.Baselines`
+            The offsets and the common modes, for ``remove_baselines`` or
+            :meth:`_destriped_map`.
+        """
+        destriper = self.config.destriper
+        return destripe(
+            scan,
+            self.config.geometry,
+            inv_noise,
+            common_mode=destriper.common_mode,
+            n_modes=destriper.n_modes,
+            baseline_length=destriper.baseline_length,
+            mask=destriper.mask,
+            residual_norm=destriper.residual_norm,
+            tol=destriper.tol,
+            maxiter=destriper.maxiter,
+            workers=self.config.mapmaking.workers,
+        )
+
+    def _destriped_map(
+        self, scan: Scan, baselines: Baselines, inv_noise: InverseNoise
+    ) -> MapResult:
+        """
+        ``destriped_map(scan, geometry, baselines, inv_noise, ...)``: the map of
+        ``method: binned`` with the destriper.
+
+        ``min_hits_frac``, ``error_sims``, ``seed`` and ``workers`` of
+        ``config.mapmaking`` map one to one onto its arguments (same names).
+
+        Parameters
+        ----------
+        scan : :class:`~tolomeo.scan.Scan`
+            The scan given to :meth:`_destripe`, with the offsets still in it:
+            ``destriped_map`` removes them.
+        baselines : :class:`~tolomeo.mapmaking.Baselines`
+            From :meth:`_destripe`.
+        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
+            The one given to :meth:`_destripe`.
+        """
+        mapmaking = self.config.mapmaking
+        return destriped_map(
+            scan,
+            self.config.geometry,
+            baselines,
+            inv_noise,
+            min_hits_frac=mapmaking.min_hits_frac,
+            error_sims=mapmaking.error_sims,
+            seed=mapmaking.seed,
+            workers=mapmaking.workers,
+        )
+
+    def _binned_map(self, scan: Scan) -> MapResult:
+        """
+        ``binned_map(scan, geometry, workers=...)``: the map of ``method: binned``
+        without the destriper.
+        """
+        return binned_map(
+            scan, self.config.geometry, workers=self.config.mapmaking.workers
+        )
 
     def _patch(self, scan: Scan) -> Scan:
         """
@@ -329,7 +462,7 @@ class MapPipeline:
                 scan, mask=None, leave_one_out=False, **arguments
             )
 
-    def _make_map(
+    def _gls_map(
         self, scan: Scan, geometry: MapGeometry, inv_noise: InverseNoise
     ) -> MapResult:
         """

@@ -1,4 +1,5 @@
 import copy
+import inspect
 import sys
 import warnings
 
@@ -21,6 +22,7 @@ from tests.common import (
 from tolomeo._cli._yaml import BandpassConfig
 from tolomeo._cli.map.config import (
     CalibrationConfig,
+    DestriperConfig,
     LocationConfig,
     MapConfig,
     MapMakingConfig,
@@ -34,6 +36,7 @@ from tolomeo.coordinates._transforms import radec2xy, xy2radec
 from tolomeo.instrument import Bandpass as Passband
 from tolomeo.io import write_gain
 from tolomeo.map import MapGeometry
+from tolomeo.mapmaking import destripe
 from tolomeo.masks import RadiusMask
 from tolomeo.processing import Bandpass, Lowpass
 
@@ -129,9 +132,135 @@ def test_from_yaml_patch_section(tmp_path, text, expected):
     assert config.patch == expected
 
 
+def test_destriper_config_has_the_defaults_of_destripe():
+    options = DestriperConfig().model_dump()
+    assert options.pop("equalize_gains") is True
+
+    parameters = inspect.signature(destripe).parameters
+    assert options == {name: parameters[name].default for name in options}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"n_modes": 0},
+        {"baseline_length": 0},
+        {"tol": 0},
+        {"maxiter": 0},
+        {"mask": {"type": "sigma_clip"}},
+        {"error_sims": 2},  # of `mapmaking`
+    ],
+    ids=["n_modes", "baseline_length", "tol", "maxiter", "mask", "unknown"],
+)
+def test_destriper_config_invalid_value_raises(kwargs):
+    with pytest.raises(ValidationError):
+        DestriperConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("", None),
+        ("destriper:\n", DestriperConfig()),
+        (
+            "destriper:\n  n_modes: 2\n  mask:\n    type: radius\n    radius: 9\n",
+            DestriperConfig(n_modes=2, mask=RadiusMask(radius=9)),
+        ),
+    ],
+    ids=["absent", "empty", "keys"],
+)
+def test_from_yaml_destriper_section(tmp_path, text, expected):
+    calibration = "calibration:\n  skydip: cal\n  T_atm: 270\n  tau_atm: 0.16\n"
+    patch = "patch:\n  where: both\n"
+    text = MAP_YAML + calibration + patch + text
+
+    config = MapConfig.from_yaml(write_map_yaml(tmp_path, text))
+
+    assert config.destriper == expected
+
+
+# only what is required, and the sections that the tests of the destriper add to it
+_BARE_YAML = """\
+scan:
+  tods: tod
+  beammap: beammap.dat
+output:
+  path: out/map.fits
+"""
+_CALIBRATION = "calibration:\n  skydip: cal\n  T_atm: 270\n  tau_atm: 0.16\n"
+
+
+@pytest.mark.parametrize(
+    "text, unused",
+    [
+        ("mapmaking:\n  method: binned\n  tol: 1.0e-5\n", "without `destriper`.*`tol`"),
+        # the value of the default, but written: the user believes that it counts
+        ("mapmaking:\n  method: binned\n  solver: cg\n", "`solver`"),
+        (
+            "mapmaking:\n  method: binned\n  seed: 3\n  error_sims: 9\n",
+            "`error_sims`, `seed`",
+        ),
+        ("mapmaking:\n  method: binned\nnoise:\n  nperseg: 128\n", "`noise`"),
+        ("mapmaking:\n  method: binned\npatch:\n", "`patch`"),
+        (
+            _CALIBRATION
+            + "destriper:\nmapmaking:\n  method: binned\n  error_from: data\n",
+            "with `destriper`.*`error_from`",
+        ),
+    ],
+    ids=["tol", "default", "sims", "noise", "patch", "destriper"],
+)
+def test_from_yaml_key_that_the_map_does_not_use_raises(tmp_path, text, unused):
+    with pytest.raises(ValidationError, match=unused):
+        MapConfig.from_yaml(write_map_yaml(tmp_path, _BARE_YAML + text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mapmaking:\n  method: binned\n  workers: 2\n",
+        _CALIBRATION
+        + "destriper:\nmapmaking:\n  method: binned\n  error_sims: 2\n  seed: 3\n",
+        "destriper:\n  common_mode: false\nmapmaking:\n  method: binned\n",
+        _CALIBRATION + "destriper:\npatch:\n  where: flag\n",
+    ],
+    ids=["binned", "destriped", "without_common_mode", "destriper_gls"],
+)
+def test_from_yaml_destriper_and_method(tmp_path, text):
+    # Check that what the map uses is accepted, without warnings (they are errors here).
+    MapConfig.from_yaml(write_map_yaml(tmp_path, _BARE_YAML + text))
+
+
+def test_from_yaml_common_mode_without_calibration_raises(tmp_path):
+    path = write_map_yaml(tmp_path, _BARE_YAML + "destriper:\npatch:\n  where: both\n")
+
+    with pytest.raises(ValidationError, match="needs the `calibration` section"):
+        MapConfig.from_yaml(path)
+
+
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        ("patch:\n  where: gap\n", "flagged samples are not filled"),
+        ("", "flagged samples are not filled"),
+        (
+            "patch:\n  where: both\nfiltering:\n  steps:\n    - type: baseline\n",
+            "remove sky",
+        ),
+    ],
+    ids=["patch_gap", "no_patch", "filtering"],
+)
+def test_from_yaml_destriper_warns(tmp_path, text, match):
+    path = write_map_yaml(tmp_path, _BARE_YAML + _CALIBRATION + "destriper:\n" + text)
+
+    with pytest.warns(UserWarning, match=match):
+        MapConfig.from_yaml(path)
+
+
 def test_mapmaking_config_defaults():
     config = MapMakingConfig()
 
+    assert config.method == "gls"
     assert config.solver == "cg"
     assert config.residual_norm == "plain"
     assert config.tol == 1e-3
@@ -151,6 +280,7 @@ def test_mapmaking_config_defaults():
         {"min_hits_frac": 1.0},
         {"error_sims": 1},
         {"error_from": "subscans"},
+        {"method": "destriped"},
         {"residual_norm": "max"},
         {"solver": "gc"},
     ],
@@ -160,6 +290,7 @@ def test_mapmaking_config_defaults():
         "min_hits_frac",
         "error_sims",
         "error_from",
+        "method",
         "residual_norm",
         "solver",
     ],
