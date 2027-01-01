@@ -470,6 +470,21 @@ def test_run_destriper_gls(tmp_path):
     assert header["GLSTOL"] == 1e-3
 
 
+def test_prepare_does_not_depend_on_the_method(tmp_path):
+    # Also with `method: binned` the offsets are removed: `tolomeo gain` fits this scan.
+    config = _config_of_two_passes(tmp_path, destriper=_DESTRIPER, mapmaking=_BINNED)
+
+    scan, inv_noise = MapPipeline(config)._prepare()
+
+    with_offsets, _, baselines = _destriped(config)
+    expected = remove_baselines(with_offsets, baselines)
+    np.testing.assert_allclose(scan.tod.signal, expected.tod.signal, atol=1e-9)
+    expected_noise = MapPipeline(config)._estimate_noise(expected)
+    np.testing.assert_allclose(
+        inv_noise.inv_noiseps, expected_noise.inv_noiseps, rtol=1e-6
+    )
+
+
 @pytest.mark.parametrize("method", ["binned", "gls"])
 def test_run_passes_the_workers_to_every_step(tmp_path, monkeypatch, method):
     # Check that config.workers reaches every function of the run that has `workers`.

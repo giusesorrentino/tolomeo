@@ -228,6 +228,36 @@ def test_gain_from_yaml_band_without_path_raises(tmp_path):
         GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
 
 
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        ({"mjd": 60765.9}, "`mjd` only goes with `map`"),
+        ({"fit": {"radius": 60}}, "`fit.radius` only goes with `map`"),
+        (
+            {"source": {"flux": 2.1, "spectral_index": -0.7}},
+            "`source.spectral_index` only goes with `map`",
+        ),
+    ],
+    ids=["mjd", "radius", "spectral_index"],
+)
+def test_gain_config_keys_only_with_map(fields, match):
+    # The fit on the TOD does not use them; the fit on the map does.
+    fields = {"source": {"body": "mars"}} | fields
+
+    GainConfig(map="mars.fits", **fields)
+    with pytest.raises(ValidationError, match=match):
+        GainConfig(map_config="mars.yaml", **fields)
+
+
+def test_gain_from_yaml_map_config_relative_to_the_yaml_file(tmp_path):
+    text = "map_config: maps/mars.yaml\nsource:\n  body: mars\n"
+
+    config = GainConfig.from_yaml(_write_gain_yaml(tmp_path, text))
+
+    assert config.map_config == (tmp_path / "maps" / "mars.yaml").resolve()
+    assert config.map is None
+
+
 def test_gain_from_yaml_absolute_map(tmp_path):
     absolute = tmp_path / "elsewhere" / "mars.fits"
     text = f"map: {absolute}\nsource:\n  flux: 2.1\n  name: 3C84\n"
@@ -241,7 +271,9 @@ def test_gain_from_yaml_absolute_map(tmp_path):
     ("text", "match"),
     [
         ("", "is empty"),
-        ("source:\n  body: mars\n", "`map` is missing"),
+        ("mars.fits\n", "has no keys"),
+        ("source:\n  body: mars\n", "exactly one of `map`"),
+        (_GAIN_YAML + "map_config: mars.yaml\n", "exactly one of `map`"),
         (_GAIN_YAML + "freq: 90\n", "Extra inputs are not permitted"),
         (_GAIN_YAML + "  tb: 200\n", "Extra inputs are not permitted"),
         (_GAIN_YAML + "  flux: 2.1\n", "exactly one of `body`"),
@@ -249,7 +281,9 @@ def test_gain_from_yaml_absolute_map(tmp_path):
     ],
     ids=[
         "empty",
+        "no-keys",
         "no-map",
+        "map-and-map-config",
         "unknown-key",
         "unknown-key-in-source",
         "body-and-flux",

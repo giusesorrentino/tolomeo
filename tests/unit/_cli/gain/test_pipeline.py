@@ -2,11 +2,19 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.common import write_calibrator_map
+from tests.common import (
+    DETECTOR_IDS,
+    MAP_YAML,
+    make_scan,
+    write_calibrator_map,
+    write_map_yaml,
+    write_skydip,
+)
 from tolomeo._cli._yaml import BandpassConfig
+from tolomeo._cli.gain import pipeline
 from tolomeo._cli.gain.config import GainConfig
 from tolomeo._cli.gain.pipeline import GainPipeline
-from tolomeo.calibration import planet_flux
+from tolomeo.calibration import AntennaGain, Calibrator, planet_flux
 from tolomeo.instrument import Bandpass
 from tolomeo.io import read_gain
 
@@ -317,3 +325,105 @@ def test_run_gain_numbers_the_file_when_asked(tmp_path):
 
     assert output.read_text() == "old\n"
     assert read_gain(tmp_path / "gain_001.yaml") == result
+
+
+# -----------------------------------------------------------------------------
+# on the TOD: `map_config`
+# -----------------------------------------------------------------------------
+
+_CALIBRATED_YAML = f"""{MAP_YAML}
+calibration:
+  skydip: cal
+  T_atm: 267.0
+  tau_atm: 0.16
+  correct_opacity: false
+workers: 1
+"""
+
+
+def _write_map_yaml(folder, scan):
+    """
+    The YAML file of a map of ``scan``, with a skydip of responsivity 1: the calibrated TOD
+    is that of ``scan``.
+    """
+    el = np.linspace(np.deg2rad(20), np.deg2rad(80), 100)
+    t_sky = 267.0 * (1 - np.exp(-0.16 / np.sin(el)))
+    signal = t_sky[:, None] * np.ones(len(DETECTOR_IDS))
+    (folder / "cal").mkdir()
+    write_skydip(folder / "cal" / "skydip.fits", el, signal, DETECTOR_IDS)
+    return write_map_yaml(folder, _CALIBRATED_YAML, scan)
+
+
+@pytest.mark.parametrize(
+    ("source", "function", "expected"),
+    [
+        (
+            {"body": "uranus", "t_b": 120.0, "t_b_error": 3.0},
+            "fit_planet",
+            {"body": "uranus", "frequency": 90.0, "t_b": 120.0, "t_b_error": 3.0},
+        ),
+        (
+            {"flux": 2.1, "flux_error": 0.1, "diameter": 6.0},
+            "fit_source",
+            {"flux": 2.1, "flux_error": 0.1, "diameter": 6.0},
+        ),
+        (
+            {"flux": 2.1},
+            "fit_source",
+            {"flux": 2.1, "flux_error": None, "diameter": 0.0},
+        ),
+    ],
+    ids=["planet", "flux", "point-source"],
+)
+def test_run_gain_on_the_tod(tmp_path, monkeypatch, source, function, expected):
+    # The fit receives the scan of the YAML file of the map with its noise model, and the
+    # source with its options.
+    measured = AntennaGain(value=GAIN)
+    received = {}
+
+    def spied(scan, inv_noise, source, **kwargs):
+        first = "body" if function == "fit_planet" else "flux"
+        received.update({"scan": scan, "inv_noise": inv_noise, first: source} | kwargs)
+        return measured, None
+
+    monkeypatch.setattr(pipeline, function, spied)
+    scan = make_scan()
+    map_yaml = _write_map_yaml(tmp_path, scan)
+    config = GainConfig(
+        map_config=map_yaml,
+        source=source,
+        frequency=90.0,
+        fit={"fwhm": 20.0},
+        output={"gain": tmp_path / "gain.yaml"},
+    )
+
+    result = GainPipeline(config).run()
+
+    assert result == measured
+    np.testing.assert_allclose(received.pop("scan").tod.signal, scan.tod.signal)
+    assert received.pop("inv_noise").nperseg == 128
+    assert received == expected | {"fwhm": 20.0, "workers": 1}
+    assert not (tmp_path / "out").exists()  # no map
+    assert _provenance(tmp_path / "gain.yaml")["map_config"] == str(map_yaml)
+
+
+def test_run_gain_on_the_tod_takes_the_name_of_the_yaml(tmp_path, monkeypatch):
+    measured = AntennaGain(value=GAIN, source=Calibrator(name="SCAN", flux=2.1))
+    monkeypatch.setattr(
+        pipeline, "fit_source", lambda *args, **kwargs: (measured, None)
+    )
+    map_yaml = _write_map_yaml(tmp_path, make_scan())
+    config = GainConfig(map_config=map_yaml, source={"flux": 2.1, "name": "3C84"})
+
+    result = GainPipeline(config).run()
+
+    assert result.source == Calibrator(name="3C84", flux=2.1)
+
+
+def test_run_gain_on_the_tod_without_calibration_raises(tmp_path):
+    # Without the skydips the TOD is not in kelvin.
+    map_yaml = write_map_yaml(tmp_path, MAP_YAML)
+    config = GainConfig(map_config=map_yaml, source={"body": "uranus"})
+
+    with pytest.raises(ValueError, match="has no `calibration` section"):
+        GainPipeline(config).run()

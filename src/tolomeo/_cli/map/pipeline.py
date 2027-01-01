@@ -66,35 +66,20 @@ class MapPipeline:
         if out.plot is not None:
             output_path(out.plot, out.if_exists)
 
-        scan = self.config.scan
         config = self.config
-        if config.filtering is not None and config.filtering.steps:
-            scan = self._clean(scan, config.geometry)
-        scan = self._calibrate(scan)
         inv_noise = None
 
-        if config.destriper:
-            scan = self._equalize_gains(scan)
-            # only for the weights of the detectors: not `noise`, which is for gls_map
-            inv_noise = estimate_inverse_noise(
-                scan,
-                mask=config.destriper.mask,
-                geometry=config.geometry,
-                workers=config.workers,
-            )
-            baselines = self._destripe(scan, inv_noise)
-
-        method = config.mapmaking.method
-        if method == "gls":
-            if config.destriper:
-                scan = remove_baselines(scan, baselines)
-            scan = self._patch(scan)
-            inv_noise = self._estimate_noise(scan)
+        if config.mapmaking.method == "gls":
+            scan, inv_noise = self._prepare()
             result = self._gls_map(scan, config.geometry, inv_noise)
-        elif method == "binned" and config.destriper:
-            result = self._destriped_map(scan, baselines, inv_noise)
         else:
-            result = self._binned_map(scan)
+            scan = self._process()
+            if config.destriper:
+                inv_noise = self._estimate_destriper_noise(scan)
+                baselines = self._destripe(scan, inv_noise)
+                result = self._destriped_map(scan, baselines, inv_noise)
+            else:
+                result = self._binned_map(scan)
 
         header = self._header(scan)
         calibration = self._calibration_keywords()
@@ -109,6 +94,47 @@ class MapPipeline:
         self._save(result, header, calibration, mapmaking)
 
         return result
+
+    def _process(self) -> Scan:
+        """
+        ``config.scan`` cleaned (:meth:`_clean`, only if ``config.filtering`` has steps),
+        calibrated (:meth:`_calibrate`) and, with a ``destriper`` section, with equal gains
+        (:meth:`_equalize_gains`).
+
+        With the destriper the offsets are still in the scan.
+        """
+        config = self.config
+
+        scan = config.scan
+        if config.filtering is not None and config.filtering.steps:
+            scan = self._clean(scan, config.geometry)
+        scan = self._calibrate(scan)
+        if config.destriper:
+            scan = self._equalize_gains(scan)
+        return scan
+
+    def _prepare(self) -> tuple[Scan, InverseNoise]:
+        """
+        The scan ready for ``gls_map``, and its noise model.
+
+        :meth:`_process`, then with a ``destriper`` section the offsets are estimated and
+        removed, and at the end :meth:`_patch` and :meth:`_estimate_noise`. It does not
+        depend on ``mapmaking``. Call it once: the filtering is done in place on
+        ``config.scan``.
+
+        Returns
+        -------
+        scan : :class:`~tolomeo.scan.Scan`
+            The scan without offsets and holes.
+        inv_noise : :class:`~tolomeo.mapmaking.InverseNoise`
+            Its noise model, with the options of ``config.noise``.
+        """
+        scan = self._process()
+        if self.config.destriper:
+            baselines = self._destripe(scan, self._estimate_destriper_noise(scan))
+            scan = remove_baselines(scan, baselines)
+        scan = self._patch(scan)
+        return scan, self._estimate_noise(scan)
 
     def _header(self, scan: Scan) -> dict:
         """
@@ -297,6 +323,21 @@ class MapPipeline:
             equalize_gains(scan, self.config.geometry, mask=self.config.destriper.mask)
             if self.config.destriper.equalize_gains
             else scan
+        )
+
+    def _estimate_destriper_noise(self, scan: Scan) -> InverseNoise:
+        """
+        Noise model of ``scan``, which has the offsets, for the weights of the detectors in
+        the destriper.
+
+        With ``destriper.mask`` and not with the options of ``noise``, which are for
+        ``gls_map`` (:meth:`_estimate_noise`).
+        """
+        return estimate_inverse_noise(
+            scan,
+            mask=self.config.destriper.mask,
+            geometry=self.config.geometry,
+            workers=self.config.workers,
         )
 
     def _destripe(self, scan: Scan, inv_noise: InverseNoise) -> Baselines:

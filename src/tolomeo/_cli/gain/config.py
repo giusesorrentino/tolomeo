@@ -1,10 +1,11 @@
 """
 Configuration of ``tolomeo gain``: the YAML file of the antenna gain measured on the map
-of a calibrator.
+or on the TOD of a calibrator.
 
-Only ``map`` and ``source`` are required. Example::
+Only ``source`` and one of ``map`` and ``map_config`` are required. Example::
 
     map: maps/mars_20250331.fits     # in K, made by `tolomeo map` with a calibration
+    # map_config: mars.yaml          # or the YAML file of `tolomeo map`: fit on the TOD
     source:                          # exactly one of `body` and `flux`
       body: mars                     # a planet: flux density from its ephemeris
       t_b: 200.5                     # optional, K: brightness temperature of the disc
@@ -13,18 +14,18 @@ Only ``map`` and ``source`` are required. Example::
       # flux_error: 0.05 Jy          # optional: error of `flux`
       # diameter: 6 arcsec           # optional: an extended source, a uniform disc
       # name: 3C84                   # optional: the calibrator in the file of the gain
-      # spectral_index: -0.7         # optional, with a passband: `flux` is the one at
-                                     #   its center, averaged over it with this index
+      # spectral_index: -0.7         # optional, with `map` and a passband: `flux` is
+                                     #   the one at its center, averaged with this index
     frequency: 89.39 GHz             # default: the center of the band of MISTRAL
     # frequency: band.dat            # or a passband, averaged over: its file, two
                                      #   columns, GHz and efficiency (.dat, .txt)
     # frequency:                     # or the mapping, with its throughput
     #   path: band.dat
     #   throughput_exponent: -2      #   optional, default -2
-    mjd: 60765.92                    # optional: default, MJD-OBS of the map
+    mjd: 60765.92                    # optional, only with `map`: default its MJD-OBS
     fit:
       fwhm: 20 arcsec                # starting point of the beam (default 12)
-      radius: 60 arcsec              # optional: half side of the square in the fit
+      radius: 60 arcsec              # optional, only with `map`: half side of the fit
     output:
       gain: gains/mars.yaml          # optional: the file of the gain, else only printed
       if_exists: error               # error | overwrite | number | timestamp
@@ -43,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..._lib.units import Arcsec, Jansky, Kelvin
 from ..._typing import IfExists, SolarSystemBody
-from .._yaml import Frequency, _load_frequency, _required, _resolve
+from .._yaml import Frequency, _load_frequency, _resolve
 
 
 class SourceConfig(BaseModel):
@@ -179,7 +180,8 @@ class FitConfig(BaseModel):
         fitted ones must stay between 0.4 and 2.5 times it. A number is in arcsec;
         ``"0.3 arcmin"`` is converted to arcsec. Defaults to ``12``.
     radius : float, optional
-        Half side of the square of the map in the fit. A number is in arcsec.
+        Half side of the square of the map in the fit, only with ``map``. A number is in
+        arcsec.
         Defaults to ``None``: half the diameter of the source plus five times
         ``fwhm``, which holds the source, its beam and a halo up to five times wider
         than ``fwhm``.
@@ -215,14 +217,22 @@ class GainOutputConfig(BaseModel):
 
 class GainConfig(BaseModel):
     """
-    The whole YAML file of ``tolomeo gain``: the antenna gain from the map of a
-    calibrator.
+    The whole YAML file of ``tolomeo gain``: the antenna gain from the map or the TOD of
+    a calibrator.
 
     Attributes
     ----------
-    map : :class:`~pathlib.Path`
+    map : :class:`~pathlib.Path`, optional
         FITS map of the calibrator in a temperature, as written by ``tolomeo map``
-        with a ``calibration`` section.
+        with a ``calibration`` section. Exactly one of ``map`` and ``map_config`` is
+        needed.
+    map_config : :class:`~pathlib.Path`, optional
+        YAML file of ``tolomeo map`` of the calibrator, with a ``calibration`` section:
+        its scan is cleaned and calibrated as for a map of ``gls_map``, with its
+        ``destriper``, ``patch`` and ``noise``, and the source is fitted on the TOD
+        (:func:`~tolomeo.calibration.fit_planet` or
+        :func:`~tolomeo.calibration.fit_source`). No map is made. For a planet the file
+        needs its ``scan.comoving``: the planet moves, and the fit has one position.
     source : SourceConfig
         The calibrator.
     frequency : float or :class:`~tolomeo._cli._yaml.BandpassConfig`
@@ -236,7 +246,8 @@ class GainConfig(BaseModel):
         is the same with ``throughput_exponent`` -2. Defaults to ``89.39``, the
         center of the band of MISTRAL.
     mjd : float, optional
-        Modified Julian date of the observation, for the ephemeris of a planet.
+        Modified Julian date of the observation, for the ephemeris of a planet. Only with
+        ``map``: with ``map_config`` it is the one of the first sample of the TOD.
         Defaults to ``None``: the one of the map (``observation.mjd``, ``MJD-OBS`` in its
         header), the MJD of its first sample.
     fit : FitConfig
@@ -248,20 +259,57 @@ class GainConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    map: Path
+    map: Path | None = None
+    map_config: Path | None = None
     source: SourceConfig
     frequency: Frequency = 89.39
     mjd: float | None = None
     fit: FitConfig = Field(default_factory=FitConfig)
     output: GainOutputConfig = Field(default_factory=GainOutputConfig)
 
+    @model_validator(mode="after")
+    def _map_or_map_config(self) -> Self:
+        """
+        Refuse a configuration without ``map`` and ``map_config``, or with both, and the
+        keys that the fit on the TOD does not use.
+
+        Raises
+        ------
+        ValueError
+            If ``map`` and ``map_config`` are both given or both missing, or if
+            ``map_config`` comes with ``mjd``, ``fit.radius`` or
+            ``source.spectral_index``.
+        """
+        if (self.map is None) == (self.map_config is None):
+            raise ValueError(
+                "`tolomeo gain` needs exactly one of `map` (the FITS map of the "
+                "calibrator) and `map_config` (the YAML file of `tolomeo map` of the "
+                "calibrator, to fit its TOD)."
+            )
+        if self.map_config is not None and self.mjd is not None:
+            raise ValueError(
+                "`mjd` only goes with `map`: with `map_config` the time of the planet is "
+                "the one of the first sample of the TOD."
+            )
+        if self.map_config is not None and self.fit.radius is not None:
+            raise ValueError(
+                "`fit.radius` only goes with `map`: with `map_config` the fit uses all "
+                "the samples of the TOD, not a square of the map."
+            )
+        if self.map_config is not None and self.source.spectral_index is not None:
+            raise ValueError(
+                "`source.spectral_index` only goes with `map`: with `map_config` `flux` "
+                "is used as it is, so give its average over the band."
+            )
+        return self
+
     @classmethod
     def from_yaml(cls: type[GainConfig], path: str | Path) -> GainConfig:
         """
         Read the YAML file of ``tolomeo gain``.
 
-        A relative path in the file (``map``, ``output.gain`` and the passband of
-        ``frequency``)
+        A relative path in the file (``map``, ``map_config``, ``output.gain`` and the
+        passband of ``frequency``)
         is resolved from the folder of the YAML file, not from the directory where
         ``tolomeo`` is launched,
         as in :meth:`MapConfig.from_yaml`. An unknown key is an error, at every level,
@@ -282,8 +330,9 @@ class GainConfig(BaseModel):
         FileNotFoundError
             If ``path`` does not exist.
         ValueError
-            If the file is empty, if ``map`` is missing, or if a key or a value is not
-            valid (a :class:`~pydantic.ValidationError` is a ``ValueError``).
+            If the file is empty, if it does not have exactly one of ``map`` and
+            ``map_config``, or if a key or a value is not valid (a
+            :class:`~pydantic.ValidationError` is a ``ValueError``).
         yaml.YAMLError
             If the file is not valid YAML.
         """
@@ -291,12 +340,15 @@ class GainConfig(BaseModel):
 
         with open(path) as yaml_file:
             raw = yaml.safe_load(yaml_file)
-        if raw is None:
-            raise ValueError(
-                f"{path} is empty: it needs at least the `map` and `source` sections."
+        if not isinstance(raw, dict):
+            raise ValueError(  # noqa: TRY004
+                f"{path} is empty or has no keys: it needs at least `source` and one of "
+                "`map` and `map_config`."
             )
 
-        raw["map"] = _resolve(_required(raw, "map", "map", path), YAML_FOLDER)
+        for key in ("map", "map_config"):
+            if raw.get(key) is not None:
+                raw[key] = _resolve(raw[key], YAML_FOLDER)
 
         # `output` is optional, and so is the file of the gain in it
         if raw.get("output"):
