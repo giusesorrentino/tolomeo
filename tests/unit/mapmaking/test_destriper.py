@@ -731,7 +731,9 @@ def test_destriped_map_error_not_converged_warns(monkeypatch):
     with pytest.warns(RuntimeWarning) as record:
         result = destriped_map(scan, GEOMETRY, baselines, error_sims=2)
 
-    assert any("2 of the 2 simulations" in str(w.message) for w in record)
+    # one for all the simulations, and not one each
+    assert len(record) == 1
+    assert "2 of the 2 simulations" in str(record[0].message)
     assert result.noise_sims.n_failed == 2
     assert result.destriper.converged  # the map of the data is the one of baselines
 
@@ -806,7 +808,8 @@ def test_maps_keep_the_destriper(common_mode):
     scan = _noisy()
     scan.tod.flags[300:320] = False
     options = {"common_mode": common_mode, "baseline_length": 0.5, "maxiter": 2}
-    baselines = destripe(scan, GEOMETRY, **options)
+    with pytest.warns(RuntimeWarning, match="The destriper did not converge"):
+        baselines = destripe(scan, GEOMETRY, **options)
     clean = remove_baselines(scan, baselines).patch(where="flag")
     inv_noise = estimate_inverse_noise(clean, nperseg=64)
 
@@ -1272,6 +1275,29 @@ def test_destripe_finds_the_mode_coefficients_off_the_source():
 def test_destripe_invalid_n_modes_raises(kwargs, match):
     with pytest.raises(ValueError, match=match):
         destripe(_noisy(), GEOMETRY, **kwargs)
+
+
+def test_destripe_not_converged_warns():
+    with pytest.warns(RuntimeWarning, match=r"after 2 iterations. Increase `maxiter`"):
+        baselines = destripe(_noisy(), GEOMETRY, maxiter=2)
+
+    assert not baselines.converged
+
+
+def test_destripe_with_two_modes_warns_if_the_last_solver_did_not_converge(monkeypatch):
+    # The first one, with one mode, does: the offsets returned are those of the second.
+    def interrupted(scan, geometry, inv_noise, coefficients, **kwargs):
+        if coefficients.shape[1] == 2:
+            kwargs["maxiter"] = 1
+        return _solve_baselines(scan, geometry, inv_noise, coefficients, **kwargs)
+
+    target = "tolomeo.mapmaking._destriper._destripe._solve_baselines"
+    monkeypatch.setattr(target, interrupted)
+    with pytest.warns(RuntimeWarning, match="The destriper did not converge"):
+        baselines = destripe(_noisy(), GEOMETRY, n_modes=2)
+
+    assert baselines.n_iter == 1
+    assert not baselines.converged
 
 
 def test_destripe_undoes_a_cleaning_that_is_in_the_model():

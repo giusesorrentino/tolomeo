@@ -4,6 +4,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.stats import median_abs_deviation
 
+from ..._lib.messages import _warn
 from ..._lib.parallel import _resolve_workers
 from ..._lib.units import _ARCSEC_PER_RAD
 from ..._signal.common_mode import decompose
@@ -524,6 +525,12 @@ def destripe(
         mode would be its whole TOD, sky included, if ``n_modes`` is not between 1 and
         the number of detectors (excluded), or is more than 1 with ``common_mode`` False,
         or if ``mask`` leaves fewer than 3 pixels to fit the plane.
+
+    Warns
+    -----
+    RuntimeWarning
+        If the solver did not reach ``tol``. With more common modes, if the one that fits
+        all of them did not: its offsets are the ones returned.
     """
     if common_mode and scan.tod.n_det == 1:
         raise ValueError(
@@ -555,24 +562,40 @@ def destripe(
         log_level=log_level,
     )
 
-    if n_modes == 1:
-        return baselines
+    if n_modes > 1:
+        cleaned = remove_baselines(scan, baselines)
+        background = mask.build(scan, geometry) if mask is not None else None
+        weights = _mode_coefficients(cleaned, background, n_modes - 1)
+        coefficients = np.column_stack([coefficients, weights])
 
-    cleaned = remove_baselines(scan, baselines)
-    background = mask.build(scan, geometry) if mask is not None else None
-    weights = _mode_coefficients(cleaned, background, n_modes - 1)
-    coefficients = np.column_stack([coefficients, weights])
+        baselines = _solve_baselines(
+            scan,
+            geometry,
+            inv_noise,
+            coefficients,
+            baseline_length=baseline_length,
+            mask=mask,
+            residual_norm=residual_norm,
+            tol=tol,
+            maxiter=maxiter,
+            workers=workers,
+            log_level=log_level,
+        )
 
-    return _solve_baselines(
-        scan,
-        geometry,
-        inv_noise,
-        coefficients,
-        baseline_length=baseline_length,
-        mask=mask,
-        residual_norm=residual_norm,
-        tol=tol,
-        maxiter=maxiter,
-        workers=workers,
-        log_level=log_level,
-    )
+    # the CG stopped before reaching tol: the offsets and the common modes are not the
+    # solution yet. At maxiter more iterations help; before maxiter it stopped because the
+    # system is singular at double precision (zero curvature)
+    converged = bool(baselines.residual <= tol)
+    if not converged:
+        hint = (
+            "Increase `maxiter`."
+            if baselines.n_iter >= maxiter
+            else "It stopped before `maxiter` for numerical reasons: see the log."
+        )
+        _warn(
+            f"The destriper did not converge: residual {baselines.residual:.2e} > tol "
+            f"{tol:.1e} after {baselines.n_iter} iterations. {hint}",
+            RuntimeWarning,
+        )
+
+    return baselines
