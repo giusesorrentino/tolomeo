@@ -154,7 +154,10 @@ class MapResult(BaseModel):
     error : :class:`~numpy.ndarray` of float64, optional
         Error of every pixel (1 sigma), in the units of ``image``, from the noise
         simulations of :func:`~tolomeo.mapmaking.gls_map` (``error_sims``): an estimate
-        of :math:`\sqrt{(A^{-1})_{pp}}`, with the correlations of the noise in time.
+        of :math:`\sqrt{(A^{-1})_{pp}}`, with the correlations of the noise in time. With
+        the noise of the data (``error_from="data"``, and always for
+        :func:`~tolomeo.mapmaking.destriped_map`) also with those between the detectors,
+        and it is NaN where fewer than two subscans see the pixel.
         :func:`~tolomeo.calibration.antenna_gain` uses it, when there is one, in place
         of ``weights``. NaN where ``hits == 0``. For a binned map it is the standard
         deviation of the samples over ``sqrt(hits)``, right only for white noise, and it

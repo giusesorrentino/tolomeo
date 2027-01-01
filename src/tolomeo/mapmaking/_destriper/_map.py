@@ -56,8 +56,8 @@ def _destriped_error(
     between the detectors is the one of the data. What is left of the offsets and of the
     common modes in :math:`r` does not matter: with other signs it is still of the form
     :math:`F a`, and the destriper removes it. For the GLS map,
-    :func:`~tolomeo.mapmaking._error._error_map` draws the noise from the spectra of the
-    detectors instead, independent of each other.
+    :func:`~tolomeo.mapmaking._error._error_map` does the same, or draws the noise from
+    the spectra of the detectors, independent of each other.
 
     Parameters
     ----------

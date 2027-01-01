@@ -1,5 +1,7 @@
 import logging
 import time
+from itertools import pairwise
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -132,6 +134,7 @@ def gls_map(
     maxiter: int = 300,
     min_hits_frac: float | None = None,
     error_sims: int | None = None,
+    error_from: Literal["spectra", "data"] = "spectra",
     seed: int | None = 1,
     workers: int | None = -1,
 ) -> MapResult:
@@ -179,9 +182,17 @@ def gls_map(
         (excluded). None means every pixel. Defaults to ``None``.
     error_sims : int, optional
         Number of simulations of the noise, at least 2, for the ``error`` of every pixel:
-        each one costs as much as another solution of the map. The error has only the
-        noise of ``inv_noise``: not what is correlated between the detectors, like the
-        residual atmosphere. Defaults to ``None``: no error map.
+        each one costs as much as another solution of the map. Defaults to ``None``: no
+        error map.
+    error_from : {"spectra", "data"}
+        Where the noise of the simulations comes from. ``"spectra"`` draws it from the
+        spectra of ``inv_noise``, independent in every detector: the error does not have
+        what is correlated between the detectors, like the residual atmosphere.
+        ``"data"`` takes the data without their map and gives a random sign to every
+        subscan, the same for all the detectors: the error also has the correlated noise.
+        It needs many subscans in every pixel, and it is NaN where there are fewer than
+        two. On a bright source it is too large: the signal changes inside a pixel, and
+        what the map does not take is counted as noise. Defaults to ``"spectra"``.
     seed : int or None, optional
         Seed of the simulations. None draws a new one at every call. The one used is in
         ``noise_sims.seed`` of the result. Defaults to ``1``.
@@ -219,6 +230,10 @@ def gls_map(
         raise ValueError(f"`min_hits_frac` must be in [0, 1), got {min_hits_frac}.")
     if error_sims is not None and error_sims < 2:
         raise ValueError(f"`error_sims` must be at least 2, got {error_sims}.")
+    if error_from not in ("spectra", "data"):
+        raise ValueError(
+            f"`error_from` must be 'spectra' or 'data', got {error_from!r}."
+        )
     if initial_map is not None and np.shape(initial_map) != (n_pixels,):
         raise ValueError(
             f"`initial_map` has shape {np.shape(initial_map)}, expected ({n_pixels},): "
@@ -313,7 +328,6 @@ def gls_map(
     start_total = time.perf_counter()
 
     operator, b = _normal_equations(tod, solver_pixels, inv_noise, n_unknowns, workers)
-    del solver_pixels  # the operator keeps its own copy, by detector
 
     # the virtual pixel starts from 0
     x = np.zeros(n_unknowns)
@@ -369,15 +383,30 @@ def gls_map(
         logger.info(f"[MAPMAKER] Error map from {error_sims} simulations of the noise")
         t0 = time.perf_counter()
         seed = _resolve_seed(seed)
+
+        noise = None
+        if error_from == "data":
+            noise = scan.tod.signal - x[solver_pixels]
+
+        del solver_pixels  # the operator keeps its own copy, by detector
+
         error, n_failed = _error_map(
             operator,
             inv_noise.sample_rate,
             error_sims,
+            noise=noise,
+            segments=scan.tod.segments,
             tol=tol,
             maxiter=maxiter,
             seed=seed,
         )
         error = np.where(hits > 0, error[:n_pixels].reshape(shape), np.nan)
+
+        if error_from == "data":
+            error = _unbias_error(
+                error, pixels, valid, scan.tod.segments, inv_noise.lag_zero
+            )
+
         noise_sims = NoiseSims(n_sims=error_sims, n_failed=n_failed, seed=seed)
         logger.info(f"[MAPMAKER] Error map done in {time.perf_counter() - t0:.2f}s")
 
@@ -507,4 +536,66 @@ def _bin_block(
         pixels.ravel(),
         weights=values.ravel() if values is not None else None,
         minlength=n_pixels + 1,
+    )
+
+
+def _unbias_error(
+    error: NDArray[np.float64],
+    pixels: NDArray[np.integer],
+    used: NDArray[np.bool_],
+    segments: NDArray[np.int64],
+    weights: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    r"""
+    Error of a map whose noise comes from the data, without the bias of few subscans.
+
+    The noise is the data without their map, and the map is made from the same subscans:
+    the error is too small, as a variance divided by :math:`n` instead of :math:`n - 1`.
+    In pixel :math:`p` it is divided by
+
+    .. math::
+
+        \sqrt{1 - \sum_k h_{kp}^2},
+
+    with :math:`h_{kp}` the fraction of the weight of the pixel that comes from subscan
+    :math:`k`.
+
+    Parameters
+    ----------
+    error : :class:`~numpy.ndarray` of float64
+        Error of every pixel, NaN where there are no samples. It is not modified. Shape
+        ``(ny, nx)``.
+    pixels, used : :class:`~numpy.ndarray`
+        Pixel of every sample, and whether it is used. Shape ``(n_samples, n_det)``.
+    segments : :class:`~numpy.ndarray` of int64
+        Boundaries of the subscans. Shape ``(n_subscans + 1,)``.
+    weights : :class:`~numpy.ndarray` of float64
+        Weight of a sample of every detector. Shape ``(n_det,)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray` of float64
+        NaN in the pixels seen by fewer than two subscans. Shape ``(ny, nx)``.
+    """
+    n_pixels = error.size
+
+    # the map is made from the same subscans: the n - 1 of a variance
+    sum_w2 = np.zeros(n_pixels)
+    sum_w = np.zeros(n_pixels)
+    for start, stop in pairwise(segments):
+        rows = slice(start, stop)
+        w = _bin(pixels[rows], used[rows], n_pixels, weights=weights)
+        sum_w2 += w**2
+        sum_w += w
+
+    tot = np.where(sum_w > 0, sum_w, 1)
+    left = 1 - sum_w2 / tot**2
+    left = left.reshape(error.shape)
+
+    # with one subscan `left` is 0 up to rounding, also below 0
+    return np.divide(
+        error,
+        np.sqrt(np.maximum(left, 0)),
+        where=left > 1e-6,
+        out=np.full_like(error, np.nan),
     )

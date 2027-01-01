@@ -4,7 +4,9 @@ Error of every pixel of the GLS map, from simulations of the noise.
 The covariance of the GLS map is :math:`C = (P^T N^{-1} P)^{-1}` (Tegmark 1997) and the
 error of pixel :math:`p` is :math:`\sqrt{C_{pp}}`. The matrix is too large to invert, so
 the errors come from maps of noise only: each one has covariance :math:`C`, and their rms
-in a pixel is its error.
+in a pixel is its error. The noise is drawn from the spectra of the detectors, or is the
+one of the data with a random sign in every subscan: then it is also correlated between
+the detectors, which :math:`N` does not have.
 
 References
 ----------
@@ -13,6 +15,7 @@ Wandelt, B. D., Larson, D. L. & Lakshminarayanan, A. 2004, Phys. Rev. D, 70, 083
 """
 
 import logging
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -73,6 +76,8 @@ def _error_map(
     sample_rate: float,
     n_sims: int,
     *,
+    noise: NDArray[np.float64] | None = None,
+    segments: NDArray[np.int64] | None = None,
     tol: float,
     maxiter: int,
     seed: int | None,
@@ -81,19 +86,36 @@ def _error_map(
     r"""
     Error of every pixel, from ``n_sims`` maps of noise only.
 
-    For every simulation :math:`i` it draws :math:`b_i` (:func:`_noise_rhs`) and solves
-    :math:`A x_i = b_i` with the conjugate gradient, starting from zero. Then
+    For every simulation :math:`i` it makes the right-hand side :math:`b_i` of a TOD of
+    noise and solves :math:`A x_i = b_i` with the conjugate gradient, starting from zero.
+    Then
 
     .. math::
 
-        \sigma_p = \sqrt{\frac{f_s}{2}\,\frac{1}{n_\mathrm{sims}}
-        \sum_i x_{i,p}^2}.
+        \sigma_p = \sqrt{\frac{c}{n_\mathrm{sims}} \sum_i x_{i,p}^2}.
 
-    The mean is not subtracted: the maps of noise have mean zero. The factor
-    :math:`f_s/2` is there because the weights of ``operator`` are the inverse of the
-    one-sided PSD :math:`P(f)`, while the variance per frequency is
-    :math:`(f_s/2)\,P(f)` (see ``_signal/realization.py``). The relative error of
-    :math:`\sigma_p` is :math:`1/\sqrt{2 n_\mathrm{sims}}`: 13% with 30 simulations.
+    The mean is not subtracted: the maps of noise have mean zero.
+
+    Without ``noise``, :math:`b_i` is drawn from the spectra of the detectors
+    (:func:`_noise_rhs`), independent of each other, and :math:`c = f_s/2`: the weights
+    of ``operator`` are the inverse of the one-sided PSD :math:`P(f)`, while the variance
+    per frequency is :math:`(f_s/2)\,P(f)` (see ``_signal/realization.py``). The relative
+    error of :math:`\sigma_p` is :math:`1/\sqrt{2 n_\mathrm{sims}}`: 13% with 30
+    simulations.
+
+    With ``noise``, :math:`r_{tj}` for the sample :math:`t` of the detector :math:`j`,
+    every subscan :math:`k` takes a random sign :math:`s_k = \pm 1`, the same for all the
+    detectors:
+
+    .. math::
+
+        b_i = P^T N^{-1} n_i, \qquad n_{i,tj} = s_{k(t)}\, r_{tj},
+
+    and :math:`c = 1`, because :math:`r` is already in the units of the map. The noise is
+    independent only between the subscans: its correlation in time and between the
+    detectors is the one of the data. More simulations do not bring the relative error of
+    :math:`\sigma_p` below about :math:`1/\sqrt{2 n}`, with :math:`n` the number of
+    subscans that see the pixel.
 
     Parameters
     ----------
@@ -103,6 +125,13 @@ def _error_map(
         Sampling frequency :math:`f_s`, in Hz.
     n_sims : int
         Number of simulations.
+    noise : :class:`~numpy.ndarray` of float64, optional
+        Noise of the data: the signal without its map. Its signs are changed in place at
+        every simulation. Shape ``(n_samples, n_det)``. Defaults to ``None``: the noise
+        is drawn from the spectra.
+    segments : :class:`~numpy.ndarray` of int64, optional
+        Boundaries of the subscans, used only with ``noise``. Shape
+        ``(n_subscans + 1,)``. Defaults to ``None``.
     tol, maxiter : float, int
         Tolerance and maximum number of iterations of the conjugate gradient, with the
         norm ``"plain"``.
@@ -117,7 +146,9 @@ def _error_map(
     -------
     error : :class:`~numpy.ndarray` of float64
         :math:`\sigma_p`, in the units of the map; the last element is the virtual pixel.
-        Shape ``(n_unknowns,)``.
+        With ``noise`` it is too small where few subscans see the pixel:
+        :func:`~tolomeo.mapmaking._maps._unbias_error` corrects it. Shape
+        ``(n_unknowns,)``.
     n_failed : int
         Number of simulations that did not converge.
 
@@ -133,7 +164,24 @@ def _error_map(
 
     for i in range(n_sims):
         _log_progress(logger, "Simulation", i, n_sims)
-        b = _noise_rhs(operator, rng)
+
+        if noise is None:
+            b = _noise_rhs(operator, rng)
+        else:
+            n_subscans = len(segments) - 1
+            sign = rng.choice([-1, 1], size=(n_subscans,))
+            # in place: a random sign times a random sign is still a random sign
+            for j, (start, stop) in enumerate(pairwise(segments)):
+                noise[start:stop] *= sign[j, None]
+            b = _build_rhs(
+                noise,
+                operator.pointing,
+                operator.noise_filter,
+                operator.layout,
+                operator.inv_diag.size,
+                operator.workers,
+            )
+
         # the matrix is the same in every simulation: its slowest maps are found once
         if i == 0 and n_slow > 0:
             solver_operator = TwoLevelOperator(
@@ -155,5 +203,6 @@ def _error_map(
             RuntimeWarning,
         )
 
-    sigma_pixel = np.sqrt(sample_rate / (2 * n_sims) * np.sum(squares, axis=0))
+    scale = sample_rate / 2 if noise is None else 1.0
+    sigma_pixel = np.sqrt(scale / n_sims * np.sum(squares, axis=0))
     return sigma_pixel, n_failed

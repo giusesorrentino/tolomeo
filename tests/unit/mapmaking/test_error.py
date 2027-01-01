@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,7 @@ from tolomeo.mapmaking import InverseNoise
 from tolomeo.mapmaking._error import _error_map, _noise_rhs
 from tolomeo.mapmaking._operators import _normal_equations
 from tolomeo.mapmaking._pointing import _pointing_matrix
+from tolomeo.mapmaking._two_level import TwoLevelOperator
 
 NPERSEG = 64
 GEOMETRY = MapGeometry(nx=24, ny=18, pixel_size=PIXEL_SIZE, center=(RA0, DEC0))
@@ -39,9 +42,9 @@ def _operator(psd):
     return operator, hits, sample_rate
 
 
-def _errors(operator, sample_rate, n_sims, seed=1):
+def _errors(operator, sample_rate, n_sims, seed=1, **options):
     error, n_failed = _error_map(
-        operator, sample_rate, n_sims, tol=1e-6, maxiter=300, seed=seed
+        operator, sample_rate, n_sims, tol=1e-6, maxiter=300, seed=seed, **options
     )
     assert n_failed == 0
     return error
@@ -101,6 +104,50 @@ def test_error_map_of_correlated_noise_is_the_diagonal_of_the_covariance():
 
     assert np.mean(error / expected) == pytest.approx(1, abs=0.03)
     assert np.std(error / expected) < 0.08
+
+
+def test_error_map_of_the_noise_of_the_data():
+    # With flat weights the map is the mean of the samples. The sum of a subscan over the
+    # detectors keeps its size, and only its sign is random: the squares of the sums add.
+    operator, hits, sample_rate = _operator(np.ones_like)
+    scan = make_scan()
+    segments = scan.tod.segments
+    rng = np.random.default_rng(8)
+    noise = scan.tod.signal + rng.normal(size=(scan.tod.n_samples, 1))  # a common part
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, GEOMETRY)
+    sums = [
+        np.bincount(
+            pixels[start:stop][valid[start:stop]],
+            weights=noise[start:stop][valid[start:stop]],
+            minlength=N_PIXELS,
+        )
+        for start, stop in pairwise(segments)
+    ]
+    observed = np.flatnonzero(hits)
+    expected = np.sqrt(np.sum(np.square(sums), axis=0))[observed] / hits[observed]
+
+    error = _errors(operator, sample_rate, 300, noise=noise, segments=segments)
+
+    ratio = error[observed] / expected
+    assert np.mean(ratio) == pytest.approx(1, abs=0.02)
+    assert np.std(ratio) < 0.06
+
+
+@pytest.mark.parametrize("from_data", [False, True])
+def test_error_map_finds_the_slowest_maps_once(monkeypatch, from_data):
+    operator, _, sample_rate = _operator(np.ones_like)
+    scan = make_scan()
+    options = {"noise": scan.tod.signal, "segments": scan.tod.segments}
+    made = []
+
+    def counted(*args):
+        made.append(args)
+        return TwoLevelOperator(*args)
+
+    monkeypatch.setattr("tolomeo.mapmaking._error.TwoLevelOperator", counted)
+    _errors(operator, sample_rate, 3, **(options if from_data else {}))
+
+    assert len(made) == 1
 
 
 def test_error_map_seed():

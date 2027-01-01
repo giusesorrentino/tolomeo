@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import numpy as np
 import pytest
 
@@ -13,7 +15,7 @@ from tolomeo.mapmaking import (
     estimate_inverse_noise,
     gls_map,
 )
-from tolomeo.mapmaking._maps import _BLOCK, _bin, _bin_block
+from tolomeo.mapmaking._maps import _BLOCK, _bin, _bin_block, _unbias_error
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
 rng = np.random.default_rng(29)
@@ -111,6 +113,30 @@ def test_bin_block_keeps_the_virtual_pixel():
     np.testing.assert_array_equal(_bin_block(pixels, 4), [2, 0, 1, 1, 2])
     values = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
     np.testing.assert_array_equal(_bin_block(pixels, 4, values), [7, 0, 2, 4, 8])
+
+
+# -----------------------------------------------------------------------------
+# _unbias_error
+# -----------------------------------------------------------------------------
+
+
+def test_unbias_error_by_hand():
+    # Two subscans of two rows, two detectors with weights 1 and 3, and one sample that is
+    # not used. Weight of the two subscans: 2 and 1 in pixel 0, 3 and 4 in pixel 1, 0 and
+    # 3 in pixel 2. Nothing in the others.
+    pixels = np.array([[0, 1], [0, 1], [0, 2], [1, 1]])
+    used = np.array([[True, True], [True, False], [True, True], [True, True]])
+    segments, weights = np.array([0, 2, 4]), np.array([1.0, 3.0])
+    nan = np.nan
+    error = np.array([[2.0, 2.0, 2.0], [nan, nan, nan]])
+    before = error.copy()
+
+    result = _unbias_error(error, pixels, used, segments, weights)
+
+    first = 2 / np.sqrt(1 - (2**2 + 1**2) / 3**2)
+    second = 2 / np.sqrt(1 - (3**2 + 4**2) / 7**2)
+    np.testing.assert_allclose(result, [[first, second, nan], [nan, nan, nan]])
+    np.testing.assert_array_equal(error, before)
 
 
 # -----------------------------------------------------------------------------
@@ -399,15 +425,65 @@ def test_gls_map_error():
     np.testing.assert_array_equal(np.isfinite(result.error), result.hits > 0)
 
 
-def test_gls_map_error_is_the_same_with_its_seed():
+def test_gls_map_error_from_data_has_what_is_common_to_the_detectors():
+    # The noise is a random level in every subscan, the same for all the detectors. With
+    # flat weights the map is the mean of the samples, and its error sqrt(sum h^2), with h
+    # the fraction of the samples of the pixel in a subscan. For the spectra the samples
+    # are independent: rms / sqrt(hits).
+    scan = make_scan()
+    geometry = MapGeometry(nx=12, ny=9, pixel_size=20.0, center=(RA0, DEC0))
+    shape = (geometry.ny, geometry.nx)
+    segments = scan.tod.segments
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
+    hits = np.array(
+        [
+            _bin(pixels[start:stop], valid[start:stop], geometry.n_pixels)
+            for start, stop in pairwise(segments)
+        ]
+    )
+    fraction = hits / np.maximum(hits.sum(axis=0), 1)
+    expected = np.sqrt(np.sum(fraction**2, axis=0)).reshape(shape)
+    several = (np.sum(hits > 0, axis=0) > 1).reshape(shape)
+    # the inverse of the PSD of white noise with rms 1
+    level = np.full(scan.tod.n_det, scan.tod.sample_rate / 2)
+    inv_noise = _white_inverse_noise(scan, level)
+
+    options = {"error_sims": 5, "workers": 1}
+
+    rng = np.random.default_rng(4)
+    errors = []
+    for seed in range(20):
+        levels = np.repeat(rng.normal(size=len(segments) - 1), np.diff(segments))
+        noisy = with_signal(scan, np.tile(levels[:, None], scan.tod.n_det))
+        before = noisy.tod.signal.copy()
+        result = gls_map(
+            noisy, geometry, inv_noise, seed=seed, error_from="data", **options
+        )
+        errors.append(result.error)
+    spectra = gls_map(noisy, geometry, inv_noise, **options)
+
+    def rms(values):
+        return np.sqrt(np.mean(np.square(values)))
+
+    np.testing.assert_array_equal(np.isfinite(result.error), several)
+    ratio = rms([error[several] for error in errors]) / rms(expected[several])
+    assert ratio == pytest.approx(1, abs=0.2)
+    assert rms(spectra.error[several]) / rms(expected[several]) < 0.5
+    np.testing.assert_array_equal(result.image, spectra.image)
+    np.testing.assert_array_equal(noisy.tod.signal, before)
+
+
+@pytest.mark.parametrize("error_from", ["spectra", "data"])
+def test_gls_map_error_is_the_same_with_its_seed(error_from):
     # Also when the seed is drawn: the one in the map gives its error again.
     scan = make_scan()
     inv_noise = _white_inverse_noise(scan)
+    options = {"error_sims": 2, "error_from": error_from}
 
-    drawn = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=None)
+    drawn = gls_map(scan, GEOMETRY, inv_noise, seed=None, **options)
     seed = drawn.noise_sims.seed
-    again = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=seed)
-    other = gls_map(scan, GEOMETRY, inv_noise, error_sims=2, seed=seed + 1)
+    again = gls_map(scan, GEOMETRY, inv_noise, seed=seed, **options)
+    other = gls_map(scan, GEOMETRY, inv_noise, seed=seed + 1, **options)
 
     np.testing.assert_array_equal(again.error, drawn.error)
     assert again.noise_sims == drawn.noise_sims
@@ -454,6 +530,7 @@ def test_gls_map_does_not_depend_on_workers():
         ({"residual_norm": "max"}, r"`residual_norm` must be"),
         ({"min_hits_frac": 1.0}, r"`min_hits_frac` must be in \[0, 1\)"),
         ({"error_sims": 1}, r"`error_sims` must be at least 2"),
+        ({"error_from": "subscans"}, r"`error_from` must be 'spectra' or 'data'"),
         ({"initial_map": np.zeros((18, 24))}, r"`initial_map` has shape"),
         ({"workers": 0}, r"workers"),
     ],
@@ -462,6 +539,7 @@ def test_gls_map_does_not_depend_on_workers():
         "residual_norm",
         "min_hits_frac",
         "error_sims",
+        "error_from",
         "initial_map",
         "workers",
     ],
