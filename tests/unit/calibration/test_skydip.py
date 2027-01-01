@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from tolomeo.calibration import Responsivity, SkyDip, skydip_responsivity
+from tolomeo.calibration import Responsivity, Skydip, skydip_responsivity
 
 T_ATM = 267.0
 TAU_ATM = 0.16
@@ -21,7 +21,7 @@ def _skydip(
     """A skydip whose signal is exactly ``offset + responsivity * T_sky``."""
     el = np.linspace(np.deg2rad(20), np.deg2rad(80), 200) if el is None else el
     t_sky = T_atm * (1 - np.exp(-tau_atm / np.sin(el)))
-    return SkyDip(
+    return Skydip(
         el=el,
         signal=offset + t_sky[:, None] * responsivity[None, :],
         channel_ids=channel_ids,

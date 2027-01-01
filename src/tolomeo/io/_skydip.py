@@ -7,7 +7,7 @@ import numpy as np
 from astropy.io import fits
 
 from .._lib.messages import _warn
-from ..calibration import SkyDip
+from ..calibration import Skydip
 from ._scan import _read_angle, _read_channel_ids
 
 __all__ = ["read_skydip"]
@@ -16,7 +16,7 @@ __all__ = ["read_skydip"]
 _MIN_SAMPLES = 20
 
 
-def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[SkyDip]:
+def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[Skydip]:
     """
     Read the skydip FITS files of one or more directories, or single files.
 
@@ -31,7 +31,7 @@ def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[SkyDip]:
 
     Returns
     -------
-    list of :class:`~tolomeo.calibration.SkyDip`
+    list of :class:`~tolomeo.calibration.Skydip`
         One per usable file, in the order of ``skydip`` and, inside a directory, of
         the file names; a file reached twice (a directory and one of its files) is read
         once. Only the samples with
@@ -91,7 +91,7 @@ def read_skydip(skydip: str | Path | Sequence[str | Path]) -> list[SkyDip]:
     return used
 
 
-def _read_skydip_file(file: Path) -> SkyDip | None:
+def _read_skydip_file(file: Path) -> Skydip | None:
     """
     Read one skydip FITS file, or return None if it has to be skipped.
 
@@ -109,7 +109,7 @@ def _read_skydip_file(file: Path) -> SkyDip | None:
 
     Returns
     -------
-    :class:`~tolomeo.calibration.SkyDip` or None
+    :class:`~tolomeo.calibration.Skydip` or None
         None if the file has to be skipped (see :func:`read_skydip`).
     """
     try:
@@ -152,4 +152,4 @@ def _read_skydip_file(file: Path) -> SkyDip | None:
             np.float64, copy=False
         )
 
-    return SkyDip(el=el[ok], signal=signal[ok], channel_ids=ids)
+    return Skydip(el=el[ok], signal=signal[ok], channel_ids=ids)

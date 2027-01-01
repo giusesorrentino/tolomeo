@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict
 
 from .._lib.messages import _warn
 
-__all__ = ["Responsivity", "SkyDip", "skydip_responsivity"]
+__all__ = ["Responsivity", "Skydip", "skydip_responsivity"]
 
 
-class SkyDip(NamedTuple):
+class Skydip(NamedTuple):
     """
     Valid samples of one skydip FITS file.
 
@@ -62,7 +62,7 @@ class Responsivity(BaseModel):
 
 
 def skydip_responsivity(
-    skydips: SkyDip | Sequence[SkyDip],
+    skydips: Skydip | Sequence[Skydip],
     *,
     T_atm: float | ArrayLike,
     tau_atm: float | ArrayLike,
@@ -77,7 +77,7 @@ def skydip_responsivity(
 
     Parameters
     ----------
-    skydips : :class:`~tolomeo.calibration.SkyDip` or sequence of them
+    skydips : :class:`~tolomeo.calibration.Skydip` or sequence of them
         From :func:`~tolomeo.io.read_skydip`, or one of them alone. They must have the
         same ``channel_ids``: the median is taken detector by detector.
     T_atm : float or array_like
@@ -104,8 +104,8 @@ def skydip_responsivity(
         used. A skydip is skipped, with a warning that gives its
         position in ``skydips``, if its ``T_sky`` does not change.
     """
-    # a SkyDip is a tuple: without this its fields would be taken for skydips
-    if isinstance(skydips, SkyDip):
+    # a Skydip is a tuple: without this its fields would be taken for skydips
+    if isinstance(skydips, Skydip):
         skydips = [skydips]
     if not skydips:
         raise ValueError("No skydip given.")
