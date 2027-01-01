@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_array
 
-from .._maps import _bin
+from .._maps import _bin, _bin_block
 from ._baselines import _expand, _sum_baselines
 
 # samples of a block of CommonModeOperator, at least: with some hundreds of detectors
@@ -168,7 +168,7 @@ class DestripingOperator:
             self.used,
             self.n_pixels,
             values=signal,
-            det_weights=self.weights,
+            weights=self.weights,
         )
         # F^T C_n^-1 y: the used samples, weighted, summed over every baseline; the
         # others set to 0 and not multiplied by it, since a NaN times 0 is NaN
@@ -303,7 +303,7 @@ class CommonModeOperator:
         offsets, common_mode = self._split(diagonal)
         for first, last, rows in blocks:
             block = np.where(used[rows], weights, 0.0)
-            pixel_weights += self._bin_block(block, rows)
+            pixel_weights += _bin_block(self.pixels[rows], self.n_pixels, block)
             offsets[first:last] = _sum_baselines(
                 block, starts[first : last + 1] - rows.start
             )
@@ -324,16 +324,6 @@ class CommonModeOperator:
         offsets = x[: self._n_offsets].reshape(self._shape)
         common_mode = x[self._n_offsets :].reshape(-1, self._n_modes)
         return offsets, common_mode
-
-    def _bin_block(
-        self, values: NDArray[np.float64], rows: slice
-    ) -> NDArray[np.float64]:
-        """Sum of ``values``, the samples ``rows`` of a TOD, in every pixel."""
-        return np.bincount(
-            self.pixels[rows].ravel(),
-            weights=values.ravel(),
-            minlength=self.n_pixels + 1,
-        )
 
     def _template_sums(
         self, tod_block: Callable[[int, int, slice], NDArray[np.float64]]
@@ -364,7 +354,7 @@ class CommonModeOperator:
             total = np.zeros(self.n_pixels + 1)
             for first, last, rows in blocks:
                 block = self.weights * tod_block(first, last, rows)
-                total += self._bin_block(block, rows)
+                total += _bin_block(self.pixels[rows], self.n_pixels, block)
             return total
 
         def sum_blocks(blocks: list) -> None:

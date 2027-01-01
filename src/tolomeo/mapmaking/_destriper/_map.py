@@ -269,7 +269,7 @@ def destriped_map(
         sum_w2 = np.zeros(geometry.n_pixels)
         for start, stop in pairwise(scan.tod.segments):
             rows = slice(start, stop)
-            w = _bin(pixels[rows], used[rows], geometry.n_pixels, det_weights=weights)
+            w = _bin(pixels[rows], used[rows], geometry.n_pixels, weights=weights)
             sum_w2 += w**2
 
         tot = np.where(den > 0, den, 1)

@@ -231,8 +231,8 @@ def _remove_binned_map(values, pixels, used, weights, n_pixels):
     It is the definition of Z on the whole TOD, which the operators never build: they
     are compared with it.
     """
-    num = _bin(pixels, used, n_pixels, values=values, det_weights=weights)
-    den = _bin(pixels, used, n_pixels, det_weights=weights)
+    num = _bin(pixels, used, n_pixels, values=values, weights=weights)
+    den = _bin(pixels, used, n_pixels, weights=weights)
     binned = np.divide(num, den, out=np.zeros_like(num), where=den > 0)
     return np.subtract(values, binned[pixels], out=np.zeros_like(values), where=used)
 

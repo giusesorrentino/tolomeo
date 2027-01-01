@@ -114,8 +114,8 @@ def _weighted_map(
     den : :class:`~numpy.ndarray` of float64
         Weight map, 0 in the pixels without samples. Shape ``(ny, nx)``.
     """
-    num = _bin(pixels, used, geometry.n_pixels, values=signal, det_weights=weights)
-    den = _bin(pixels, used, geometry.n_pixels, det_weights=weights)
+    num = _bin(pixels, used, geometry.n_pixels, values=signal, weights=weights)
+    den = _bin(pixels, used, geometry.n_pixels, weights=weights)
     image = np.divide(num, den, out=np.full_like(num, np.nan), where=den > 0)
 
     shape = (geometry.ny, geometry.nx)

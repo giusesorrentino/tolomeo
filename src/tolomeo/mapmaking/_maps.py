@@ -21,8 +21,14 @@ __all__ = ["binned_map", "gls_map"]
 
 logger = logging.getLogger(__name__)
 
+# rows of the TOD summed at a time by _bin: with some hundreds of detectors a block is a
+# few MB. Much smaller blocks spend the time adding maps, much larger ones are slower too
+_BLOCK = 2048
 
-def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
+
+def binned_map(
+    scan: Scan, geometry: MapGeometry, *, workers: int | None = -1
+) -> MapResult:
     """
     Mean of the samples in every pixel, with its error, for quick checks.
 
@@ -35,6 +41,9 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
         ``scan.tod.signal`` is ``(n_samples, n_det)`` float64; NaN samples are skipped.
     geometry : :class:`~tolomeo.map.MapGeometry`
         Map grid; the maps have shape ``(ny, nx)``.
+    workers : int or None, optional
+        Threads of the pointing, with the convention of :func:`gls_map`. Defaults to
+        ``-1``: all the cores.
 
     Returns
     -------
@@ -45,12 +54,14 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
         samples of a pixel differ also because the signal changes across it. ``solver``
         is ``"binned"``, without ``weights``; the unit and the rest come from ``scan``.
     """
+    workers = _resolve_workers(workers)
+
     # (n_samples, n_det) signal, one column per detector
     tod = scan.tod.signal
     n_pixels = geometry.n_pixels
 
     # pixel of every sample and whether it falls inside the map, both (n_samples, n_det)
-    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry)
+    pixels, valid = _pointing_matrix(scan.pointing, scan.offsets, geometry, workers)
 
     # a sample is used only if it is inside the map, not flagged in the TOD and finite.
     # scan.tod.flags is (n_samples,): [:, None] repeats it for every detector
@@ -58,7 +69,7 @@ def binned_map(scan: Scan, geometry: MapGeometry) -> MapResult:
 
     # for every pixel: the number of samples (hits), the sum of their values and the sum
     # of their squared values
-    hits = np.bincount(pixels[used], minlength=n_pixels)
+    hits = _bin(pixels, used, n_pixels).astype(np.int64)
     total = _bin(pixels, used, n_pixels, values=tod)
     sumsq = _bin(pixels, used, n_pixels, values=tod, power=2)
 
@@ -258,7 +269,7 @@ def gls_map(
         )
 
     # hits per pixel: the samples that are used and fall in the pixel
-    hits = np.bincount(pixels[valid], minlength=n_pixels)
+    hits = _bin(pixels, valid, n_pixels).astype(np.int64)
 
     # pixels with too few hits: their samples are flagged too, and the pixels stay empty
     if min_hits_frac is not None:
@@ -340,7 +351,7 @@ def gls_map(
     # weight map: for every pixel, the sum of the zero-lag weight of the detector of
     # each sample used in it (the diagonal of the preconditioner, without the virtual
     # pixel)
-    weights = _bin(pixels, valid, n_pixels, det_weights=inv_noise.lag_zero)
+    weights = _bin(pixels, valid, n_pixels, weights=inv_noise.lag_zero)
 
     n_hit = int((hits > 0).sum())
     logger.info(
@@ -403,7 +414,7 @@ def _bin(
     *,
     values: NDArray[np.float64] | None = None,
     power: int = 1,
-    det_weights: NDArray[np.float64] | None = None,
+    weights: NDArray[np.float64] | None = None,
 ) -> NDArray[np.float64]:
     r"""
     Sum over the used samples of every pixel.
@@ -416,17 +427,18 @@ def _bin(
 
     where the inner sum runs over the used samples :math:`t` of detector :math:`j`
     that fall in :math:`p`, :math:`v` is ``values``, :math:`k` is ``power`` and
-    :math:`w_j` is ``det_weights``. The map maker uses it for four sums:
+    :math:`w_j` is ``weights``. The map maker uses it for four sums:
 
-    * no ``values`` and no ``det_weights``: the hits :math:`N_p`;
+    * no ``values`` and no ``weights``: the hits :math:`N_p`;
     * ``values=tod``: :math:`\sum d`, the numerator of the binned map;
     * ``values=tod`` and ``power=2``: :math:`\sum d^2`, for its standard deviation;
-    * ``det_weights=lag_zero``: :math:`\sum_j \ell_j N_{pj}`, with :math:`N_{pj}` the
+    * ``weights=lag_zero``: :math:`\sum_j \ell_j N_{pj}`, with :math:`N_{pj}` the
       samples of detector :math:`j` in :math:`p`: the weight map, proportional to the
       diagonal of :math:`P^T N^{-1} P` (see :class:`~tolomeo.mapmaking.InverseNoise`).
 
-    One detector at a time, with :func:`numpy.bincount`, so that no array with all the
-    used samples is created.
+    In blocks of ``_BLOCK`` rows (:func:`_bin_block`), so that no array as large as the
+    TOD is created. By rows because the TOD is stored so: one detector at a time reads a
+    value every few kB, which is several times slower.
 
     Parameters
     ----------
@@ -436,23 +448,63 @@ def _bin(
         Pixels of the map.
     values : :class:`~numpy.ndarray` of float64, optional
         What is summed, raised to ``power``. None means 1 for every sample: the sum is
-        the number of samples. Shape ``(n_samples, n_det)``.
+        the number of samples. It can be NaN where ``used`` is False. Shape
+        ``(n_samples, n_det)``.
     power : int
         Power of ``values``. Defaults to ``1``.
-    det_weights : :class:`~numpy.ndarray` of float64, optional
-        One factor per detector, applied to the sums of its samples (for example
-        ``lag_zero``). Shape ``(n_det,)``.
+    weights : :class:`~numpy.ndarray` of float64, optional
+        One factor per detector, applied to its samples (for example ``lag_zero``).
+        Shape ``(n_det,)``.
 
     Returns
     -------
     :class:`~numpy.ndarray` of float64
         Shape ``(n_pixels,)``.
     """
-    total = np.zeros(n_pixels)
-    for idet in range(pixels.shape[1]):
-        rows = used[:, idet]
-        weights = None if values is None else values[rows, idet] ** power
-        sums = np.bincount(pixels[rows, idet], weights=weights, minlength=n_pixels)
-        total += sums if det_weights is None else det_weights[idet] * sums
+    n_samples = len(pixels)
+    total = np.zeros(n_pixels + 1)  # the last one is the virtual pixel
+    for start in range(0, n_samples, _BLOCK):
+        rows = slice(start, start + _BLOCK)
+        # the samples that are not used go to a virtual pixel after the last one
+        block = np.where(used[rows], pixels[rows], n_pixels)
 
-    return total
+        v = None
+        if values is not None:
+            v = values[rows] ** power
+        if weights is not None:
+            v = np.broadcast_to(weights, block.shape) if v is None else v * weights
+
+        sums = _bin_block(block, n_pixels, v)
+        total += sums
+
+    return total[:n_pixels]
+
+
+def _bin_block(
+    pixels: NDArray[np.integer],
+    n_pixels: int,
+    values: NDArray[np.float64] | None = None,
+) -> NDArray[np.float64]:
+    """
+    Sum over the samples of every pixel, for some rows of a TOD.
+
+    Parameters
+    ----------
+    pixels : :class:`~numpy.ndarray`
+        Pixel of every sample; the samples that are not used are in the virtual pixel
+        ``n_pixels``. Shape ``(n_rows, n_det)``.
+    n_pixels : int
+        Pixels of the map.
+    values : :class:`~numpy.ndarray` of float64, optional
+        What is summed. None counts the samples. Shape ``(n_rows, n_det)``.
+
+    Returns
+    -------
+    :class:`~numpy.ndarray`
+        The last element is the virtual pixel. Shape ``(n_pixels + 1,)``.
+    """
+    return np.bincount(
+        pixels.ravel(),
+        weights=values.ravel() if values is not None else None,
+        minlength=n_pixels + 1,
+    )

@@ -13,6 +13,7 @@ from tolomeo.mapmaking import (
     estimate_inverse_noise,
     gls_map,
 )
+from tolomeo.mapmaking._maps import _BLOCK, _bin, _bin_block
 from tolomeo.mapmaking._pointing import _pointing_matrix
 
 rng = np.random.default_rng(29)
@@ -74,6 +75,45 @@ def _expected_binned(scan, geometry=GEOMETRY):
 
 
 # -----------------------------------------------------------------------------
+# _bin
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("power", [None, 1, 2])
+def test_bin_is_the_sum_over_the_samples_of_a_pixel(power, weighted):
+    # More rows than a block, with the last one shorter. The samples that are not used
+    # are NaN and do not count. None: no values, the samples are counted.
+    shape = (_BLOCK + 50, 3)
+    n_pixels = 7  # the last one has no samples
+    rng = np.random.default_rng(3)
+    pixels = rng.integers(0, n_pixels - 1, shape)
+    used = rng.random(shape) < 0.8
+    tod = np.where(used, rng.normal(size=shape), np.nan)
+    before = tod.copy()
+    weights = np.array([1.0, 2.0, 0.5]) if weighted else None
+
+    options = {} if power is None else {"values": tod, "power": power}
+    result = _bin(pixels, used, n_pixels, weights=weights, **options)
+
+    terms = np.ones(shape) if power is None else tod**power
+    terms = terms * (1.0 if weights is None else weights)
+    expected = [terms[used & (pixels == p)].sum() for p in range(n_pixels)]
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+    assert result[-1] == 0
+    np.testing.assert_array_equal(tod, before)
+
+
+def test_bin_block_keeps_the_virtual_pixel():
+    # 4 pixels, and the virtual one after the last.
+    pixels = np.array([[0, 2, 4], [3, 4, 0]])
+
+    np.testing.assert_array_equal(_bin_block(pixels, 4), [2, 0, 1, 1, 2])
+    values = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    np.testing.assert_array_equal(_bin_block(pixels, 4, values), [7, 0, 2, 4, 8])
+
+
+# -----------------------------------------------------------------------------
 # binned_map
 # -----------------------------------------------------------------------------
 
@@ -117,6 +157,16 @@ def test_binned_map_without_samples_is_empty():
     assert np.isnan(result.image).all()
     assert np.isnan(result.error).all()
     assert result.observation.mean_elevation is None
+
+
+def test_binned_map_does_not_depend_on_the_workers():
+    scan = make_scan()
+
+    one = binned_map(scan, GEOMETRY, workers=1)
+    three = binned_map(scan, GEOMETRY, workers=3)
+
+    np.testing.assert_array_equal(one.image, three.image)
+    np.testing.assert_array_equal(one.hits, three.hits)
 
 
 def test_binned_map_skips_flagged_and_nan_samples():
