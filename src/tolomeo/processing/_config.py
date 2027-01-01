@@ -49,7 +49,7 @@ class CommonMode(BaseStep):
         same value from every detector. ``"corr"`` gives every detector its own common
         mode, the mean of the other detectors weighted by their correlation with it,
         times a gain fitted on that detector; put it after the baseline.
-        Defaults to ``"median"``.
+        Defaults to ``"corr"``.
     """
 
     type: Literal["common_mode"] = "common_mode"
@@ -242,9 +242,28 @@ class FilteringConfig(BaseModel):
     The cleaning steps of :func:`~tolomeo.processing.process_tod`, in order.
 
     The steps run one after the other, in the order of ``steps``, and the same kind
-    of step can appear more than once. :class:`CommonMode`, :class:`Baseline` and
-    :class:`RemoveSpline` work subscan by subscan; the other steps work on the
-    whole TOD.
+    of step can appear more than once. In a YAML file ``type`` is the name of the step,
+    and the other keys are its options; the class of each step describes them.
+
+    Subscan by subscan, with ``mask``:
+
+    * ``common_mode`` (:class:`CommonMode`): what the detectors share, as the atmosphere;
+      option ``method``;
+    * ``baseline`` (:class:`Baseline`): a polynomial in time for every detector; option
+      ``deg``;
+    * ``remove_spline`` (:class:`RemoveSpline`): a spline in time for every detector;
+      options ``knot_spacing`` (required) and ``order``.
+
+    On the whole TOD, without ``mask``:
+
+    * ``window`` (:class:`Window`): a window to put before the filters; options ``name``
+      (required) and ``kwargs``;
+    * ``lowpass`` and ``highpass`` (:class:`Lowpass`, :class:`Highpass`): options ``fc``
+      (required) and ``order``;
+    * ``bandpass`` (:class:`Bandpass`): options ``f_lower`` and ``f_upper`` (required) and
+      ``order``;
+    * ``remove_modes`` (:class:`RemoveModes`): the strongest modes that the detectors
+      share; option ``modes_to_remove`` (required).
 
     Attributes
     ----------
