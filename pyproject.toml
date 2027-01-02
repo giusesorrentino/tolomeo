@@ -39,7 +39,7 @@ plot = [
 
 [dependency-groups]
 dev = [
-    "matplotlib>=3.11.2", # the plot extra, for the tests
+    "tolomeo[plot]", # matplotlib, for the tests
     "pre-commit>=4.6.2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
