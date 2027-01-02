@@ -349,7 +349,7 @@ def _solve_baselines(
         operator = DestripingOperator(pixels, used, starts, weights, n_pixels)
 
     # b = F^T C_n^-1 Z y: the data without their binned map, weighted, per baseline
-    b = operator.right_hand_side(scan.tod.signal)
+    b = operator.rhs(scan.tod.signal)
 
     x = np.zeros_like(b)
 

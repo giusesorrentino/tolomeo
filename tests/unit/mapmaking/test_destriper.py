@@ -906,12 +906,12 @@ def test_destriping_operator_project_is_its_definition():
     np.testing.assert_allclose(operator.project(x), expected, rtol=1e-10, atol=1e-10)
 
 
-def test_destriping_operator_right_hand_side_is_its_definition():
+def test_destriping_operator_rhs_is_its_definition():
     # b = F^T C_n^-1 Z y, with Z and F^T done on the TOD.
     scan, pixels, used, starts, weights = _crossed_problem()
     operator = DestripingOperator(pixels, used, starts, weights, GEOMETRY.n_pixels)
 
-    result = operator.right_hand_side(scan.tod.signal)
+    result = operator.rhs(scan.tod.signal)
 
     expected = _definition(
         scan.tod.signal, pixels, used, starts, weights, GEOMETRY.n_pixels
@@ -1026,7 +1026,7 @@ def test_common_mode_operator_coefficients_of_1_are_the_default():
 
 
 @COEFFICIENTS
-def test_common_mode_operator_right_hand_side_is_its_definition(coefficients):
+def test_common_mode_operator_rhs_is_its_definition(coefficients):
     # b = F^T C_n^-1 Z y. The samples that are not used do not matter, NaN included.
     problem = _crossed_problem_with_flags()
     signal = problem[0].tod.signal
@@ -1034,7 +1034,7 @@ def test_common_mode_operator_right_hand_side_is_its_definition(coefficients):
     signal = np.where(problem[2], signal, np.nan)
     operator = _common_mode_operator(problem, coefficients=coefficients)
 
-    result = operator.right_hand_side(signal)
+    result = operator.rhs(signal)
 
     np.testing.assert_allclose(result, expected, rtol=1e-10, atol=1e-10)
 

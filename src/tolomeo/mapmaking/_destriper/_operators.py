@@ -144,7 +144,7 @@ class DestripingOperator:
         offsets_map = self._inverse_pixel_weights * (self._coupling @ x)
         return self._diagonal * x - self._coupling.T @ offsets_map
 
-    def right_hand_side(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
+    def rhs(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
         r"""
         The right-hand side of the system, :math:`b = F^T C_n^{-1} Z\,y`.
 
@@ -403,7 +403,7 @@ class CommonModeOperator:
 
         return self._template_sums(model)
 
-    def right_hand_side(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
+    def rhs(self, signal: NDArray[np.float64]) -> NDArray[np.float64]:
         r"""
         The right-hand side of the system, :math:`b = F^T C_n^{-1} Z\,y`.
 
