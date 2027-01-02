@@ -395,7 +395,7 @@ def test_read_scan_angles_not_in_radians_raise(tmp_path):
 
 def test_read_scan_tables_of_different_length_raise(tmp_path):
     tod_dir, beammap = write_scan_dir(tmp_path, _scan())
-    with fits.open(tod_dir / "subscan_001.fits", mode="update") as hdul:
+    with fits.open(tod_dir / "subscan_001.fits", mode="update", memmap=False) as hdul:
         hdul[2] = fits.BinTableHDU(hdul[2].data[:-1], name="PH TABLE")
 
     with pytest.raises(ValueError, match=r"length mismatch in subscan_001.fits"):
